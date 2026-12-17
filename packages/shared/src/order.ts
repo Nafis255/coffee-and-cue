@@ -48,7 +48,7 @@ export interface SettlementResult {
   isSettled: boolean;
 }
 
-const CATEGORY_ORDER: TaxCategory[] = ['fnb', 'hiburan', 'other'];
+const CATEGORY_ORDER: TaxCategory[] = ['fnb', 'hiburan', 'hiburan_khusus'];
 
 export function calculateOrderTotals(
   lines: OrderLineInput[],

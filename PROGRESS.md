@@ -21,7 +21,7 @@ Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI &
 | Tahap | Cakupan | Status | Keterangan |
 | :--- | :--- | :---: | :--- |
 | **Pra-M0** | Sistem Desain & UI Prototype v2 (`ui-prototype-v2/`) | **Selesai** | 7 layar inti (`P1`, `P2`, `K3`, `K4`, `K6`, `A2`, `A4`) + aset media HD & animasi terverifikasi |
-| **M0** | Fondasi Monorepo, `packages/shared`, `packages/db`, `packages/ui`, CI | **Berjalan** | Turborepo & `packages/shared` (33/33 tes TDD §7.4) selesai; lanjut `packages/db` |
+| **M0** | Fondasi Monorepo, `packages/shared`, `packages/db`, `packages/ui`, CI | **Berjalan** | Turborepo, `packages/shared` (33/33 tes), & `packages/db` (`db:verify` PGlite 5/5 invariant) selesai; lanjut `packages/ui` & CI |
 | **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Belum** | 13 skenario sinkronisasi wajib (TDD §9.3) |
 | **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Belum** | Kalkulasi HPP tertimbang & kartu stok |
 | **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Belum** | Sinkronisasi realtime 2 layar via `/api/v1/ws` |
@@ -47,8 +47,8 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - [x] Inisialisasi Git repository dan struktur Turborepo (`apps/web`, `apps/pos`, `apps/api`, `packages/shared`, `packages/db`, `packages/ui`) dengan TypeScript strict.
 - [x] `packages/shared`: pindahkan & lengkapi logika bisnis murni (kalkulasi tarif meja lintas batas/hari operasional/pembulatan 15 mnt/durasi minimum, kalkulasi total & multi-pajak PBJT, HPP tertimbang & margin, skema validasi Zod, enum & tipe bersama).
 - [x] `packages/shared` Unit Tests (Vitest): lulus seluruh kasus uji wajib tarif meja & total pesanan (TDD §7.4 — 33/33 tes lulus).
-- [ ] `packages/db`: definisi skema Drizzle ORM + PostgreSQL 16 (seluruh enum & tabel TDD §7.1-7.2), migrasi awal, dan seed deterministik Coffee & Cue Makassar (12 menu, 19 bahan, 8 meja, 6 paket tarif, 5 user, 90 hari transaksi ~5.000 pesanan & ~1.900 sesi meja).
-- [ ] Skrip `db:verify` (PGlite): memverifikasi pembayaran = total, subtotal = item aktif + sesi meja, tanpa sesi tumpang tindih, saldo stok tidak negatif, dan biaya sesi = rinciannya (TDD §7.5).
+- [x] `packages/db`: definisi skema Drizzle ORM + PostgreSQL 16 (seluruh 10 enum & 16 tabel TDD §7.1-7.2 + §2.6), migrasi awal (`0000_initial.sql`), dan seed deterministik Coffee & Cue Makassar (12 menu, 19 bahan, 8 meja, 6 paket tarif, 5 user, 90 hari: 3.137 pesanan, 1.434 sesi meja, 13.840 pergerakan stok).
+- [x] Skrip `db:verify` (PGlite): memverifikasi pembayaran = total, subtotal = item aktif + sesi meja, tanpa sesi tumpang tindih, saldo stok tidak negatif, dan biaya sesi = rinciannya (TDD §7.5 — 5/5 invariant lulus).
 - [ ] `packages/ui`: porting token desain, font, logo HD, dan komponen dasar dari `ui-prototype-v2/`.
 - [ ] Gerbang CI dasar di GitHub Actions (typecheck, lint, unit, `db:verify`, build).
 
@@ -146,6 +146,7 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - **2026-12-09:** Pembangunan ulang `AdminShell`, `A2Dashboard`, dan `A4RecipeEditor` mengikuti referensi workspace glassy espresso-latte beserta animasi logo intro -> circular `clip-path` reveal (termasuk perbaikan StrictMode, `z-index`, dan presisi `fixed left-0 top-0`), serta penyelarasan Mode Siang `K3`/`K4`/`K6` ke frosted latte.
 - **2026-12-17:** Pembuatan dokumen pelacak progres menyeluruh `PROGRESS.md` mengacu pada PRD §1-18 dan TDD §1-11, inisialisasi repositori Git (`main`), pembuatan `.gitignore`, dan penghubungan + push awal ke GitHub `https://github.com/Nafis255/coffee-and-cue` (`540cb8e`).
 - **2026-12-17 (M0 Langkah 1):** Inisialisasi monorepo Turborepo (`pnpm` workspaces) dan pembangunan paket `@coffee-and-cue/shared` (`enums`, `money`, `rate`, `order`, `hpp`, `state`, `auth`, `schemas`) beserta 33 unit test Vitest yang lulus seluruh kasus uji wajib TDD §7.4.
+- **2026-12-17 (M0 Langkah 2):** Pembangunan `@coffee-and-cue/db` (10 enum & 16 tabel Drizzle ORM + `0000_initial.sql`, seed deterministik 90 hari, serta `db:verify` PGlite lulus 5/5 invariant TDD §7.5) dan penyelarasan enum TDD §7.1 di `@coffee-and-cue/shared`.
 
 ---
 

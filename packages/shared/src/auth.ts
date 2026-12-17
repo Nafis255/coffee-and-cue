@@ -40,6 +40,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Set<PermissionAction>> = {
     'admin:devices',
   ]),
   cashier: new Set<PermissionAction>(['pos:operate']),
+  kitchen: new Set<PermissionAction>([]),
 };
 
 export function can(role: UserRole, action: PermissionAction): boolean {

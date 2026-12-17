@@ -7,12 +7,12 @@ import { SyncPushRequestSchema } from '../schemas.js';
 
 const DEFAULT_TAX: TaxConfig = {
   serviceChargeBps: 500, // 5%
-  taxRatesBps: { fnb: 1000, hiburan: 1000, other: 1000 },
+  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 1000 },
 };
 
 const DIFF_TAX: TaxConfig = {
   serviceChargeBps: 500,
-  taxRatesBps: { fnb: 1000, hiburan: 1500, other: 0 },
+  taxRatesBps: { fnb: 1000, hiburan: 1500, hiburan_khusus: 0 },
 };
 
 describe('calculateOrderTotals & settlePayments (TDD 7.4 mandatory total cases)', () => {
@@ -60,7 +60,7 @@ describe('calculateOrderTotals & settlePayments (TDD 7.4 mandatory total cases)'
     const lines: OrderLineInput[] = [
       { id: '1', qty: 1, unitPrice: 10_000, taxCategory: 'fnb', status: 'active' },
       { id: '2', qty: 1, unitPrice: 10_000, taxCategory: 'hiburan', status: 'active' },
-      { id: '3', qty: 1, unitPrice: 10_000, taxCategory: 'other', status: 'active' },
+      { id: '3', qty: 1, unitPrice: 10_000, taxCategory: 'hiburan_khusus', status: 'active' },
     ];
     const res = calculateOrderTotals(lines, 100, DEFAULT_TAX);
     const allocatedSum = res.taxBreakdown.reduce((s, b) => s + b.allocatedDiscount, 0);
@@ -90,7 +90,7 @@ describe('calculateOrderTotals & settlePayments (TDD 7.4 mandatory total cases)'
   it('7. 0% service and 0% tax rates', () => {
     const zeroTax: TaxConfig = {
       serviceChargeBps: 0,
-      taxRatesBps: { fnb: 0, hiburan: 0, other: 0 },
+      taxRatesBps: { fnb: 0, hiburan: 0, hiburan_khusus: 0 },
     };
     const lines: OrderLineInput[] = [
       { id: '1', qty: 2, unitPrice: 15_000, taxCategory: 'fnb', status: 'active' },

@@ -1,0 +1,30 @@
+{
+  "name": "@coffee-and-cue/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:verify": "tsx src/verify.ts",
+    "test": "tsx src/verify.ts"
+  },
+  "dependencies": {
+    "@coffee-and-cue/shared": "workspace:*",
+    "drizzle-orm": "^0.41.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}
