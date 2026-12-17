@@ -144,7 +144,7 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - **2026-12-07:** Pembersihan tombol POS/simulasi di `P1LandingV2.tsx`, penambahan tombol Hero `Lihat Menu` -> `#menu`, integrasi smooth scroll `lenis` tersinkronisasi GSAP `ScrollTrigger`, perbaikan tautan `Lihat Daftar Tarif` -> `#biliar-band-2`, dan pembuatan 4 aset logo HD transparan (putih & hitam).
 - **2026-12-08:** Penyelarasan penuh `PosTopBar`, `K3`, `K4`, `K6`, dan `P2` terhadap sistem desain `P1` (logo HD, `Cormorant Garamond`, `Plus Jakarta Sans tabular-nums`, foto menu v2, pill controls).
 - **2026-12-09:** Pembangunan ulang `AdminShell`, `A2Dashboard`, dan `A4RecipeEditor` mengikuti referensi workspace glassy espresso-latte beserta animasi logo intro -> circular `clip-path` reveal (termasuk perbaikan StrictMode, `z-index`, dan presisi `fixed left-0 top-0`), serta penyelarasan Mode Siang `K3`/`K4`/`K6` ke frosted latte.
-- **2026-12-17:** Pembuatan dokumen pelacak progres menyeluruh `PROGRESS.md` mengacu pada PRD §1-18 dan TDD §1-11.
+- **2026-12-17:** Pembuatan dokumen pelacak progres menyeluruh `PROGRESS.md` mengacu pada PRD §1-18 dan TDD §1-11, inisialisasi repositori Git (`main`), pembuatan `.gitignore`, dan penghubungan + push awal ke GitHub `https://github.com/Nafis255/coffee-and-cue` (`540cb8e`).
 
 ---
 

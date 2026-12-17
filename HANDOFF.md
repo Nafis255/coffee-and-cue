@@ -48,7 +48,7 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 
 ## 4. What changed (Perubahan yang Dilakukan)
 
-- **Status Git**: Direktori root `e:\Coffee & Cue` **bukan repositori Git** (`NO_GIT_REPO`), sehingga tidak ada hash commit atau `git status`.
+- **Status Git**: Terhubung ke repositori publik GitHub `https://github.com/Nafis255/coffee-and-cue` (`origin/main`, commit awal `540cb8e`). Root `.gitignore` sudah terpasang.
 - **`ui-prototype-v2/` (dibuat dari salinan `ui-prototype/`)**:
   - `package.json`: Menambahkan `gsap`, `@gsap/react`, dan `lenis`.
   - `src/components/SmoothScroll.tsx`: Dibuat untuk smooth scroll Lenis yang digerakkan `gsap.ticker` (`autoRaf: false`, `lagSmoothing(0)`) dan sinkron dengan `ScrollTrigger.update`.
