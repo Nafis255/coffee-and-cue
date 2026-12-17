@@ -1,0 +1,10 @@
+export type UserRole = 'owner' | 'manager' | 'cashier';
+export type TableType = 'regular' | 'vip';
+export type DayType = 'weekday' | 'weekend' | 'all';
+export type OrderType = 'dine_in' | 'takeaway' | 'table_play';
+export type OrderStatus = 'open' | 'paid' | 'void';
+export type OrderItemStatus = 'active' | 'void';
+export type PaymentMethod = 'cash' | 'qris' | 'transfer' | 'debit';
+export type BaseUnit = 'g' | 'ml' | 'pcs';
+export type StockMovementType = 'purchase' | 'sale' | 'waste' | 'opname' | 'refund';
+export type TaxCategory = 'fnb' | 'hiburan' | 'other';
