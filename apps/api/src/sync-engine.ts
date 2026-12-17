@@ -1,0 +1,1396 @@
+import { randomUUID } from 'node:crypto';
+import { and, asc, eq, gt, isNull, lte, desc } from 'drizzle-orm';
+import type { PgDatabase } from 'drizzle-orm/pg-core';
+import {
+  activityLogs,
+  devices,
+  ingredients,
+  menuItems,
+  orderItems,
+  orders,
+  payments,
+  playTables,
+  ratePlans,
+  recipeLines,
+  settings,
+  shifts,
+  stockMovements,
+  syncMutations,
+  tableSessions,
+  users,
+} from '@coffee-and-cue/db';
+import {
+  calculateOrderTotals,
+  calculateRecipeHpp,
+  calculateSessionCharge,
+  can,
+  type OrderLineInput,
+  type RatePlan,
+  type TaxCategory,
+  type TaxConfig,
+} from '@coffee-and-cue/shared';
+import { ApiError, type ErrorCode } from './errors.js';
+import { verifyActorProof } from './crypto.js';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AppDb = PgDatabase<any, any, any>;
+
+export const MVP_COMMAND_TYPES = [
+  'shift.open',
+  'shift.close',
+  'order.create',
+  'order.addItems',
+  'order.voidItem',
+  'order.applyDiscount',
+  'order.pay',
+  'order.void',
+  'table.start',
+  'table.move',
+  'table.end',
+  'receipt.reprint',
+] as const;
+
+export type MvpCommandType = (typeof MVP_COMMAND_TYPES)[number];
+
+export interface IncomingSyncCommand {
+  mutationId: string;
+  seq: number;
+  type: MvpCommandType;
+  actorUserId: string;
+  actorProof: string;
+  occurredAt: string;
+  skewAtCreationMs?: number;
+  retryOf?: string;
+  approverUserId?: string;
+  approverProof?: string;
+  payload: Record<string, unknown>;
+}
+
+export interface CommandResultEntry {
+  mutationId: string;
+  seq: number;
+  status: 'applied' | 'duplicate' | 'rejected';
+  result?: Record<string, unknown>;
+  error?: {
+    code: ErrorCode;
+    message: string;
+    details?: Record<string, unknown>;
+  };
+}
+
+export interface SyncPushOutput {
+  serverTime: string;
+  clockWarning?: {
+    skewMs: number;
+    message: string;
+  };
+  results: CommandResultEntry[];
+}
+
+export interface SyncPullOutput {
+  serverTime: string;
+  cursor: number;
+  nextCursor: number;
+  hasMore: boolean;
+  changes: {
+    menuItems: Array<typeof menuItems.$inferSelect>;
+    playTables: Array<typeof playTables.$inferSelect>;
+    ratePlans: Array<typeof ratePlans.$inferSelect>;
+    users: Array<Omit<typeof users.$inferSelect, 'pinProofKey' | 'pinVerifier'>>;
+    settings: Array<typeof settings.$inferSelect>;
+  };
+  activeSessions: Array<typeof tableSessions.$inferSelect>;
+  openOrders: Array<typeof orders.$inferSelect>;
+}
+
+const DEFAULT_TAX_CONFIG: TaxConfig = {
+  serviceChargeBps: 500,
+  taxRatesBps: {
+    fnb: 1000,
+    hiburan: 1000,
+    hiburan_khusus: 1000,
+  },
+};
+
+const CLOCK_WARN_THRESHOLD_MS = 5 * 60_000;
+
+/**
+ * Per-device serialization lock so concurrent pushes from the same device
+ * execute strictly sequentially (TDD §2.2, §9.3 #9).
+ */
+const deviceLocks = new Map<string, Promise<unknown>>();
+
+export async function withDeviceLock<T>(deviceId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = deviceLocks.get(deviceId) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.then(() => gate);
+  deviceLocks.set(deviceId, tail);
+
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (deviceLocks.get(deviceId) === tail) {
+      deviceLocks.delete(deviceId);
+    }
+  }
+}
+
+async function loadTaxConfig(db: AppDb): Promise<TaxConfig> {
+  const rows = await db.select().from(settings);
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  const serviceChargeBps =
+    typeof map.get('service_charge_bps') === 'number'
+      ? (map.get('service_charge_bps') as number)
+      : DEFAULT_TAX_CONFIG.serviceChargeBps;
+
+  const rawRates = map.get('tax_rates_bps') as Record<string, number> | undefined;
+  return {
+    serviceChargeBps,
+    taxRatesBps: {
+      fnb: typeof rawRates?.fnb === 'number' ? rawRates.fnb : DEFAULT_TAX_CONFIG.taxRatesBps.fnb,
+      hiburan:
+        typeof rawRates?.hiburan === 'number'
+          ? rawRates.hiburan
+          : DEFAULT_TAX_CONFIG.taxRatesBps.hiburan,
+      hiburan_khusus:
+        typeof rawRates?.hiburan_khusus === 'number'
+          ? rawRates.hiburan_khusus
+          : DEFAULT_TAX_CONFIG.taxRatesBps.hiburan_khusus,
+    },
+  };
+}
+
+async function loadRateConfig(db: AppDb): Promise<{
+  openTime: string;
+  closeTime: string;
+  roundUpMinutes: number;
+  minimumMinutes: number;
+  holidays: string[];
+}> {
+  const rows = await db.select().from(settings);
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+  const hours = map.get('business_hours') as { open?: string; close?: string } | undefined;
+  const holidays = Array.isArray(map.get('holidays')) ? (map.get('holidays') as string[]) : [];
+  return {
+    openTime: typeof hours?.open === 'string' ? hours.open : '10:00',
+    closeTime: typeof hours?.close === 'string' ? hours.close : '02:00',
+    roundUpMinutes:
+      typeof map.get('rounding_minutes') === 'number' ? (map.get('rounding_minutes') as number) : 15,
+    minimumMinutes:
+      typeof map.get('minimum_minutes') === 'number' ? (map.get('minimum_minutes') as number) : 60,
+    holidays,
+  };
+}
+
+async function recalculateAndPersistOrder(db: AppDb, orderId: string, discountOverride?: number) {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!order) {
+    throw new ApiError('NOT_FOUND', 404, `Order ${orderId} not found`);
+  }
+
+  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+  const sessions = await db.select().from(tableSessions).where(eq(tableSessions.orderId, orderId));
+
+  const lines: OrderLineInput[] = items.map((it) => ({
+    id: it.id,
+    qty: it.qty,
+    unitPrice: it.unitPrice,
+    taxCategory: it.taxCategory as TaxCategory,
+    status: it.status,
+  }));
+
+  for (const ses of sessions) {
+    if (ses.amount > 0) {
+      lines.push({
+        id: `session:${ses.id}`,
+        qty: 1,
+        unitPrice: ses.amount,
+        taxCategory: ses.taxCategory as TaxCategory,
+        status: 'active',
+      });
+    }
+  }
+
+  const discount = discountOverride ?? order.discount;
+  const taxConfig = await loadTaxConfig(db);
+
+  let totals;
+  try {
+    totals = calculateOrderTotals(lines, discount, taxConfig);
+  } catch (err) {
+    if (err instanceof RangeError && err.message.includes('DISCOUNT_EXCEEDS_SUBTOTAL')) {
+      throw new ApiError('DISCOUNT_EXCEEDS_SUBTOTAL', 422, 'Diskon melebihi subtotal pesanan');
+    }
+    throw err;
+  }
+
+  await db
+    .update(orders)
+    .set({
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      service: totals.service,
+      tax: totals.tax,
+      total: totals.total,
+      taxBreakdown: totals.taxBreakdown,
+      version: order.version + 1,
+    })
+    .where(eq(orders.id, orderId));
+
+  return totals;
+}
+
+function extractCreatedEntityIds(type: MvpCommandType, payload: Record<string, unknown>): string[] {
+  const ids: string[] = [];
+  if (type === 'shift.open' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
+  if (type === 'order.create' && typeof payload.orderId === 'string') ids.push(payload.orderId);
+  if (type === 'table.start') {
+    if (typeof payload.sessionId === 'string') ids.push(payload.sessionId);
+    if (typeof payload.orderId === 'string') ids.push(payload.orderId);
+  }
+  if (type === 'table.move' && typeof payload.toSessionId === 'string') {
+    ids.push(payload.toSessionId);
+  }
+  return ids;
+}
+
+function extractReferencedEntityIds(type: MvpCommandType, payload: Record<string, unknown>): string[] {
+  const ids: string[] = [];
+  if (type === 'shift.close' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
+  if (type === 'order.create' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
+  if (
+    (type === 'order.addItems' ||
+      type === 'order.voidItem' ||
+      type === 'order.applyDiscount' ||
+      type === 'order.pay' ||
+      type === 'order.void' ||
+      type === 'receipt.reprint') &&
+    typeof payload.orderId === 'string'
+  ) {
+    ids.push(payload.orderId);
+  }
+  if (type === 'order.pay' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
+  if (type === 'table.start' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
+  if (type === 'table.move' && typeof payload.fromSessionId === 'string') {
+    ids.push(payload.fromSessionId);
+  }
+  if (type === 'table.end' && typeof payload.sessionId === 'string') ids.push(payload.sessionId);
+  return ids;
+}
+
+async function computeMenuItemHpp(db: AppDb, menuItemId: string): Promise<number> {
+  const lines = await db
+    .select({
+      qty: recipeLines.qty,
+      avgCostPer1000: ingredients.avgCostPer1000,
+    })
+    .from(recipeLines)
+    .innerJoin(ingredients, eq(recipeLines.ingredientId, ingredients.id))
+    .where(eq(recipeLines.menuItemId, menuItemId));
+
+  return calculateRecipeHpp(lines);
+}
+
+async function insertOrderItems(
+  db: AppDb,
+  orderId: string,
+  actorUserId: string,
+  effectiveAt: Date,
+  rawItems: Array<{ id: string; menuItemId: string; qty: number; unitPrice?: number }>
+) {
+  for (const item of rawItems) {
+    const [menuRow] = await db
+      .select()
+      .from(menuItems)
+      .where(eq(menuItems.id, item.menuItemId))
+      .limit(1);
+    if (!menuRow) {
+      throw new ApiError('NOT_FOUND', 404, `Menu item ${item.menuItemId} not found`);
+    }
+    if (!Number.isInteger(item.qty) || item.qty <= 0) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Jumlah item harus bilangan bulat positif');
+    }
+
+    const effectivePrice =
+      typeof item.unitPrice === 'number' && Number.isInteger(item.unitPrice) && item.unitPrice >= 0
+        ? item.unitPrice
+        : menuRow.price;
+
+    if (typeof item.unitPrice === 'number' && item.unitPrice !== menuRow.price) {
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actorUserId,
+        action: 'sync.price_mismatch',
+        entity: 'order_item',
+        entityId: item.id,
+        payload: {
+          orderId,
+          menuItemId: menuRow.id,
+          commandPrice: item.unitPrice,
+          currentPrice: menuRow.price,
+        },
+        createdAt: effectiveAt,
+      });
+    }
+
+    const unitCost = await computeMenuItemHpp(db, menuRow.id);
+
+    await db.insert(orderItems).values({
+      id: item.id,
+      orderId,
+      menuItemId: menuRow.id,
+      nameSnapshot: menuRow.name,
+      taxCategory: menuRow.taxCategory,
+      qty: item.qty,
+      unitPrice: effectivePrice,
+      unitCost,
+      status: 'active',
+    });
+  }
+}
+
+async function recordStockMovementsForOrder(
+  db: AppDb,
+  orderId: string,
+  userId: string,
+  type: 'sale' | 'void_return',
+  effectiveAt: Date
+) {
+  const items = await db
+    .select()
+    .from(orderItems)
+    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.status, 'active')));
+
+  const sign = type === 'sale' ? -1 : 1;
+
+  for (const item of items) {
+    const recipes = await db
+      .select({
+        ingredientId: recipeLines.ingredientId,
+        qty: recipeLines.qty,
+        avgCostPer1000: ingredients.avgCostPer1000,
+      })
+      .from(recipeLines)
+      .innerJoin(ingredients, eq(recipeLines.ingredientId, ingredients.id))
+      .where(eq(recipeLines.menuItemId, item.menuItemId));
+
+    for (const r of recipes) {
+      await db.insert(stockMovements).values({
+        id: randomUUID(),
+        ingredientId: r.ingredientId,
+        orderId,
+        userId,
+        type,
+        qty: sign * r.qty * item.qty,
+        unitCostPer1000: r.avgCostPer1000,
+        note: type === 'sale' ? `Sale order ${orderId}` : `Void return order ${orderId}`,
+        createdAt: effectiveAt,
+      });
+    }
+  }
+}
+
+async function applyCommand(
+  db: AppDb,
+  deviceId: string,
+  cmd: IncomingSyncCommand,
+  actor: typeof users.$inferSelect,
+  effectiveAt: Date
+): Promise<Record<string, unknown>> {
+  const p = cmd.payload;
+
+  switch (cmd.type) {
+    case 'shift.open': {
+      const shiftId = String(p.shiftId ?? '');
+      const openingCash = Number(p.openingCash);
+      if (!shiftId || !Number.isInteger(openingCash) || openingCash < 0) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'shiftId dan openingCash wajib valid');
+      }
+      const [existingOpen] = await db
+        .select()
+        .from(shifts)
+        .where(and(eq(shifts.deviceId, deviceId), isNull(shifts.closedAt)))
+        .limit(1);
+      if (existingOpen) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Masih ada shift terbuka di perangkat ini');
+      }
+      await db.insert(shifts).values({
+        id: shiftId,
+        userId: actor.id,
+        deviceId,
+        openedAt: effectiveAt,
+        openingCash,
+      });
+      return { shiftId, openedAt: effectiveAt.toISOString() };
+    }
+
+    case 'shift.close': {
+      const shiftId = String(p.shiftId ?? '');
+      const closingCash = Number(p.closingCash);
+      const closeNote = typeof p.closeNote === 'string' ? p.closeNote : null;
+      if (!shiftId || !Number.isInteger(closingCash) || closingCash < 0) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'shiftId dan closingCash wajib valid');
+      }
+      const [shiftRow] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
+      if (!shiftRow) {
+        throw new ApiError('NOT_FOUND', 404, 'Shift tidak ditemukan');
+      }
+      if (shiftRow.closedAt) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Shift sudah ditutup');
+      }
+      await db
+        .update(shifts)
+        .set({
+          closedAt: effectiveAt,
+          closingCash,
+          closeNote,
+        })
+        .where(eq(shifts.id, shiftId));
+      return { shiftId, closedAt: effectiveAt.toISOString() };
+    }
+
+    case 'order.create': {
+      const orderId = String(p.orderId ?? '');
+      const shiftId = String(p.shiftId ?? '');
+      const type = p.type as 'dine_in' | 'takeaway' | 'table_play';
+      const dineInTable = typeof p.dineInTable === 'string' ? p.dineInTable : null;
+      const receiptToken =
+        typeof p.receiptToken === 'string' && p.receiptToken.length > 0
+          ? p.receiptToken
+          : randomUUID().replace(/-/g, '').slice(0, 16);
+      const rawItems = Array.isArray(p.items)
+        ? (p.items as Array<{ id: string; menuItemId: string; qty: number; unitPrice?: number }>)
+        : [];
+
+      if (!orderId || !shiftId || !['dine_in', 'takeaway', 'table_play'].includes(type)) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'orderId, shiftId, dan type wajib valid');
+      }
+
+      const [shiftRow] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
+      if (!shiftRow || shiftRow.closedAt) {
+        throw new ApiError('SHIFT_NOT_OPEN', 422, 'Shift tidak terbuka');
+      }
+
+      await db.insert(orders).values({
+        id: orderId,
+        shiftId,
+        deviceId,
+        type,
+        dineInTable,
+        status: 'open',
+        subtotal: 0,
+        discount: 0,
+        service: 0,
+        tax: 0,
+        total: 0,
+        taxBreakdown: [],
+        receiptToken,
+        createdAt: effectiveAt,
+      });
+
+      if (rawItems.length > 0) {
+        await insertOrderItems(db, orderId, actor.id, effectiveAt, rawItems);
+      }
+
+      const totals = await recalculateAndPersistOrder(db, orderId, 0);
+      return { orderId, receiptToken, total: totals.total };
+    }
+
+    case 'order.addItems': {
+      const orderId = String(p.orderId ?? '');
+      const rawItems = Array.isArray(p.items)
+        ? (p.items as Array<{ id: string; menuItemId: string; qty: number; unitPrice?: number }>)
+        : [];
+      if (!orderId || rawItems.length === 0) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'orderId dan items wajib diisi');
+      }
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
+      if (order.status !== 'open') {
+        throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
+      }
+
+      await insertOrderItems(db, orderId, actor.id, effectiveAt, rawItems);
+      const totals = await recalculateAndPersistOrder(db, orderId);
+      return { orderId, total: totals.total };
+    }
+
+    case 'order.voidItem': {
+      const orderId = String(p.orderId ?? '');
+      const orderItemId = String(p.orderItemId ?? '');
+      const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
+      if (!reason) {
+        throw new ApiError('REASON_REQUIRED', 400, 'Alasan void item wajib diisi');
+      }
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
+      if (order.status !== 'open') {
+        throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
+      }
+      const [item] = await db
+        .select()
+        .from(orderItems)
+        .where(and(eq(orderItems.id, orderItemId), eq(orderItems.orderId, orderId)))
+        .limit(1);
+      if (!item) throw new ApiError('NOT_FOUND', 404, 'Item pesanan tidak ditemukan');
+
+      await db
+        .update(orderItems)
+        .set({ status: 'void', voidReason: reason })
+        .where(eq(orderItems.id, orderItemId));
+
+      const totals = await recalculateAndPersistOrder(db, orderId);
+      return { orderId, orderItemId, total: totals.total };
+    }
+
+    case 'order.applyDiscount': {
+      const orderId = String(p.orderId ?? '');
+      const discount = Number(p.discount);
+      const reason = typeof p.reason === 'string' ? p.reason.trim() : null;
+      if (!orderId || !Number.isInteger(discount) || discount < 0) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'orderId dan discount wajib valid');
+      }
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
+      if (order.status !== 'open') {
+        throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
+      }
+      if (discount > order.subtotal) {
+        throw new ApiError('DISCOUNT_EXCEEDS_SUBTOTAL', 422, 'Diskon melebihi subtotal');
+      }
+
+      const maxCashierDiscount = Math.floor(order.subtotal * 0.1);
+      if (discount > maxCashierDiscount && !can(actor.role, 'pos:discount_over_limit')) {
+        const approverId = cmd.approverUserId ?? (typeof p.approverUserId === 'string' ? p.approverUserId : undefined);
+        const approverProof = cmd.approverProof ?? (typeof p.approverProof === 'string' ? p.approverProof : undefined);
+        if (!approverId || !approverProof) {
+          throw new ApiError('DISCOUNT_NEEDS_APPROVAL', 403, 'Diskon melebihi batas kasir, butuh persetujuan manajer');
+        }
+        const [approver] = await db.select().from(users).where(eq(users.id, approverId)).limit(1);
+        if (
+          !approver ||
+          !can(approver.role, 'pos:discount_over_limit') ||
+          !verifyActorProof(approver.pinProofKey, approverProof, {
+            mutationId: cmd.mutationId,
+            seq: cmd.seq,
+            type: cmd.type,
+            actorUserId: approver.id,
+          })
+        ) {
+          throw new ApiError('FORBIDDEN', 403, 'Bukti persetujuan manajer tidak valid');
+        }
+      }
+
+      await db.update(orders).set({ discountReason: reason }).where(eq(orders.id, orderId));
+      const totals = await recalculateAndPersistOrder(db, orderId, discount);
+      return { orderId, discount: totals.discount, total: totals.total };
+    }
+
+    case 'order.pay': {
+      const orderId = String(p.orderId ?? '');
+      const shiftId = String(p.shiftId ?? '');
+      const rawPayments = Array.isArray(p.payments)
+        ? (p.payments as Array<{
+            id: string;
+            method: 'cash' | 'qris' | 'transfer' | 'debit';
+            amount: number;
+            tendered?: number;
+            reference?: string;
+          }>)
+        : [];
+      if (!orderId || !shiftId || rawPayments.length === 0) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'orderId, shiftId, dan payments wajib diisi');
+      }
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
+      if (order.status !== 'open') {
+        throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
+      }
+
+      const [runningSession] = await db
+        .select()
+        .from(tableSessions)
+        .where(and(eq(tableSessions.orderId, orderId), isNull(tableSessions.endedAt)))
+        .limit(1);
+      if (runningSession) {
+        throw new ApiError('TABLE_SESSION_RUNNING', 422, 'Akhiri sesi meja sebelum menyelesaikan pembayaran');
+      }
+
+      const sumPaid = rawPayments.reduce((s, pm) => s + pm.amount, 0);
+      if (sumPaid !== order.total) {
+        throw new ApiError('PAYMENT_MISMATCH', 422, `Total bayar (${sumPaid}) tidak sama dengan tagihan (${order.total})`, {
+          expected: order.total,
+          actual: sumPaid,
+        });
+      }
+
+      for (const pm of rawPayments) {
+        await db.insert(payments).values({
+          id: pm.id,
+          orderId,
+          shiftId,
+          method: pm.method,
+          amount: pm.amount,
+          tendered: pm.tendered ?? null,
+          reference: pm.reference ?? null,
+          createdAt: effectiveAt,
+        });
+      }
+
+      await db
+        .update(orders)
+        .set({
+          status: 'paid',
+          paidAt: effectiveAt,
+          version: order.version + 1,
+        })
+        .where(eq(orders.id, orderId));
+
+      await recordStockMovementsForOrder(db, orderId, actor.id, 'sale', effectiveAt);
+
+      return { orderId, status: 'paid', total: order.total, paidAt: effectiveAt.toISOString() };
+    }
+
+    case 'order.void': {
+      const orderId = String(p.orderId ?? '');
+      const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
+      if (!reason) {
+        throw new ApiError('REASON_REQUIRED', 400, 'Alasan void pesanan wajib diisi');
+      }
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
+      if (order.status === 'void') {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Pesanan sudah dibatalkan');
+      }
+
+      let approverUserId: string | null = null;
+      if (order.status === 'paid' && !can(actor.role, 'pos:void_paid_order')) {
+        const approverId = cmd.approverUserId ?? (typeof p.approverUserId === 'string' ? p.approverUserId : undefined);
+        const approverProof = cmd.approverProof ?? (typeof p.approverProof === 'string' ? p.approverProof : undefined);
+        if (!approverId || !approverProof) {
+          throw new ApiError('FORBIDDEN', 403, 'Void pesanan lunas memerlukan persetujuan manajer/owner');
+        }
+        const [approver] = await db.select().from(users).where(eq(users.id, approverId)).limit(1);
+        if (
+          !approver ||
+          !can(approver.role, 'pos:void_paid_order') ||
+          !verifyActorProof(approver.pinProofKey, approverProof, {
+            mutationId: cmd.mutationId,
+            seq: cmd.seq,
+            type: cmd.type,
+            actorUserId: approver.id,
+          })
+        ) {
+          throw new ApiError('FORBIDDEN', 403, 'Bukti persetujuan manajer tidak valid');
+        }
+        approverUserId = approver.id;
+      }
+
+      const wasPaid = order.status === 'paid';
+      await db
+        .update(orders)
+        .set({
+          status: 'void',
+          voidReason: reason,
+          voidedAt: effectiveAt,
+          voidedBy: actor.id,
+          version: order.version + 1,
+        })
+        .where(eq(orders.id, orderId));
+
+      if (wasPaid) {
+        await recordStockMovementsForOrder(db, orderId, actor.id, 'void_return', effectiveAt);
+      }
+
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        approverUserId,
+        action: 'order.void',
+        entity: 'order',
+        entityId: orderId,
+        payload: { reason, wasPaid },
+        createdAt: effectiveAt,
+      });
+
+      return { orderId, status: 'void' };
+    }
+
+    case 'table.start': {
+      const sessionId = String(p.sessionId ?? '');
+      const tableId = String(p.tableId ?? '');
+      const orderId = String(p.orderId ?? '');
+      const shiftId = String(p.shiftId ?? '');
+      const receiptToken =
+        typeof p.receiptToken === 'string' && p.receiptToken.length > 0
+          ? p.receiptToken
+          : randomUUID().replace(/-/g, '').slice(0, 16);
+
+      if (!sessionId || !tableId || !orderId || !shiftId) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'sessionId, tableId, orderId, shiftId wajib diisi');
+      }
+
+      const [tableRow] = await db.select().from(playTables).where(eq(playTables.id, tableId)).limit(1);
+      if (!tableRow || !tableRow.active || tableRow.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan atau tidak aktif');
+      }
+
+      const [activeSession] = await db
+        .select()
+        .from(tableSessions)
+        .where(and(eq(tableSessions.tableId, tableId), isNull(tableSessions.endedAt)))
+        .limit(1);
+      if (activeSession) {
+        throw new ApiError('TABLE_BUSY', 409, `Meja ${tableRow.code} sedang digunakan`);
+      }
+
+      const [existingOrder] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (!existingOrder) {
+        const [shiftRow] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
+        if (!shiftRow || shiftRow.closedAt) {
+          throw new ApiError('SHIFT_NOT_OPEN', 422, 'Shift tidak terbuka');
+        }
+        await db.insert(orders).values({
+          id: orderId,
+          shiftId,
+          deviceId,
+          type: 'table_play',
+          status: 'open',
+          subtotal: 0,
+          discount: 0,
+          service: 0,
+          tax: 0,
+          total: 0,
+          taxBreakdown: [],
+          receiptToken,
+          createdAt: effectiveAt,
+        });
+      } else if (existingOrder.status !== 'open') {
+        throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
+      }
+
+      await db.insert(tableSessions).values({
+        id: sessionId,
+        tableId,
+        orderId,
+        taxCategory: tableRow.taxCategory,
+        startedAt: effectiveAt,
+        amount: 0,
+        rateBreakdown: [],
+      });
+
+      return { sessionId, tableId, orderId, startedAt: effectiveAt.toISOString() };
+    }
+
+    case 'table.end': {
+      const sessionId = String(p.sessionId ?? '');
+      if (!sessionId) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'sessionId wajib diisi');
+      }
+      const [session] = await db
+        .select()
+        .from(tableSessions)
+        .where(eq(tableSessions.id, sessionId))
+        .limit(1);
+      if (!session) throw new ApiError('NOT_FOUND', 404, 'Sesi meja tidak ditemukan');
+      if (session.endedAt) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Sesi meja sudah berakhir');
+      }
+
+      const [tableRow] = await db
+        .select()
+        .from(playTables)
+        .where(eq(playTables.id, session.tableId))
+        .limit(1);
+      if (!tableRow) throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
+
+      const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
+      const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
+        id: rp.id,
+        name: rp.name,
+        tableType: rp.tableType,
+        dayType: rp.dayType,
+        startTime: rp.startTime,
+        endTime: rp.endTime,
+        pricePerHour: rp.pricePerHour,
+      }));
+      const rateConfig = await loadRateConfig(db);
+
+      let charge;
+      try {
+        charge = calculateSessionCharge({
+          tableType: tableRow.type,
+          startedAt: session.startedAt,
+          endedAt: effectiveAt,
+          ratePlans: sharedPlans,
+          ...rateConfig,
+        });
+      } catch (err) {
+        if (
+          err instanceof RangeError &&
+          (err.message.includes('NO_RATE_FOR_TIME') ||
+            err.message.includes('NO_RATE_PLAN_FOR_MINUTE') ||
+            err.message.includes('OUTSIDE_OPENING_HOURS'))
+        ) {
+          throw new ApiError('NO_RATE_FOR_TIME', 422, err.message);
+        }
+        throw new ApiError('RATE_PLAN_INVALID', 422, err instanceof Error ? err.message : 'Tarif tidak valid');
+      }
+
+      await db
+        .update(tableSessions)
+        .set({
+          endedAt: effectiveAt,
+          amount: charge.totalAmount,
+          rateBreakdown: charge.rows,
+        })
+        .where(eq(tableSessions.id, sessionId));
+
+      const totals = await recalculateAndPersistOrder(db, session.orderId);
+      return {
+        sessionId,
+        orderId: session.orderId,
+        endedAt: effectiveAt.toISOString(),
+        amount: charge.totalAmount,
+        billedMinutes: charge.billedMinutes,
+        orderTotal: totals.total,
+      };
+    }
+
+    case 'table.move': {
+      const fromSessionId = String(p.fromSessionId ?? '');
+      const toSessionId = String(p.toSessionId ?? '');
+      const toTableId = String(p.toTableId ?? '');
+      if (!fromSessionId || !toSessionId || !toTableId) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'fromSessionId, toSessionId, dan toTableId wajib diisi');
+      }
+
+      const [fromSession] = await db
+        .select()
+        .from(tableSessions)
+        .where(eq(tableSessions.id, fromSessionId))
+        .limit(1);
+      if (!fromSession) throw new ApiError('NOT_FOUND', 404, 'Sesi asal tidak ditemukan');
+      if (fromSession.endedAt) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Sesi asal sudah berakhir');
+      }
+
+      const [toTable] = await db.select().from(playTables).where(eq(playTables.id, toTableId)).limit(1);
+      if (!toTable || !toTable.active || toTable.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Meja tujuan tidak ditemukan');
+      }
+      const [busyTarget] = await db
+        .select()
+        .from(tableSessions)
+        .where(and(eq(tableSessions.tableId, toTableId), isNull(tableSessions.endedAt)))
+        .limit(1);
+      if (busyTarget) {
+        throw new ApiError('TABLE_BUSY', 409, `Meja tujuan ${toTable.code} sedang digunakan`);
+      }
+
+      const [fromTable] = await db
+        .select()
+        .from(playTables)
+        .where(eq(playTables.id, fromSession.tableId))
+        .limit(1);
+      if (!fromTable) throw new ApiError('NOT_FOUND', 404, 'Meja asal tidak ditemukan');
+
+      const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
+      const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
+        id: rp.id,
+        name: rp.name,
+        tableType: rp.tableType,
+        dayType: rp.dayType,
+        startTime: rp.startTime,
+        endTime: rp.endTime,
+        pricePerHour: rp.pricePerHour,
+      }));
+      const rateConfig = await loadRateConfig(db);
+
+      let charge;
+      try {
+        charge = calculateSessionCharge({
+          tableType: fromTable.type,
+          startedAt: fromSession.startedAt,
+          endedAt: effectiveAt,
+          ratePlans: sharedPlans,
+          ...rateConfig,
+        });
+      } catch (err) {
+        if (
+          err instanceof RangeError &&
+          (err.message.includes('NO_RATE_FOR_TIME') ||
+            err.message.includes('NO_RATE_PLAN_FOR_MINUTE'))
+        ) {
+          throw new ApiError('NO_RATE_FOR_TIME', 422, err.message);
+        }
+        throw new ApiError('RATE_PLAN_INVALID', 422, err instanceof Error ? err.message : 'Tarif tidak valid');
+      }
+
+      await db
+        .update(tableSessions)
+        .set({
+          endedAt: effectiveAt,
+          amount: charge.totalAmount,
+          rateBreakdown: charge.rows,
+        })
+        .where(eq(tableSessions.id, fromSessionId));
+
+      await db.insert(tableSessions).values({
+        id: toSessionId,
+        tableId: toTableId,
+        orderId: fromSession.orderId,
+        taxCategory: toTable.taxCategory,
+        startedAt: effectiveAt,
+        amount: 0,
+        rateBreakdown: [],
+      });
+
+      const totals = await recalculateAndPersistOrder(db, fromSession.orderId);
+      return {
+        fromSessionId,
+        toSessionId,
+        orderId: fromSession.orderId,
+        previousAmount: charge.totalAmount,
+        orderTotal: totals.total,
+      };
+    }
+
+    case 'receipt.reprint': {
+      const orderId = String(p.orderId ?? '');
+      const reason = typeof p.reason === 'string' ? p.reason : 'Cetak ulang kasir';
+      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
+
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'receipt.reprint',
+        entity: 'order',
+        entityId: orderId,
+        payload: { reason },
+        createdAt: effectiveAt,
+      });
+      return { orderId, reprintedAt: effectiveAt.toISOString() };
+    }
+  }
+}
+
+export async function handleSyncPush(
+  db: AppDb,
+  params: {
+    device: typeof devices.$inferSelect;
+    deviceTime: Date;
+    commands: IncomingSyncCommand[];
+    now?: Date;
+  }
+): Promise<SyncPushOutput> {
+  return withDeviceLock(params.device.id, async () => {
+    const serverNow = params.now ?? new Date();
+    const requestSkewMs = serverNow.getTime() - params.deviceTime.getTime();
+    const clockWarning =
+      Math.abs(requestSkewMs) > CLOCK_WARN_THRESHOLD_MS
+        ? {
+            skewMs: requestSkewMs,
+            message: `Jam perangkat meleset ${Math.round(requestSkewMs / 1000)} detik dari server`,
+          }
+        : undefined;
+
+    // Track last effective timestamp for this device to detect backward clock jumps (TDD §9.3 #11)
+    const [lastMutation] = await db
+      .select({ occurredAt: syncMutations.occurredAt, seq: syncMutations.seq })
+      .from(syncMutations)
+      .where(and(eq(syncMutations.deviceId, params.device.id), eq(syncMutations.status, 'applied')))
+      .orderBy(desc(syncMutations.seq))
+      .limit(1);
+
+    let lastEffectiveMs = lastMutation ? lastMutation.occurredAt.getTime() : 0;
+    let highestSeq = params.device.lastSeq;
+
+    // Collect entity IDs created by previously rejected commands on this device + in this batch
+    const rejectedEntityIds = new Set<string>();
+    const prevRejected = await db
+      .select({ type: syncMutations.type, payload: syncMutations.payload })
+      .from(syncMutations)
+      .where(and(eq(syncMutations.deviceId, params.device.id), eq(syncMutations.status, 'rejected')));
+
+    for (const r of prevRejected) {
+      for (const id of extractCreatedEntityIds(
+        r.type as MvpCommandType,
+        (r.payload ?? {}) as Record<string, unknown>
+      )) {
+        rejectedEntityIds.add(id);
+      }
+    }
+
+    const results: CommandResultEntry[] = [];
+
+    for (const cmd of params.commands) {
+      // 1. Idempotency check on mutationId (TDD §9.3 #1 & #2)
+      const [existing] = await db
+        .select()
+        .from(syncMutations)
+        .where(eq(syncMutations.mutationId, cmd.mutationId))
+        .limit(1);
+
+      if (existing) {
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'duplicate',
+          result: (existing.result ?? {}) as Record<string, unknown>,
+        });
+        continue;
+      }
+
+      // 2. Load actor user & verify HMAC actorProof (TDD §9.3 #13)
+      const [actor] = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, cmd.actorUserId))
+        .limit(1);
+
+      if (
+        !actor ||
+        !verifyActorProof(actor.pinProofKey, cmd.actorProof, {
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          type: cmd.type,
+          actorUserId: cmd.actorUserId,
+        })
+      ) {
+        const errPayload = {
+          code: 'FORBIDDEN' as ErrorCode,
+          message: 'Bukti aktor (actorProof) tidak valid atau pengguna tidak dikenal',
+        };
+        if (actor) {
+          await db.insert(syncMutations).values({
+            mutationId: cmd.mutationId,
+            deviceId: params.device.id,
+            seq: cmd.seq,
+            type: cmd.type,
+            actorUserId: actor.id,
+            occurredAt: new Date(cmd.occurredAt),
+            payload: cmd.payload,
+            status: 'rejected',
+            result: { error: errPayload },
+            retryOf: cmd.retryOf ?? null,
+            skewAtCreationMs: cmd.skewAtCreationMs ?? requestSkewMs,
+            approverUserId: cmd.approverUserId ?? null,
+          });
+          if (cmd.seq > highestSeq) highestSeq = cmd.seq;
+        }
+        for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+          rejectedEntityIds.add(eid);
+        }
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'rejected',
+          error: errPayload,
+        });
+        continue;
+      }
+
+      // 3. Clock skew correction & monotonicity clamping (TDD §9.3 #5 & #11)
+      const rawOccurredAt = new Date(cmd.occurredAt);
+      const skewUsedMs = typeof cmd.skewAtCreationMs === 'number' ? cmd.skewAtCreationMs : requestSkewMs;
+      const correctedAt = new Date(rawOccurredAt.getTime() + skewUsedMs);
+      let effectiveAt = correctedAt;
+
+      if (lastEffectiveMs > 0 && effectiveAt.getTime() < lastEffectiveMs) {
+        const clampedAt = new Date(lastEffectiveMs + 1);
+        await db.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'sync.clock_anomaly',
+          entity: 'device',
+          entityId: params.device.id,
+          payload: {
+            mutationId: cmd.mutationId,
+            seq: cmd.seq,
+            rawOccurredAt: rawOccurredAt.toISOString(),
+            correctedAt: correctedAt.toISOString(),
+            clampedTo: clampedAt.toISOString(),
+          },
+          createdAt: serverNow,
+        });
+        effectiveAt = clampedAt;
+      }
+
+      // 4. User deactivation check against corrected timestamp (TDD §9.3 #8)
+      if (!actor.active || (actor.deactivatedAt && effectiveAt >= actor.deactivatedAt)) {
+        const isAllowedBeforeDeactivation =
+          actor.deactivatedAt !== null && effectiveAt < actor.deactivatedAt;
+
+        if (!isAllowedBeforeDeactivation) {
+          const errPayload = {
+            code: 'USER_INACTIVE' as ErrorCode,
+            message: 'Pengguna sudah dinonaktifkan',
+          };
+          await db.insert(syncMutations).values({
+            mutationId: cmd.mutationId,
+            deviceId: params.device.id,
+            seq: cmd.seq,
+            type: cmd.type,
+            actorUserId: actor.id,
+            occurredAt: effectiveAt,
+            payload: cmd.payload,
+            status: 'rejected',
+            result: { error: errPayload },
+            retryOf: cmd.retryOf ?? null,
+            skewAtCreationMs: skewUsedMs,
+            approverUserId: cmd.approverUserId ?? null,
+          });
+          if (cmd.seq > highestSeq) highestSeq = cmd.seq;
+          for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+            rejectedEntityIds.add(eid);
+          }
+          results.push({
+            mutationId: cmd.mutationId,
+            seq: cmd.seq,
+            status: 'rejected',
+            error: errPayload,
+          });
+          continue;
+        }
+      }
+
+      // 5. Dependency rejection check (TDD §9.3 #3)
+      const referencedIds = extractReferencedEntityIds(cmd.type, cmd.payload);
+      const brokenDep = referencedIds.find((id) => rejectedEntityIds.has(id));
+      if (brokenDep) {
+        const errPayload = {
+          code: 'DEPENDENCY_REJECTED' as ErrorCode,
+          message: `Entitas ketergantungan (${brokenDep}) ditolak pada perintah sebelumnya`,
+        };
+        await db.insert(syncMutations).values({
+          mutationId: cmd.mutationId,
+          deviceId: params.device.id,
+          seq: cmd.seq,
+          type: cmd.type,
+          actorUserId: actor.id,
+          occurredAt: effectiveAt,
+          payload: cmd.payload,
+          status: 'rejected',
+          result: { error: errPayload },
+          retryOf: cmd.retryOf ?? null,
+          skewAtCreationMs: skewUsedMs,
+          approverUserId: cmd.approverUserId ?? null,
+        });
+        if (cmd.seq > highestSeq) highestSeq = cmd.seq;
+        for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+          rejectedEntityIds.add(eid);
+        }
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'rejected',
+          error: errPayload,
+        });
+        continue;
+      }
+
+      // 6. Execute command inside a transaction so partial writes roll back cleanly
+      try {
+        const cmdResult = await db.transaction(async (tx) => {
+          const appliedRes = await applyCommand(tx, params.device.id, cmd, actor, effectiveAt);
+          await tx.insert(syncMutations).values({
+            mutationId: cmd.mutationId,
+            deviceId: params.device.id,
+            seq: cmd.seq,
+            type: cmd.type,
+            actorUserId: actor.id,
+            occurredAt: effectiveAt,
+            payload: cmd.payload,
+            status: 'applied',
+            result: appliedRes,
+            retryOf: cmd.retryOf ?? null,
+            skewAtCreationMs: skewUsedMs,
+            approverUserId: cmd.approverUserId ?? null,
+          });
+          return appliedRes;
+        });
+
+        lastEffectiveMs = Math.max(lastEffectiveMs, effectiveAt.getTime());
+        if (cmd.seq > highestSeq) highestSeq = cmd.seq;
+
+        // If this was a retry of a previously rejected command, remove created entity from rejectedEntityIds
+        if (cmd.retryOf) {
+          for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+            rejectedEntityIds.delete(eid);
+          }
+        }
+
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'applied',
+          result: cmdResult,
+        });
+      } catch (err) {
+        const apiErr =
+          err instanceof ApiError
+            ? err
+            : new ApiError('INTERNAL', 500, err instanceof Error ? err.message : 'Internal error');
+
+        const errPayload = {
+          code: apiErr.code,
+          message: apiErr.message,
+          ...(apiErr.details ? { details: apiErr.details } : {}),
+        };
+
+        await db.insert(syncMutations).values({
+          mutationId: cmd.mutationId,
+          deviceId: params.device.id,
+          seq: cmd.seq,
+          type: cmd.type,
+          actorUserId: actor.id,
+          occurredAt: effectiveAt,
+          payload: cmd.payload,
+          status: 'rejected',
+          result: { error: errPayload },
+          retryOf: cmd.retryOf ?? null,
+          skewAtCreationMs: skewUsedMs,
+          approverUserId: cmd.approverUserId ?? null,
+        });
+        if (cmd.seq > highestSeq) highestSeq = cmd.seq;
+
+        for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+          rejectedEntityIds.add(eid);
+        }
+
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'rejected',
+          error: errPayload,
+        });
+      }
+    }
+
+    await db
+      .update(devices)
+      .set({
+        lastSeq: highestSeq,
+        lastSeenAt: serverNow,
+      })
+      .where(eq(devices.id, params.device.id));
+
+    return {
+      serverTime: serverNow.toISOString(),
+      ...(clockWarning ? { clockWarning } : {}),
+      results,
+    };
+  });
+}
+
+export async function handleSyncPull(
+  db: AppDb,
+  cursor: number,
+  limit = 500
+): Promise<SyncPullOutput> {
+  const [menuRows, tableRows, rateRows, userRows, settingRows, activeSessions, openOrders] =
+    await Promise.all([
+      db
+        .select()
+        .from(menuItems)
+        .where(gt(menuItems.version, cursor))
+        .orderBy(asc(menuItems.version))
+        .limit(limit),
+      db
+        .select()
+        .from(playTables)
+        .where(gt(playTables.version, cursor))
+        .orderBy(asc(playTables.version))
+        .limit(limit),
+      db
+        .select()
+        .from(ratePlans)
+        .where(gt(ratePlans.version, cursor))
+        .orderBy(asc(ratePlans.version))
+        .limit(limit),
+      db
+        .select({
+          id: users.id,
+          name: users.name,
+          role: users.role,
+          email: users.email,
+          pinProofSalt: users.pinProofSalt,
+          active: users.active,
+          deactivatedAt: users.deactivatedAt,
+          version: users.version,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(gt(users.version, cursor))
+        .orderBy(asc(users.version))
+        .limit(limit),
+      db
+        .select()
+        .from(settings)
+        .where(gt(settings.version, cursor))
+        .orderBy(asc(settings.version))
+        .limit(limit),
+      db.select().from(tableSessions).where(isNull(tableSessions.endedAt)),
+      db.select().from(orders).where(eq(orders.status, 'open')),
+    ]);
+
+  let maxVersion = cursor;
+  for (const r of menuRows) if (r.version > maxVersion) maxVersion = r.version;
+  for (const r of tableRows) if (r.version > maxVersion) maxVersion = r.version;
+  for (const r of rateRows) if (r.version > maxVersion) maxVersion = r.version;
+  for (const r of userRows) if (r.version > maxVersion) maxVersion = r.version;
+  for (const r of settingRows) if (r.version > maxVersion) maxVersion = r.version;
+
+  const hasMore =
+    menuRows.length === limit ||
+    tableRows.length === limit ||
+    rateRows.length === limit ||
+    userRows.length === limit ||
+    settingRows.length === limit;
+
+  return {
+    serverTime: new Date().toISOString(),
+    cursor,
+    nextCursor: maxVersion,
+    hasMore,
+    changes: {
+      menuItems: menuRows,
+      playTables: tableRows,
+      ratePlans: rateRows,
+      users: userRows,
+      settings: settingRows,
+    },
+    activeSessions,
+    openOrders,
+  };
+}
+
+/**
+ * Helper to bump global master version for concurrent admin updates (TDD §9.3 #10).
+ */
+export async function nextMasterVersion(db: AppDb): Promise<number> {
+  const [m, t, r, u, s] = await Promise.all([
+    db.select({ v: menuItems.version }).from(menuItems).orderBy(desc(menuItems.version)).limit(1),
+    db.select({ v: playTables.version }).from(playTables).orderBy(desc(playTables.version)).limit(1),
+    db.select({ v: ratePlans.version }).from(ratePlans).orderBy(desc(ratePlans.version)).limit(1),
+    db.select({ v: users.version }).from(users).orderBy(desc(users.version)).limit(1),
+    db.select({ v: settings.version }).from(settings).orderBy(desc(settings.version)).limit(1),
+  ]);
+  const currentMax = Math.max(
+    m[0]?.v ?? 0,
+    t[0]?.v ?? 0,
+    r[0]?.v ?? 0,
+    u[0]?.v ?? 0,
+    s[0]?.v ?? 0
+  );
+  return currentMax + 1;
+}
+
+export { lte };

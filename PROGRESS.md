@@ -22,7 +22,7 @@ Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI &
 | :--- | :--- | :---: | :--- |
 | **Pra-M0** | Sistem Desain & UI Prototype v2 (`ui-prototype-v2/`) | **Selesai** | 7 layar inti (`P1`, `P2`, `K3`, `K4`, `K6`, `A2`, `A4`) + aset media HD & animasi terverifikasi |
 | **M0** | Fondasi Monorepo, `packages/shared`, `packages/db`, `packages/ui`, CI | **Selesai** | Turborepo, `shared` (33 tes), `db` (`db:verify` PGlite), `ui`, & GitHub Actions CI lulus |
-| **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Berjalan** | Memulai `apps/api` (Hono, Auth, `/sync/push`, `/sync/pull`, 13 tes TDD §9.3) |
+| **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Berjalan** | `apps/api` selesai (14/14 tes TDD §9.3 lulus); lanjut ke `apps/pos` (PWA + Dexie) |
 | **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Belum** | Kalkulasi HPP tertimbang & kartu stok |
 | **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Belum** | Sinkronisasi realtime 2 layar via `/api/v1/ws` |
 | **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean BullMQ (`A2`, `A9`-`A11`) | **Belum** | Ekspor CSV/PDF & laporan pajak bulanan |
@@ -54,16 +54,16 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 
 ---
 
-### M1: Backend API, Auth, Offline Sync & Kasir POS Inti (PRD §7A/E/G, TDD §2-6) — `[ ]`
-- [ ] `apps/api` (Hono di Node 22): struktur server, validasi env Zod (TDD §10.2), format error standar (TDD §5), dan OpenAPI otomatis dari Zod.
-- [ ] Autentikasi & Otorisasi (TDD §6): Better Auth (`POST /api/v1/auth/login`), login demo per peran (`POST /api/v1/auth/demo`), login PIN kasir (`POST /api/v1/auth/pin`), manajemen perangkat kasir (`/api/v1/auth/devices`), dan middleware RBAC.
-- [ ] Protokol Sinkronisasi Offline (TDD §2): `POST /api/v1/sync/push` (idempoten per perintah, tabel `sync_mutations`, koreksi clock anomaly, aturan konflik, `DEPENDENCY_REJECTED`, `TABLE_BUSY`, `sync.price_mismatch`) dan `GET /api/v1/sync/pull?cursor=`.
-- [ ] State Machine server-side (TDD §3): `orders.status`, `table_sessions`, `shifts`, dan perhitungan kas seharusnya per shift.
-- [ ] Endpoint publik struk digital `GET /api/v1/public/receipts/:token` (tanpa login, POS-13).
+### M1: Backend API, Auth, Offline Sync & Kasir POS Inti (PRD §7A/E/G, TDD §2-6) — `[~]` BERJALAN
+- [x] `apps/api` (Hono di Node 22): struktur server, validasi Zod, format error standar 21 kode (TDD §5), dan bootstrap PGlite lokal.
+- [x] Autentikasi & Otorisasi (TDD §6): login demo per peran (`POST /api/v1/auth/demo`), login PIN kasir (`POST /api/v1/auth/pin`), manajemen perangkat kasir (`POST/DELETE /api/v1/auth/devices` + `DEVICE_REVOKED`), dan otorisasi RBAC.
+- [x] Protokol Sinkronisasi Offline (TDD §2): `POST /api/v1/sync/push` (12 command MVP, mutex per perangkat, idempoten `mutationId`, koreksi clock skew & clamping `sync.clock_anomaly`, `DEPENDENCY_REJECTED`, `TABLE_BUSY`, `USER_INACTIVE`, `sync.price_mismatch`, `retryOf`) dan `GET /api/v1/sync/pull?cursor=`.
+- [x] State Machine server-side (TDD §3): `orders.status`, `table_sessions`, `shifts`, serta potongan/pengembalian stok resep otomatis.
+- [x] Endpoint publik struk digital `GET /api/v1/public/receipts/:token` (tanpa login, POS-13) dan `GET /api/v1/tables`.
+- [x] Lulus seluruh **13 Skenario Sinkronisasi Wajib** (TDD §9.3) + tes auth/public receipt dalam tes integrasi otomatis (`apps/api/src/__tests__/sync.test.ts` — 14/14 lulus).
 - [ ] `apps/pos` (React + Vite PWA): Dexie (IndexedDB), TanStack Query, service worker, antrean mutasi offline, dan porting UI `PosTopBar`, `K3`, `K6` dari `ui-prototype-v2/`.
 - [ ] Bangun layar kasir yang belum ada di prototipe: `K1` (Login PIN), `K2` (Buka Shift), `K7` (Pesanan Terbuka), `K8` (Tutup Shift), `K9` (Status Sinkronisasi & Kirim Ulang).
 - [ ] Integrasi cetak struk thermal (TDD §8.3).
-- [ ] Lulus seluruh **13 Skenario Sinkronisasi Wajib** (TDD §9.3) dalam tes integrasi otomatis.
 
 ---
 
