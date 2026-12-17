@@ -1,0 +1,153 @@
+# PROGRESS.md: Coffee & Cue Makassar
+
+Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI & desain) hingga rilis penuh (MVP M0-M5 & pasca-MVP).
+
+## Dokumen Acuan Utama
+- **PRD:** [PRD Coffee & Cue — Sistem Kafe, Resto & Hiburan.md](./PRD%20Coffee%20%26%20Cue%20%E2%80%94%20Sistem%20Kafe%2C%20Resto%20%26%20Hiburan.md)
+- **TDD:** [TDD Coffee & Cue — Technical Design Document.md](./TDD%20Coffee%20%26%20Cue%20%E2%80%94%20Technical%20Design%20Document.md)
+- **Produk:** [PRODUCT.md](./PRODUCT.md)
+- **Sistem Desain UI v2:** [ui-prototype-v2/DESIGN.md](./ui-prototype-v2/DESIGN.md)
+- **Handoff Sesi Terakhir:** [HANDOFF.md](./HANDOFF.md)
+
+## Legenda Status
+- `[x]` Selesai & terverifikasi
+- `[~]` Selesai di prototipe UI (`ui-prototype-v2/`, data lokal/simulasi), belum terhubung ke monorepo/backend produksi
+- `[ ]` Belum dikerjakan
+
+---
+
+## Ringkasan Progres Saat Ini
+
+| Tahap | Cakupan | Status | Keterangan |
+| :--- | :--- | :---: | :--- |
+| **Pra-M0** | Sistem Desain & UI Prototype v2 (`ui-prototype-v2/`) | **Selesai** | 7 layar inti (`P1`, `P2`, `K3`, `K4`, `K6`, `A2`, `A4`) + aset media HD & animasi terverifikasi |
+| **M0** | Fondasi Monorepo, `packages/shared`, `packages/db`, `packages/ui`, CI | **Belum** | Siap dimulai setelah repositori Git & Turborepo diinisialisasi |
+| **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Belum** | 13 skenario sinkronisasi wajib (TDD §9.3) |
+| **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Belum** | Kalkulasi HPP tertimbang & kartu stok |
+| **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Belum** | Sinkronisasi realtime 2 layar via `/api/v1/ws` |
+| **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean BullMQ (`A2`, `A9`-`A11`) | **Belum** | Ekspor CSV/PDF & laporan pajak bulanan |
+| **M5** | Publik Demo, E2E Playwright, Observabilitas & Deploy Docker Compose | **Belum** | Caddy HTTPS, Sentry, Pino, reset demo 03.00 WITA |
+
+---
+
+## Detail Progres Per Fase
+
+### Pra-M0: Sistem Desain & UI Prototype v2 (`ui-prototype-v2/`) — `[x]` SELESAI
+Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implementasi monorepo penuh.
+- [x] Menyusun `ui-prototype-v2/DESIGN.md` (palet espresso `#120C09`, parchment `#EFE5D8`, caramel `#D9A66C`, 9 pasangan kontras lolos WCAG AA).
+- [x] Membuat 19 aset media v2 di `ui-prototype-v2/public/images/v2/` (4 cutout minuman hero, 3 foto hero, 3 foto cerita, 3 ornamen transparan, 2 cutout biliar, dan 4 logo HD transparan versi putih & hitam: `logo-white.png`, `logo-black.png`, `logo-mark-white.png`, `logo-mark-black.png`).
+- [x] Membangun `P1` Halaman Profil Editorial (`P1LandingV2.tsx`) dengan Hero Glace, `#cerita` Grindhouse, `#menu` 4 kategori, `#biliar` 2 band skulptural + tarif transparan, `#ulasan` GSAP marquee, `#reservasi` WhatsApp VIP, `#lokasi` footer, dan smooth scroll Lenis tersinkronisasi GSAP `ScrollTrigger`.
+- [x] Menyelaraskan `PosTopBar`, `K3` (Kasir Menu & Keranjang), `K4` (Denah Meja 9-feet `BilliardTableTopDown`), `K6` (Pembayaran & Split Bill), dan `P2` (Struk Digital `80mm`/`58mm`) dengan tipografi `Cormorant Garamond` + `Plus Jakarta Sans tabular-nums`, logo HD, serta Mode Malam gelap & Mode Siang frosted-latte.
+- [x] Membangun ulang `AdminShell`, `A2` (Dashboard Pemilik), dan `A4` (Editor Resep & HPP) dengan gaya workspace glassy espresso-latte, pill sidebar `58px` + caramel active glow, animasi logo intro -> circular `clip-path` reveal, count-up metrics, 44 animated ticks, dan live alert toastbox dengan countdown ring.
+- [x] Memverifikasi seluruh 7 layar di browser (`1440x820` & mobile `390x844`) dan lulus `npm run build` (`tsc --noEmit && vite build`, 0 error TypeScript, 0 console error, 0 broken image).
+
+---
+
+### M0: Fondasi Monorepo, Logika Bersama & Database (PRD §12, TDD §7) — `[ ]`
+- [ ] Inisialisasi Git repository dan struktur Turborepo (`apps/web`, `apps/pos`, `apps/api`, `packages/shared`, `packages/db`, `packages/ui`) dengan TypeScript strict.
+- [ ] `packages/shared`: pindahkan & lengkapi logika bisnis murni (kalkulasi tarif meja lintas batas/hari operasional/pembulatan 15 mnt/durasi minimum, kalkulasi total & multi-pajak PBJT, HPP tertimbang & margin, skema validasi Zod, enum & tipe bersama).
+- [ ] `packages/shared` Unit Tests (Vitest): lulus seluruh kasus uji wajib tarif meja & total pesanan (TDD §7.4).
+- [ ] `packages/db`: definisi skema Drizzle ORM + PostgreSQL 16 (seluruh enum & tabel TDD §7.1-7.2), migrasi awal, dan seed deterministik Coffee & Cue Makassar (12 menu, 19 bahan, 8 meja, 6 paket tarif, 5 user, 90 hari transaksi ~5.000 pesanan & ~1.900 sesi meja).
+- [ ] Skrip `db:verify` (PGlite): memverifikasi pembayaran = total, subtotal = item aktif + sesi meja, tanpa sesi tumpang tindih, saldo stok tidak negatif, dan biaya sesi = rinciannya (TDD §7.5).
+- [ ] `packages/ui`: porting token desain, font, logo HD, dan komponen dasar dari `ui-prototype-v2/`.
+- [ ] Gerbang CI dasar di GitHub Actions (typecheck, lint, unit, `db:verify`, build).
+
+---
+
+### M1: Backend API, Auth, Offline Sync & Kasir POS Inti (PRD §7A/E/G, TDD §2-6) — `[ ]`
+- [ ] `apps/api` (Hono di Node 22): struktur server, validasi env Zod (TDD §10.2), format error standar (TDD §5), dan OpenAPI otomatis dari Zod.
+- [ ] Autentikasi & Otorisasi (TDD §6): Better Auth (`POST /api/v1/auth/login`), login demo per peran (`POST /api/v1/auth/demo`), login PIN kasir (`POST /api/v1/auth/pin`), manajemen perangkat kasir (`/api/v1/auth/devices`), dan middleware RBAC.
+- [ ] Protokol Sinkronisasi Offline (TDD §2): `POST /api/v1/sync/push` (idempoten per perintah, tabel `sync_mutations`, koreksi clock anomaly, aturan konflik, `DEPENDENCY_REJECTED`, `TABLE_BUSY`, `sync.price_mismatch`) dan `GET /api/v1/sync/pull?cursor=`.
+- [ ] State Machine server-side (TDD §3): `orders.status`, `table_sessions`, `shifts`, dan perhitungan kas seharusnya per shift.
+- [ ] Endpoint publik struk digital `GET /api/v1/public/receipts/:token` (tanpa login, POS-13).
+- [ ] `apps/pos` (React + Vite PWA): Dexie (IndexedDB), TanStack Query, service worker, antrean mutasi offline, dan porting UI `PosTopBar`, `K3`, `K6` dari `ui-prototype-v2/`.
+- [ ] Bangun layar kasir yang belum ada di prototipe: `K1` (Login PIN), `K2` (Buka Shift), `K7` (Pesanan Terbuka), `K8` (Tutup Shift), `K9` (Status Sinkronisasi & Kirim Ulang).
+- [ ] Integrasi cetak struk thermal (TDD §8.3).
+- [ ] Lulus seluruh **13 Skenario Sinkronisasi Wajib** (TDD §9.3) dalam tes integrasi otomatis.
+
+---
+
+### M2: Stok, HPP Otomatis & Master Data Admin (PRD §7B, TDD §4.4-4.5) — `[ ]`
+- [ ] API Master Data: `/menu-items`, `/ingredients`, `/menu-items/:id/recipe`, `/settings`, `/users` (soft delete untuk menu & bahan).
+- [ ] API Pergerakan Stok: `POST /stock/purchases` (dengan konversi satuan & update harga rata-rata tertimbang), `POST /stock/waste`, `POST /stock/opname`, `GET /stock/balances`, `GET /stock/movements`.
+- [ ] `apps/web` (Next.js App Router): porting `AdminShell` dan `A4` (Editor Resep & HPP) dari `ui-prototype-v2/` terhubung langsung ke API.
+- [ ] Bangun layar admin: `A1` (Login), `A3` (Menu), `A5` (Bahan & Stok + Kartu Stok), `A6` (Pembelian), `A7` (Stok Opname & Waste), `A12` (Pengguna & Pengaturan), `A13` (Perangkat Kasir).
+
+---
+
+### M3: Meja Biliar Berbasis Waktu & Realtime WebSocket (PRD §7C, TDD §8.1) — `[ ]`
+- [ ] API Master Meja & Tarif: `/tables`, `/rate-plans` (validasi larangan tarif tumpang tindih & soft delete).
+- [ ] WebSocket `/api/v1/ws` dengan `pg_notify` untuk broadcast event `table.updated`, `order.updated`, `master.changed`, `sync.status`.
+- [ ] Porting `K4` (Denah Meja + `BilliardTableTopDown`) dari `ui-prototype-v2/` ke `apps/pos` terhubung ke `/sync/push` & WebSocket.
+- [ ] Bangun layar `K5` (Detail Meja penuh: sesi berjalan, tambah F&B, pindah meja, selesai) dan `A8` (Meja & Tarif dengan pratinjau garis waktu 24 jam per jenis hari).
+- [ ] Verifikasi realtime 2 layar berdampingan (momen "wow" demo #3).
+
+---
+
+### M4: Dashboard Pemilik, Laporan, Audit Log & Antrean Job (PRD §7D/F, TDD §4.6/8.2) — `[ ]`
+- [ ] Antrean Job (Redis 7 + BullMQ): worker ekspor PDF/CSV, agregasi laporan harian, dan notifikasi asinkron.
+- [ ] API Laporan & Log: `/reports/summary`, `/reports/sales-trend`, `/reports/menu`, `/reports/tables`, `/reports/shifts/:id`, `/reports/monthly-tax`, `/activity-logs`.
+- [ ] Porting `A2` (Dashboard Pemilik) dari `ui-prototype-v2/` ke `apps/web` terhubung ke data API & laporan real-time.
+- [ ] Bangun layar `A9` (Laporan + Ekspor CSV/PDF), `A10` (Riwayat Pesanan + Void berwenang), dan `A11` (Log Aktivitas berfilter).
+
+---
+
+### M5: Publik Demo, E2E Testing, Observabilitas & Deployment (PRD §16, TDD §9-10) — `[ ]`
+- [ ] Porting `P1` (Halaman Depan + tombol masuk demo per peran & mode tur opsional) dan `P2` (Struk Digital via token QR) ke `apps/web`.
+- [ ] Tes End-to-End (Playwright) mencakup 5 momen "wow" demo (PRD §16): offline sync, tarif lintas batas di struk, realtime 2 layar meja, editor resep live HPP, dan audit log void/diskon.
+- [ ] Observabilitas: integrasi Sentry + log terstruktur Pino per perangkat.
+- [ ] Deployment Docker Compose (TDD §10.1): layanan `caddy` (HTTPS otomatis), `web`, `pos`, `api`, `postgres`, `redis`, backup harian, dan jadwal reset data demo 03.00 WITA.
+- [ ] Audit kinerja & Lighthouse serta verifikasi penuh gerbang CI (TDD §9.4).
+
+---
+
+### Pasca-MVP (Backlog Tahap 2 - Tahap 4 sesuai PRD §15) — `[ ]`
+- [ ] **Tahap 2:** Reservasi online + DP, QR order dari meja, notifikasi WhatsApp, add-on menu, supplier & purchase order, karaoke dan rental PS.
+- [ ] **Tahap 3:** Kitchen Display System (KDS), member & loyalty, IoT lampu meja (ESP32 + relay + Mosquitto MQTT), layanan `apps/forecast` (Python FastAPI) untuk prediksi penjualan & kebutuhan bahan.
+- [ ] **Tahap 4:** Multi-cabang dan mode offline penuh untuk admin.
+
+---
+
+## Matriks Kelengkapan 24 Layar (PRD §14)
+
+| Kode | Nama Layar | Grup | Prototipe UI (`ui-prototype-v2`) | Integrasi Produksi (`apps/*`) | Catatan |
+| :---: | :--- | :--- | :---: | :---: | :--- |
+| **P1** | Halaman Depan / Profil | Publik | `[x]` Selesai | `[ ]` Belum | `P1LandingV2.tsx` + Lenis + GSAP + aset v2 |
+| **P2** | Struk Digital (QR) | Publik | `[x]` Selesai | `[ ]` Belum | `P2DigitalReceipt.tsx` (`80mm`/`58mm`, logo HD) |
+| **K1** | Login PIN Kasir | Kasir | `[ ]` Belum | `[ ]` Belum | Daftar kasir aktif + papan angka besar |
+| **K2** | Buka Shift | Kasir | `[ ]` Belum | `[ ]` Belum | Input kas awal |
+| **K3** | Beranda Kasir (POS) | Kasir | `[x]` Selesai | `[ ]` Belum | `K3PosHome.tsx` (Mode Malam & Mode Siang frosted) |
+| **K4** | Denah Meja Biliar | Kasir | `[x]` Selesai | `[ ]` Belum | `K4TableMap.tsx` + `BilliardTableTopDown.tsx` |
+| **K5** | Detail Meja | Kasir | `[~]` Parsial | `[ ]` Belum | Panel detail saat ini tergabung di samping `K4` |
+| **K6** | Pembayaran | Kasir | `[x]` Selesai | `[ ]` Belum | `K6Payment.tsx` (tunai, QRIS, split payment) |
+| **K7** | Pesanan Terbuka | Kasir | `[ ]` Belum | `[ ]` Belum | Daftar pesanan belum lunas lintas shift |
+| **K8** | Tutup Shift | Kasir | `[ ]` Belum | `[ ]` Belum | Ringkasan per metode, kas seharusnya vs aktual |
+| **K9** | Status Sinkronisasi | Kasir | `[ ]` Belum | `[ ]` Belum | Daftar antrean/gagal + tombol kirim ulang |
+| **A1** | Login Admin | Admin | `[ ]` Belum | `[ ]` Belum | Email + kata sandi (Better Auth) |
+| **A2** | Dashboard Pemilik | Admin | `[x]` Selesai | `[ ]` Belum | `A2Dashboard.tsx` (gaya glassy espresso-latte) |
+| **A3** | Kelola Menu | Admin | `[ ]` Belum | `[ ]` Belum | Tabel menu, kategori, harga, aktif/nonaktif |
+| **A4** | Editor Resep & HPP | Admin | `[x]` Selesai | `[ ]` Belum | `A4RecipeEditor.tsx` (live HPP & margin) |
+| **A5** | Bahan & Stok | Admin | `[ ]` Belum | `[ ]` Belum | Saldo stok, status minimum, kartu stok |
+| **A6** | Pembelian Bahan | Admin | `[ ]` Belum | `[ ]` Belum | Form pembelian + konversi satuan |
+| **A7** | Stok Opname & Waste | Admin | `[ ]` Belum | `[ ]` Belum | Input stok fisik & selisih otomatis |
+| **A8** | Meja & Tarif | Admin | `[ ]` Belum | `[ ]` Belum | Editor tarif + pratinjau garis waktu 24 jam |
+| **A9** | Laporan & Ekspor | Admin | `[ ]` Belum | `[ ]` Belum | Penjualan, menu, meja, shift, pajak + CSV/PDF |
+| **A10** | Riwayat Pesanan | Admin | `[ ]` Belum | `[ ]` Belum | Cari pesanan, detail, struk, void berwenang |
+| **A11** | Log Aktivitas | Admin | `[~]` Parsial | `[ ]` Belum | Ringkasan log berfilter ada di kartu `A2` |
+| **A12** | Pengguna & Pengaturan | Admin | `[ ]` Belum | `[ ]` Belum | Pengguna, peran, PIN, pajak, service, jam buka |
+| **A13** | Perangkat Kasir | Admin | `[ ]` Belum | `[ ]` Belum | Daftar perangkat, daftarkan, cabut, discard |
+
+---
+
+## Log Pembaruan Progres
+
+- **2026-12-07:** Pembersihan tombol POS/simulasi di `P1LandingV2.tsx`, penambahan tombol Hero `Lihat Menu` -> `#menu`, integrasi smooth scroll `lenis` tersinkronisasi GSAP `ScrollTrigger`, perbaikan tautan `Lihat Daftar Tarif` -> `#biliar-band-2`, dan pembuatan 4 aset logo HD transparan (putih & hitam).
+- **2026-12-08:** Penyelarasan penuh `PosTopBar`, `K3`, `K4`, `K6`, dan `P2` terhadap sistem desain `P1` (logo HD, `Cormorant Garamond`, `Plus Jakarta Sans tabular-nums`, foto menu v2, pill controls).
+- **2026-12-09:** Pembangunan ulang `AdminShell`, `A2Dashboard`, dan `A4RecipeEditor` mengikuti referensi workspace glassy espresso-latte beserta animasi logo intro -> circular `clip-path` reveal (termasuk perbaikan StrictMode, `z-index`, dan presisi `fixed left-0 top-0`), serta penyelarasan Mode Siang `K3`/`K4`/`K6` ke frosted latte.
+- **2026-12-17:** Pembuatan dokumen pelacak progres menyeluruh `PROGRESS.md` mengacu pada PRD §1-18 dan TDD §1-11.
+
+---
+
+## Aturan Pemeliharaan `PROGRESS.md`
+1. Setiap kali satu item/layar/endpoint selesai dan lolos verifikasi (`npm run build` / tes / browser), ubah status `[ ]` -> `[x]` (atau `[~]` jika baru tahap UI) dan tambahkan satu baris di **Log Pembaruan Progres**.
+2. Gunakan `PROGRESS.md` untuk melihat **peta besar proyek dari awal sampai rilis**, dan gunakan `HANDOFF.md` untuk melihat **konteks teknis detail & langkah konkret sesi berikutnya**.
