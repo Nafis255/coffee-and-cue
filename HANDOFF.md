@@ -22,7 +22,9 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
   - Layar Kasir POS (`PosTopBar`, `K3`, `K4`, `K6`) & Struk Digital (`P2`): sudah diselaraskan penuh dengan sistem desain P1 (`logo-mark-white.png` transparan tanpa kotak putih, tipografi brand & judul `Cormorant Garamond`, seluruh nominal Rupiah/timer/numpad memakai `Plus Jakarta Sans` `tabular-nums` tanpa `font-mono` kecuali ID/referensi/URL QR, foto menu v2 untuk `menu-1`/`menu-2`/`menu-5` disamakan di `demoData.ts`, serta pill tabs/search/CTA `rounded-full` dengan warna `#D9A66C`/`#1A100A`). Mode Siang di `K3`/`K4`/`K6` kini juga memakai gradasi latte radial (`.bg-frosted-day-stage`) dan kartu frosted white glass (`.pos-day-card`, `.pos-day-sub`, `.glass-light`) yang serasi dengan `A2`/`A4`.
   - Layar Panel Pengelola (`AdminShell`, `A2`, `A4`): dibangun ulang mengikuti referensi glassy espresso-latte workspace (`#ece5dd` stage, frosted latte shell, 58px espresso pill sidebar dengan caramel active glow + notch + `/images/v2/logo-mark-white.png`, animasi logo intro -> circular `clip-path` reveal yang aman di React StrictMode, Bento Grid A2 dengan staggered blur rise-in, count-up numbers, split bar, 44 animated ticks, live alert toastbox dengan SVG countdown ring 6 detik, kalender operasional, kartu Margin Menu, Audit & Aktivitas ber-tab, serta A4 Editor Resep & HPP interaktif dalam gaya yang serasi).
   - Monorepo M0 (**SELESAI**): `@coffee-and-cue/shared` (33/33 tes TDD §7.4), `@coffee-and-cue/db` (10 enum, 16 tabel PostgreSQL 16, seed 90 hari, `db:verify` PGlite 5/5 invariant), `@coffee-and-cue/ui` (tokens + logo HD), dan `.github/workflows/ci.yml` lulus `pnpm typecheck`, `pnpm test`, serta `pnpm build`.
-  - M1 Step 1 (`apps/api` — **SELESAI**): Hono API + Auth (`/auth/demo`, `/auth/pin`, `/auth/devices` + `DEVICE_REVOKED`) + Offline Sync Engine (`/sync/push` 12 command MVP, mutex per perangkat, idempotensi, clock skew/clamping, HMAC `actorProof`, `DEPENDENCY_REJECTED`, `TABLE_BUSY`, `NO_RATE_FOR_TIME`, `sync.price_mismatch`, `retryOf`, `/sync/pull?cursor=`) + Public Receipt (`/public/receipts/:token`) + `/tables`. Seluruh **14/14 tes integrasi** (13 skenario TDD §9.3 + auth/receipt) lulus bersama `pnpm typecheck` (6/6) & `pnpm build` (4/4). Memasuki **M1 Step 2 (`apps/pos`)**.
+  - M1 (**SELESAI**):
+    - `apps/api`: Hono API + Auth + Offline Sync Engine (`/sync/push` 12 command MVP, `/sync/pull?cursor=`) + Public Receipt + 14/14 tes integrasi TDD §9.3 (`8290ad4`).
+    - `apps/pos`: PWA Kasir React 19 + Vite 6 + Dexie IndexedDB + TanStack Query + `K1`, `K2`, `K3`, `K6`, `K7`, `K8`, `K9` + cetak thermal 80mm/58mm. Lulus `pnpm typecheck` (8/8), `pnpm test` (54 tes), `pnpm build` (5/5), dan verifikasi browser live `K1 -> K2 -> K3 -> K6 -> K9` (0 error). Memasuki **M2 (Stok, HPP Otomatis & Master Data Admin)**.
   - Widget mengambang `Pindah Layar (P1)` di pojok kanan bawah `App.tsx` tetap dipertahankan sesuai permintaan pengguna.
 - **Belum Selesai / Menunggu Konfirmasi Pengguna**:
   - Tidak ada item tertunda di halaman profil v2 (seluruh navigasi POS di `P1LandingV2.tsx` sudah dibersihkan, sementara widget `Pindah Layar (P1)` di `App.tsx` dipertahankan sesuai permintaan pengguna).
@@ -74,7 +76,9 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 
 ## 6. Next step (Langkah Berikutnya)
 
-1. **M1 Step 2 (`apps/pos`)**:
-   - Bangun aplikasi PWA Kasir (`React + Vite + Tailwind + Dexie IndexedDB + TanStack Query`) dengan antrean mutasi offline dan sync worker menuju `apps/api`.
-   - Porting `PosTopBar`, `K3` (Kasir Menu & Keranjang), dan `K6` (Pembayaran & Split Bill) dari `ui-prototype-v2/`.
-   - Bangun layar kasir baru: `K1` (Login PIN), `K2` (Buka Shift), `K7` (Pesanan Terbuka), `K8` (Tutup Shift), dan `K9` (Status Sinkronisasi & Kirim Ulang).
+1. **M2 Step 1 (`apps/api` — Master Data, Resep/HPP & Pergerakan Stok)**:
+   - Implementasikan endpoint Master Data (`/menu-items`, `/menu-items/:id/recipe`, `/ingredients`, `/settings`, `/users`, `/devices`) dengan RBAC, soft delete, kalkulasi HPP & margin live, dan bump master version untuk `/sync/pull`.
+   - Implementasikan endpoint Pergerakan Stok (`POST /stock/purchases` dengan HPP rata-rata tertimbang, `POST /stock/waste`, `POST /stock/opname`, `GET /stock/balances`, `GET /stock/movements`).
+   - Tulis dan jalankan suite tes integrasi `apps/api/src/__tests__/admin-stock.test.ts`.
+2. **M2 Step 2 (`apps/web` — Panel Admin Next.js / Vite)**:
+   - Porting `AdminShell` & `A4` (Editor Resep & HPP) serta bangun `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13` terhubung ke `apps/api`.

@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+:root {
+  --font-display: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bg-pos-night {
+  background: radial-gradient(circle at 18% 0%, #241710 0%, #120C09 55%, #0D0806 100%);
+}
+
+.bg-pos-day {
+  background: radial-gradient(circle at 15% 0%, #F7F1E8 0%, #EFE5D8 55%, #E7D9C8 100%);
+}
+
+.pos-card-night {
+  background: rgba(29, 20, 15, 0.78);
+  border: 1px solid rgba(217, 166, 108, 0.14);
+  backdrop-filter: blur(14px);
+}
+
+.pos-card-day {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(26, 16, 10, 0.1);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 30px -14px rgba(40, 22, 12, 0.12);
+}

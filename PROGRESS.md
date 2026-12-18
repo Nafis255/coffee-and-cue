@@ -22,8 +22,8 @@ Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI &
 | :--- | :--- | :---: | :--- |
 | **Pra-M0** | Sistem Desain & UI Prototype v2 (`ui-prototype-v2/`) | **Selesai** | 7 layar inti (`P1`, `P2`, `K3`, `K4`, `K6`, `A2`, `A4`) + aset media HD & animasi terverifikasi |
 | **M0** | Fondasi Monorepo, `packages/shared`, `packages/db`, `packages/ui`, CI | **Selesai** | Turborepo, `shared` (33 tes), `db` (`db:verify` PGlite), `ui`, & GitHub Actions CI lulus |
-| **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Berjalan** | `apps/api` selesai (14/14 tes TDD §9.3 lulus); lanjut ke `apps/pos` (PWA + Dexie) |
-| **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Belum** | Kalkulasi HPP tertimbang & kartu stok |
+| **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Selesai** | `apps/api` (14/14 tes TDD §9.3) & `apps/pos` (PWA + Dexie + K1/K2/K3/K6/K7/K8/K9 + thermal) terverifikasi |
+| **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Berjalan** | Memulai M2 Step 1: API Master Data, Resep/HPP & Pergerakan Stok (`apps/api`) |
 | **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Belum** | Sinkronisasi realtime 2 layar via `/api/v1/ws` |
 | **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean BullMQ (`A2`, `A9`-`A11`) | **Belum** | Ekspor CSV/PDF & laporan pajak bulanan |
 | **M5** | Publik Demo, E2E Playwright, Observabilitas & Deploy Docker Compose | **Belum** | Caddy HTTPS, Sentry, Pino, reset demo 03.00 WITA |
@@ -54,16 +54,16 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 
 ---
 
-### M1: Backend API, Auth, Offline Sync & Kasir POS Inti (PRD §7A/E/G, TDD §2-6) — `[~]` BERJALAN
+### M1: Backend API, Auth, Offline Sync & Kasir POS Inti (PRD §7A/E/G, TDD §2-6) — `[x]` SELESAI
 - [x] `apps/api` (Hono di Node 22): struktur server, validasi Zod, format error standar 21 kode (TDD §5), dan bootstrap PGlite lokal.
 - [x] Autentikasi & Otorisasi (TDD §6): login demo per peran (`POST /api/v1/auth/demo`), login PIN kasir (`POST /api/v1/auth/pin`), manajemen perangkat kasir (`POST/DELETE /api/v1/auth/devices` + `DEVICE_REVOKED`), dan otorisasi RBAC.
 - [x] Protokol Sinkronisasi Offline (TDD §2): `POST /api/v1/sync/push` (12 command MVP, mutex per perangkat, idempoten `mutationId`, koreksi clock skew & clamping `sync.clock_anomaly`, `DEPENDENCY_REJECTED`, `TABLE_BUSY`, `USER_INACTIVE`, `sync.price_mismatch`, `retryOf`) dan `GET /api/v1/sync/pull?cursor=`.
 - [x] State Machine server-side (TDD §3): `orders.status`, `table_sessions`, `shifts`, serta potongan/pengembalian stok resep otomatis.
 - [x] Endpoint publik struk digital `GET /api/v1/public/receipts/:token` (tanpa login, POS-13) dan `GET /api/v1/tables`.
 - [x] Lulus seluruh **13 Skenario Sinkronisasi Wajib** (TDD §9.3) + tes auth/public receipt dalam tes integrasi otomatis (`apps/api/src/__tests__/sync.test.ts` — 14/14 lulus).
-- [ ] `apps/pos` (React + Vite PWA): Dexie (IndexedDB), TanStack Query, service worker, antrean mutasi offline, dan porting UI `PosTopBar`, `K3`, `K6` dari `ui-prototype-v2/`.
-- [ ] Bangun layar kasir yang belum ada di prototipe: `K1` (Login PIN), `K2` (Buka Shift), `K7` (Pesanan Terbuka), `K8` (Tutup Shift), `K9` (Status Sinkronisasi & Kirim Ulang).
-- [ ] Integrasi cetak struk thermal (TDD §8.3).
+- [x] `apps/pos` (React 19 + Vite 6 PWA): Dexie IndexedDB, TanStack Query, service worker (`sw.js`), antrean mutasi offline + HMAC browser, dan porting `PosTopBar`, `K3`, `K6` selaras sistem desain v2.
+- [x] Layar kasir baru di `apps/pos`: `K1` (Login PIN), `K2` (Buka Shift), `K7` (Pesanan Terbuka + Void beralasan), `K8` (Tutup Shift & Rekonsiliasi Kas), `K9` (Status Sinkronisasi & Kirim Ulang `retryOf`).
+- [x] Integrasi cetak struk thermal `80mm`/`58mm` (`apps/pos/src/lib/receipt.ts`, TDD §8.3) + verifikasi browser penuh `K1 -> K2 -> K3 -> K6 -> K9` (0 console error, 0 broken image).
 
 ---
 
@@ -114,15 +114,15 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 | :---: | :--- | :--- | :---: | :---: | :--- |
 | **P1** | Halaman Depan / Profil | Publik | `[x]` Selesai | `[ ]` Belum | `P1LandingV2.tsx` + Lenis + GSAP + aset v2 |
 | **P2** | Struk Digital (QR) | Publik | `[x]` Selesai | `[ ]` Belum | `P2DigitalReceipt.tsx` (`80mm`/`58mm`, logo HD) |
-| **K1** | Login PIN Kasir | Kasir | `[ ]` Belum | `[ ]` Belum | Daftar kasir aktif + papan angka besar |
-| **K2** | Buka Shift | Kasir | `[ ]` Belum | `[ ]` Belum | Input kas awal |
-| **K3** | Beranda Kasir (POS) | Kasir | `[x]` Selesai | `[ ]` Belum | `K3PosHome.tsx` (Mode Malam & Mode Siang frosted) |
-| **K4** | Denah Meja Biliar | Kasir | `[x]` Selesai | `[ ]` Belum | `K4TableMap.tsx` + `BilliardTableTopDown.tsx` |
-| **K5** | Detail Meja | Kasir | `[~]` Parsial | `[ ]` Belum | Panel detail saat ini tergabung di samping `K4` |
-| **K6** | Pembayaran | Kasir | `[x]` Selesai | `[ ]` Belum | `K6Payment.tsx` (tunai, QRIS, split payment) |
-| **K7** | Pesanan Terbuka | Kasir | `[ ]` Belum | `[ ]` Belum | Daftar pesanan belum lunas lintas shift |
-| **K8** | Tutup Shift | Kasir | `[ ]` Belum | `[ ]` Belum | Ringkasan per metode, kas seharusnya vs aktual |
-| **K9** | Status Sinkronisasi | Kasir | `[ ]` Belum | `[ ]` Belum | Daftar antrean/gagal + tombol kirim ulang |
+| **K1** | Login PIN Kasir | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K1PinLogin.tsx` (100% offline) |
+| **K2** | Buka Shift | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K2OpenShift.tsx` |
+| **K3** | Beranda Kasir (POS) | Kasir | `[x]` Selesai | `[x]` Selesai | `apps/pos/src/screens/K3PosHome.tsx` (Mode Malam & Siang) |
+| **K4** | Denah Meja Biliar | Kasir | `[x]` Selesai | `[ ]` Belum | `K4TableMap.tsx` + `BilliardTableTopDown.tsx` (M3) |
+| **K5** | Detail Meja | Kasir | `[~]` Parsial | `[ ]` Belum | Panel detail saat ini tergabung di samping `K4` (M3) |
+| **K6** | Pembayaran | Kasir | `[x]` Selesai | `[x]` Selesai | `apps/pos/src/screens/K6Payment.tsx` + thermal 80mm/58mm |
+| **K7** | Pesanan Terbuka | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K7OpenOrders.tsx` + void beralasan |
+| **K8** | Tutup Shift | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K8CloseShift.tsx` + rekonsiliasi kas |
+| **K9** | Status Sinkronisasi | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K9SyncStatus.tsx` + `retryOf` |
 | **A1** | Login Admin | Admin | `[ ]` Belum | `[ ]` Belum | Email + kata sandi (Better Auth) |
 | **A2** | Dashboard Pemilik | Admin | `[x]` Selesai | `[ ]` Belum | `A2Dashboard.tsx` (gaya glassy espresso-latte) |
 | **A3** | Kelola Menu | Admin | `[ ]` Belum | `[ ]` Belum | Tabel menu, kategori, harga, aktif/nonaktif |
@@ -148,6 +148,8 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - **2026-12-17 (M0 Langkah 1):** Inisialisasi monorepo Turborepo (`pnpm` workspaces) dan pembangunan paket `@coffee-and-cue/shared` (`enums`, `money`, `rate`, `order`, `hpp`, `state`, `auth`, `schemas`) beserta 33 unit test Vitest yang lulus seluruh kasus uji wajib TDD §7.4.
 - **2026-12-17 (M0 Langkah 2):** Pembangunan `@coffee-and-cue/db` (10 enum & 16 tabel Drizzle ORM + `0000_initial.sql`, seed deterministik 90 hari, serta `db:verify` PGlite lulus 5/5 invariant TDD §7.5) dan penyelarasan enum TDD §7.1 di `@coffee-and-cue/shared`.
 - **2026-12-17 (M0 Selesai):** Pembangunan `@coffee-and-cue/ui` (token CSS/TS + 4 logo HD transparan) dan `.github/workflows/ci.yml` (Node 22 + pnpm 12: typecheck, Vitest, PGlite `db:verify`, build). Seluruh Milestone M0 selesai dan terverifikasi.
+- **2026-12-17 (M1 Langkah 1):** Pembangunan `@coffee-and-cue/api` (Hono, Auth, 12 command offline sync `/sync/push` & `/sync/pull`, public receipt) lulus 14/14 tes integrasi (13 skenario TDD §9.3 + auth/receipt) (`8290ad4`).
+- **2026-12-18 (M1 Selesai):** Pembangunan `@coffee-and-cue/pos` (PWA React 19 + Vite 6 + Dexie IndexedDB + TanStack Query + `K1`, `K2`, `K3`, `K6`, `K7`, `K8`, `K9` + cetak thermal 80mm/58mm), lulus `pnpm typecheck` (8/8), `pnpm test` (54 tes lintas 4 paket), `pnpm build` (5/5), dan verifikasi E2E browser live `K1 -> K2 -> K3 -> K6 -> K9` (0 console error, 0 broken image).
 
 ---
 

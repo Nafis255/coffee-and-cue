@@ -1,0 +1,475 @@
+import { useCallback, useEffect, useState } from 'react';
+import { calculateOrderTotals, type OrderType } from '@coffee-and-cue/shared';
+import {
+  ensureLocalSeed,
+  getMeta,
+  posDb,
+  setMeta,
+  type LocalMenuItem,
+  type LocalOrder,
+  type LocalPayment,
+  type LocalShift,
+  type LocalUser,
+  type OutboxMutation,
+} from './lib/db.js';
+import {
+  enqueueMutation,
+  flushOutbox,
+  newUuid,
+  pullMasterData,
+  retryRejectedMutation,
+} from './lib/sync.js';
+import { PosTopBar, type PosScreen } from './components/PosTopBar.js';
+import { K1PinLogin } from './screens/K1PinLogin.js';
+import { K2OpenShift } from './screens/K2OpenShift.js';
+import { K3PosHome, type CartLine } from './screens/K3PosHome.js';
+import { K6Payment } from './screens/K6Payment.js';
+import { K7OpenOrders } from './screens/K7OpenOrders.js';
+import { K8CloseShift } from './screens/K8CloseShift.js';
+import { K9SyncStatus } from './screens/K9SyncStatus.js';
+
+const TAX_CONFIG = {
+  serviceChargeBps: 500,
+  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 1000 },
+};
+
+export function App() {
+  const [ready, setReady] = useState(false);
+  const [users, setUsers] = useState<LocalUser[]>([]);
+  const [menus, setMenus] = useState<LocalMenuItem[]>([]);
+  const [orders, setOrders] = useState<LocalOrder[]>([]);
+  const [outbox, setOutbox] = useState<OutboxMutation[]>([]);
+  const [activeUser, setActiveUser] = useState<LocalUser | null>(null);
+  const [activeShift, setActiveShift] = useState<LocalShift | null>(null);
+  const [screen, setScreen] = useState<PosScreen>('K3');
+  const [editingOrder, setEditingOrder] = useState<LocalOrder | null>(null);
+  const [payingOrder, setPayingOrder] = useState<LocalOrder | null>(null);
+  const [theme, setTheme] = useState<'night' | 'day'>('night');
+  const [simulateOffline, setSimulateOffline] = useState(false);
+  const [deviceToken, setDeviceToken] = useState('');
+  const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
+
+  const refreshState = useCallback(async () => {
+    const [u, m, o, ob, openShift, savedTheme, savedOffline, savedToken] = await Promise.all([
+      posDb.users.toArray(),
+      posDb.menuItems.toArray(),
+      posDb.orders.toArray(),
+      posDb.outbox.toArray(),
+      posDb.shifts.filter((s) => s.closedAt === null).first(),
+      getMeta<'night' | 'day'>('theme', 'night'),
+      getMeta<boolean>('simulateOffline', false),
+      getMeta<string>('deviceToken', ''),
+    ]);
+    setUsers(u);
+    setMenus(m);
+    setOrders(o);
+    setOutbox(ob);
+    setActiveShift(openShift ?? null);
+    setTheme(savedTheme);
+    setSimulateOffline(savedOffline);
+    setDeviceToken(savedToken);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      await ensureLocalSeed();
+      if (!mounted) return;
+      await refreshState();
+      const savedUserId = await getMeta<string | null>('activeUserId', null);
+      if (savedUserId) {
+        const found = await posDb.users.get(savedUserId);
+        if (found && mounted) setActiveUser(found);
+      }
+      if (mounted) setReady(true);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [refreshState]);
+
+  const runSync = useCallback(async () => {
+    const res = await flushOutbox();
+    await pullMasterData();
+    await refreshState();
+    if (res.error) {
+      setLastSyncMessage(res.error);
+    } else if (res.offline) {
+      setLastSyncMessage('Mode Offline aktif. Seluruh mutasi tersimpan aman di IndexedDB.');
+    } else if (res.pushed > 0) {
+      setLastSyncMessage(
+        `Sinkronisasi selesai: ${res.applied} berhasil, ${res.rejected} ditolak.`
+      );
+    } else {
+      setLastSyncMessage('Semua data sudah sinkron.');
+    }
+  }, [refreshState]);
+
+  const handleLogin = async (user: LocalUser) => {
+    setActiveUser(user);
+    await setMeta('activeUserId', user.id);
+    await refreshState();
+  };
+
+  const handleLogout = async () => {
+    setActiveUser(null);
+    await setMeta('activeUserId', null);
+  };
+
+  const handleOpenShift = async (openingCash: number) => {
+    if (!activeUser) return;
+    const shiftId = newUuid();
+    const openedAt = new Date().toISOString();
+    const shift: LocalShift = {
+      id: shiftId,
+      userId: activeUser.id,
+      userName: activeUser.name,
+      openedAt,
+      closedAt: null,
+      openingCash,
+      closingCash: null,
+      closeNote: null,
+    };
+    await posDb.shifts.put(shift);
+    await enqueueMutation({
+      type: 'shift.open',
+      actor: activeUser,
+      payload: { shiftId, openingCash },
+    });
+    setActiveShift(shift);
+    setScreen('K3');
+    await runSync();
+  };
+
+  const handleSaveOpenOrder = async (data: {
+    orderType: OrderType;
+    dineInTable: string;
+    lines: CartLine[];
+    discount: number;
+    discountReason: string;
+    proceedToPay: boolean;
+  }) => {
+    if (!activeUser || !activeShift) return;
+
+    const orderItems = data.lines.map((l) => ({
+      id: newUuid(),
+      menuItemId: l.menuItem.id,
+      name: l.menuItem.name,
+      qty: l.qty,
+      unitPrice: l.menuItem.price,
+      taxCategory: l.menuItem.taxCategory,
+      status: 'active' as const,
+    }));
+
+    const totals = calculateOrderTotals(
+      orderItems.map((it) => ({
+        id: it.id,
+        qty: it.qty,
+        unitPrice: it.unitPrice,
+        taxCategory: it.taxCategory,
+        status: 'active',
+      })),
+      data.discount,
+      TAX_CONFIG
+    );
+
+    const nowIso = new Date().toISOString();
+    const orderId = editingOrder ? editingOrder.id : newUuid();
+    const receiptToken =
+      editingOrder?.receiptToken ?? newUuid().replace(/-/g, '').slice(0, 12).toUpperCase();
+
+    const savedOrder: LocalOrder = {
+      id: orderId,
+      shiftId: activeShift.id,
+      type: data.orderType,
+      dineInTable: data.dineInTable || null,
+      status: 'open',
+      items: orderItems,
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      discountReason: data.discountReason || null,
+      service: totals.service,
+      tax: totals.tax,
+      total: totals.total,
+      taxBreakdown: totals.taxBreakdown,
+      payments: editingOrder?.payments ?? [],
+      receiptToken,
+      createdAt: editingOrder?.createdAt ?? nowIso,
+      paidAt: null,
+      voidReason: null,
+    };
+
+    await posDb.orders.put(savedOrder);
+
+    if (!editingOrder) {
+      await enqueueMutation({
+        type: 'order.create',
+        actor: activeUser,
+        payload: {
+          orderId,
+          shiftId: activeShift.id,
+          type: data.orderType,
+          dineInTable: data.dineInTable || undefined,
+          receiptToken,
+          items: orderItems.map((it) => ({
+            id: it.id,
+            menuItemId: it.menuItemId,
+            qty: it.qty,
+            unitPrice: it.unitPrice,
+          })),
+        },
+      });
+    } else {
+      await enqueueMutation({
+        type: 'order.addItems',
+        actor: activeUser,
+        payload: {
+          orderId,
+          items: orderItems.map((it) => ({
+            id: it.id,
+            menuItemId: it.menuItemId,
+            qty: it.qty,
+            unitPrice: it.unitPrice,
+          })),
+        },
+      });
+    }
+
+    if (totals.discount > 0) {
+      await enqueueMutation({
+        type: 'order.applyDiscount',
+        actor: activeUser,
+        payload: {
+          orderId,
+          discount: totals.discount,
+          reason: data.discountReason || 'Diskon kasir',
+        },
+      });
+    }
+
+    setEditingOrder(null);
+    await refreshState();
+    void runSync();
+
+    if (data.proceedToPay) {
+      setPayingOrder(savedOrder);
+      setScreen('K6');
+    } else {
+      setScreen('K7');
+    }
+  };
+
+  const handleCompletePayment = async (
+    orderId: string,
+    paymentList: LocalPayment[]
+  ): Promise<LocalOrder> => {
+    if (!activeUser || !activeShift) {
+      throw new Error('Tidak ada shift aktif');
+    }
+    const existing = await posDb.orders.get(orderId);
+    if (!existing) throw new Error('Pesanan tidak ditemukan');
+
+    const updated: LocalOrder = {
+      ...existing,
+      status: 'paid',
+      payments: paymentList,
+      paidAt: new Date().toISOString(),
+    };
+    await posDb.orders.put(updated);
+
+    await enqueueMutation({
+      type: 'order.pay',
+      actor: activeUser,
+      payload: {
+        orderId,
+        shiftId: activeShift.id,
+        payments: paymentList.map((p) => ({
+          id: p.id,
+          method: p.method,
+          amount: p.amount,
+          ...(p.tendered !== undefined ? { tendered: p.tendered } : {}),
+        })),
+      },
+    });
+
+    await refreshState();
+    void runSync();
+    return updated;
+  };
+
+  const handleVoidOrder = async (orderId: string, reason: string) => {
+    if (!activeUser) return;
+    await posDb.orders.update(orderId, { status: 'void', voidReason: reason });
+    await enqueueMutation({
+      type: 'order.void',
+      actor: activeUser,
+      payload: { orderId, reason },
+    });
+    await refreshState();
+    void runSync();
+  };
+
+  const handleCloseShift = async (closingCash: number, closeNote: string) => {
+    if (!activeUser || !activeShift) return;
+    await posDb.shifts.update(activeShift.id, {
+      closedAt: new Date().toISOString(),
+      closingCash,
+      closeNote: closeNote || null,
+    });
+    await enqueueMutation({
+      type: 'shift.close',
+      actor: activeUser,
+      payload: { shiftId: activeShift.id, closingCash, closeNote: closeNote || undefined },
+    });
+    setActiveShift(null);
+    setActiveUser(null);
+    await setMeta('activeUserId', null);
+    await refreshState();
+    void runSync();
+  };
+
+  const handleToggleOffline = async () => {
+    const next = !simulateOffline;
+    setSimulateOffline(next);
+    await setMeta('simulateOffline', next);
+    if (!next) {
+      void runSync();
+    }
+  };
+
+  const handleToggleTheme = async () => {
+    const next = theme === 'night' ? 'day' : 'night';
+    setTheme(next);
+    await setMeta('theme', next);
+  };
+
+  const handleSaveDeviceToken = async (token: string) => {
+    setDeviceToken(token);
+    await setMeta('deviceToken', token);
+    setLastSyncMessage('Token perangkat diperbarui.');
+  };
+
+  const handleRetryMutation = async (mutationId: string) => {
+    if (!activeUser) return;
+    await retryRejectedMutation(mutationId, activeUser);
+    await runSync();
+  };
+
+  if (!ready) {
+    return (
+      <div className="min-h-screen bg-[#120C09] text-[#F5EFE6] flex items-center justify-center text-sm">
+        Memuat Coffee &amp; Cue POS...
+      </div>
+    );
+  }
+
+  if (!activeUser) {
+    return <K1PinLogin users={users} theme={theme} onLoginSuccess={handleLogin} />;
+  }
+
+  if (!activeShift) {
+    return (
+      <K2OpenShift
+        user={activeUser}
+        theme={theme}
+        onOpenShift={handleOpenShift}
+        onSwitchUser={handleLogout}
+      />
+    );
+  }
+
+  const openOrdersCount = orders.filter(
+    (o) => o.shiftId === activeShift.id && o.status === 'open'
+  ).length;
+  const pendingSyncCount = outbox.filter((m) => m.status === 'pending').length;
+  const rejectedSyncCount = outbox.filter((m) => m.status === 'rejected').length;
+
+  return (
+    <div
+      className={`min-h-screen transition-colors ${
+        theme === 'night' ? 'bg-pos-night text-[#F5EFE6]' : 'bg-pos-day text-[#1A100A]'
+      }`}
+    >
+      <PosTopBar
+        activeScreen={screen}
+        onNavigate={(next) => {
+          setScreen(next);
+          if (next !== 'K6') setPayingOrder(null);
+        }}
+        user={activeUser}
+        shift={activeShift}
+        openOrdersCount={openOrdersCount}
+        pendingSyncCount={pendingSyncCount}
+        rejectedSyncCount={rejectedSyncCount}
+        isOffline={simulateOffline}
+        onToggleOffline={handleToggleOffline}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onLogout={handleLogout}
+      />
+
+      <main className="pb-10">
+        {screen === 'K3' && (
+          <K3PosHome
+            key={editingOrder?.id ?? 'new'}
+            menus={menus}
+            theme={theme}
+            editingOrder={editingOrder}
+            onCancelEdit={() => setEditingOrder(null)}
+            onSaveOpenOrder={handleSaveOpenOrder}
+          />
+        )}
+
+        {screen === 'K6' && payingOrder && (
+          <K6Payment
+            order={payingOrder}
+            theme={theme}
+            onBack={() => {
+              setPayingOrder(null);
+              setScreen('K3');
+            }}
+            onCompletePayment={handleCompletePayment}
+          />
+        )}
+
+        {screen === 'K7' && (
+          <K7OpenOrders
+            orders={orders.filter((o) => o.shiftId === activeShift.id)}
+            theme={theme}
+            onEditOrder={(order) => {
+              setEditingOrder(order);
+              setScreen('K3');
+            }}
+            onPayOrder={(order) => {
+              setPayingOrder(order);
+              setScreen('K6');
+            }}
+            onVoidOrder={handleVoidOrder}
+          />
+        )}
+
+        {screen === 'K8' && (
+          <K8CloseShift
+            shift={activeShift}
+            orders={orders}
+            theme={theme}
+            onCloseShift={handleCloseShift}
+          />
+        )}
+
+        {screen === 'K9' && (
+          <K9SyncStatus
+            outbox={outbox}
+            isOffline={simulateOffline}
+            deviceToken={deviceToken}
+            lastSyncMessage={lastSyncMessage}
+            theme={theme}
+            onSaveDeviceToken={handleSaveDeviceToken}
+            onSyncNow={runSync}
+            onRetryMutation={handleRetryMutation}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
