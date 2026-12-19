@@ -23,6 +23,7 @@ export interface LocalMenuItem {
   price: number;
   taxCategory: TaxCategory;
   active: boolean;
+  image?: string;
 }
 
 export interface LocalShift {
@@ -147,18 +148,18 @@ const DEFAULT_USERS: LocalUser[] = [
 ];
 
 const DEFAULT_MENUS: LocalMenuItem[] = [
-  { id: '22222222-2222-4222-8222-222222222201', category: 'Kopi Signature', name: 'Palm Sugar Latte', price: 28000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222202', category: 'Kopi Signature', name: 'Artisan Rosetta Latte', price: 32000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222203', category: 'Kopi Signature', name: 'Espresso Tonic Toraja', price: 34000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222204', category: 'Kopi Signature', name: 'V60 Single Origin Kalosi', price: 36000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222205', category: 'Non-Kopi', name: 'Ceremonial Matcha Latte', price: 35000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222206', category: 'Non-Kopi', name: 'Yuzu Peach Fizz', price: 30000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222207', category: 'Non-Kopi', name: 'Dark Belgian Chocolate', price: 33000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222208', category: 'Makanan', name: 'Nasi Goreng Kampung C&C', price: 42000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222209', category: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 48000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222210', category: 'Makanan', name: 'Aglio Olio Smoked Beef', price: 46000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222211', category: 'Cemilan', name: 'Truffle Parmesan Fries', price: 32000, taxCategory: 'fnb', active: true },
-  { id: '22222222-2222-4222-8222-222222222212', category: 'Cemilan', name: 'Cue Platter Sharing', price: 58000, taxCategory: 'fnb', active: true },
+  { id: '22222222-2222-4222-8222-222222222201', category: 'Kopi Signature', name: 'Velvet Palm Espresso Latte', price: 28000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-iced-palm-latte.jpg' },
+  { id: '22222222-2222-4222-8222-222222222202', category: 'Kopi Signature', name: 'Artisan Caffè Latte', price: 32000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-hot-rosetta-latte.jpg' },
+  { id: '22222222-2222-4222-8222-222222222203', category: 'Kopi Signature', name: 'Cold Brew Citrus Tonic', price: 34000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
+  { id: '22222222-2222-4222-8222-222222222204', category: 'Kopi Signature', name: 'Iced Toraja Americano', price: 24000, taxCategory: 'fnb', active: true, image: '/images/espresso-extraction.jpg' },
+  { id: '22222222-2222-4222-8222-222222222205', category: 'Non-Kopi', name: 'Ceremonial Matcha Oat', price: 36000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-matcha-cloud.jpg' },
+  { id: '22222222-2222-4222-8222-222222222206', category: 'Non-Kopi', name: 'Spiced Lychee Jasmine', price: 26000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
+  { id: '22222222-2222-4222-8222-222222222207', category: 'Non-Kopi', name: 'Belgian Dark Hazelnut', price: 32000, taxCategory: 'fnb', active: true, image: '/images/drink-velvet-latte.jpg' },
+  { id: '22222222-2222-4222-8222-222222222208', category: 'Makanan', name: 'Nasi Goreng Cue Spesial', price: 42000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '22222222-2222-4222-8222-222222222209', category: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 46000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '22222222-2222-4222-8222-222222222210', category: 'Cemilan', name: 'Classic Espresso Tiramisu', price: 38000, taxCategory: 'fnb', active: true, image: '/images/food-tiramisu.jpg' },
+  { id: '22222222-2222-4222-8222-222222222211', category: 'Cemilan', name: 'Truffle Parmesan Fries', price: 28000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '22222222-2222-4222-8222-222222222212', category: 'Cemilan', name: 'Lounge Billiard Platter', price: 54000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
 ];
 
 export async function getMeta<T>(key: string, fallback: T): Promise<T> {
@@ -175,8 +176,8 @@ export async function ensureLocalSeed(): Promise<void> {
   if (userCount === 0) {
     await posDb.users.bulkPut(DEFAULT_USERS);
   }
-  const menuCount = await posDb.menuItems.count();
-  if (menuCount === 0) {
+  const existingMenus = await posDb.menuItems.toArray();
+  if (existingMenus.length === 0 || existingMenus.some((m) => !m.image)) {
     await posDb.menuItems.bulkPut(DEFAULT_MENUS);
   }
   const existingSeq = await posDb.meta.get('lastSeq');

@@ -179,7 +179,11 @@ export function K9SyncStatus({
                                 : 'bg-emerald-500/20 text-emerald-300'
                           }`}
                         >
-                          {m.status}
+                          {m.status === 'pending'
+                            ? 'Menunggu'
+                            : m.status === 'rejected'
+                              ? 'Ditolak'
+                              : 'Tersinkron'}
                         </span>
                         {m.errorCode && (
                           <div className="mt-1 text-[11px] text-red-300">

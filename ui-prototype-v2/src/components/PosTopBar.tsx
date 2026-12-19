@@ -190,7 +190,7 @@ export const PosTopBar: React.FC<PosTopBarProps> = ({
             {isOffline ? (
               <>
                 <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>OFFLINE</span>
+                <span>Offline</span>
               </>
             ) : (
               <>

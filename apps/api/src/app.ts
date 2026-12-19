@@ -23,6 +23,7 @@ import {
   type AppDb,
   type IncomingSyncCommand,
 } from './sync-engine.js';
+import { registerAdminStockRoutes } from './routes/admin-stock.js';
 
 export interface CreateAppOptions {
   db: AppDb;
@@ -357,6 +358,8 @@ export function createApp(options: CreateAppOptions) {
       }),
     });
   });
+
+  registerAdminStockRoutes(app, { db, requireAdminAuth, getNow });
 
   return app;
 }

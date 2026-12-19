@@ -1,5 +1,16 @@
-import { useMemo, useState } from 'react';
-import { Minus, Plus, Save, Search, ShoppingBag, Tag, Trash2, CreditCard } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import {
+  ArrowRight,
+  Minus,
+  Plus,
+  Save,
+  Search,
+  Sparkles,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { calculateOrderTotals, type OrderType } from '@coffee-and-cue/shared';
 import type { LocalMenuItem, LocalOrder } from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
@@ -29,6 +40,12 @@ const TAX_CONFIG = {
   taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 1000 },
 };
 
+const TAX_LABELS: Record<string, string> = {
+  fnb: 'PBJT Makanan & Minuman',
+  hiburan: 'PBJT Jasa Hiburan',
+  hiburan_khusus: 'PBJT Hiburan Khusus',
+};
+
 export function K3PosHome({
   menus,
   theme,
@@ -36,17 +53,17 @@ export function K3PosHome({
   onCancelEdit,
   onSaveOpenOrder,
 }: K3PosHomeProps) {
-  const isNight = theme === 'night';
+  const isDark = theme === 'night';
   const activeMenus = useMemo(() => menus.filter((m) => m.active), [menus]);
   const categories = useMemo(
-    () => Array.from(new Set(activeMenus.map((m) => m.category))),
+    () => ['Semua', ...Array.from(new Set(activeMenus.map((m) => m.category)))],
     [activeMenus]
   );
 
-  const [selectedCategory, setSelectedCategory] = useState<string>(categories[0] ?? 'Kopi Signature');
+  const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [search, setSearch] = useState('');
   const [orderType, setOrderType] = useState<OrderType>(editingOrder?.type ?? 'dine_in');
-  const [dineInTable, setDineInTable] = useState(editingOrder?.dineInTable ?? 'K-01');
+  const [dineInTable, setDineInTable] = useState(editingOrder?.dineInTable ?? 'M-04');
   const [cart, setCart] = useState<CartLine[]>(() => {
     if (!editingOrder) return [];
     return editingOrder.items
@@ -70,11 +87,27 @@ export function K3PosHome({
   const [discountReason, setDiscountReason] = useState(editingOrder?.discountReason ?? '');
   const [saving, setSaving] = useState(false);
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.key === '/' && !inField) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const filteredMenus = useMemo(() => {
     const q = search.trim().toLowerCase();
     return activeMenus.filter((m) => {
+      if (selectedCategory !== 'Semua' && m.category !== selectedCategory) return false;
       if (q) return m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q);
-      return m.category === selectedCategory;
+      return true;
     });
   }, [activeMenus, search, selectedCategory]);
 
@@ -131,282 +164,351 @@ export function K3PosHome({
     }
   };
 
+  const panelCls = isDark ? 'glass-dark text-ink-primary' : 'pos-day-card text-ink-parchment';
+  const menuCardCls = isDark
+    ? 'bg-surface-card border border-border-subtle hover:border-caramel-400/50 text-ink-primary'
+    : 'pos-day-card hover:border-caramel-600/45 text-ink-parchment';
+  const subBarCls = isDark
+    ? 'glass-dark-subtle border-border-subtle'
+    : 'pos-day-sub border-roast-600/12';
+  const inputCls = isDark
+    ? 'bg-surface-elevated border-border-subtle text-ink-primary placeholder:text-ink-muted/70 focus:border-caramel-400'
+    : 'bg-white/85 border-roast-600/15 text-ink-parchment placeholder:text-ink-parchment-muted/70 focus:border-caramel-600';
+  const subtleTextCls = isDark ? 'text-ink-muted' : 'text-ink-parchment-muted';
+  const accentTextCls = isDark ? 'text-caramel-400' : 'text-caramel-700';
+  const dividerCls = isDark ? 'border-border-subtle' : 'border-roast-600/12';
+  const dangerTextCls = isDark ? 'text-rose-400' : 'text-rose-700';
+  const positiveTextCls = isDark ? 'text-felt-400' : 'text-felt-700';
+
   return (
-    <div className="mx-auto max-w-[1440px] p-4 grid grid-cols-1 lg:grid-cols-12 gap-5">
-      {/* Left: Menu Catalog */}
-      <div className="lg:col-span-8 flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {categories.map((cat) => {
-              const active = !search && selectedCategory === cat;
+    <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+      <section className="md:col-span-7 xl:col-span-8 min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className={`inline-flex items-center gap-1 p-1 rounded-full border ${subBarCls}`}>
+            {(['dine_in', 'takeaway'] as const).map((t) => {
+              const active = orderType === t;
               return (
                 <button
-                  key={cat}
+                  key={t}
                   type="button"
-                  onClick={() => {
-                    setSearch('');
-                    setSelectedCategory(cat);
-                  }}
-                  className={`rounded-full px-4 py-2 text-xs font-semibold transition cursor-pointer ${
-                    active
-                      ? 'bg-[#D9A66C] text-[#1A100A]'
-                      : isNight
-                        ? 'bg-white/6 text-[#E5D7C6] hover:bg-white/12'
-                        : 'bg-[#1A100A]/6 text-[#3B2A1E] hover:bg-[#1A100A]/12'
+                  onClick={() => setOrderType(t)}
+                  className={`min-h-[40px] px-4 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                    active ? 'bg-[#D9A66C] text-[#1A100A]' : `${subtleTextCls} hover:opacity-100`
                   }`}
                 >
-                  {cat}
+                  {t === 'dine_in' ? 'Dine-In' : 'Takeaway'}
                 </button>
               );
             })}
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 opacity-50" />
+          {orderType === 'dine_in' && (
             <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari menu kopi / makanan..."
-              className={`w-full rounded-full pl-10 pr-4 py-2 text-xs outline-none transition ${
-                isNight
-                  ? 'bg-white/6 border border-white/10 text-[#F5EFE6] placeholder:text-[#A99886] focus:border-[#D9A66C]'
-                  : 'bg-white/80 border border-[#1A100A]/12 text-[#1A100A] placeholder:text-[#786353] focus:border-[#1A100A]'
-              }`}
+              type="text"
+              value={dineInTable}
+              onChange={(e) => setDineInTable(e.target.value)}
+              placeholder="No. Meja (mis. M-04)"
+              aria-label="Nomor meja makan"
+              className={`min-h-[44px] w-44 px-3.5 rounded-2xl border text-xs font-semibold outline-none ${inputCls}`}
             />
-          </div>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-          {filteredMenus.map((item) => {
-            const inCart = cart.find((c) => c.menuItem.id === item.id);
+        <div className="relative">
+          <Search
+            className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${subtleTextCls}`}
+            aria-hidden="true"
+          />
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari menu kopi, makanan, atau cemilan... (tekan /)"
+            aria-label="Cari menu"
+            className={`w-full min-h-[44px] pl-10 pr-12 rounded-full border text-sm font-medium outline-none ${inputCls}`}
+          />
+          {search.trim().length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                searchInputRef.current?.focus();
+              }}
+              aria-label="Hapus pencarian"
+              className="w-11 h-11 absolute right-0 top-1/2 -translate-y-1/2 flex items-center justify-center rounded-xl hover:bg-black/10 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <div role="group" aria-label="Filter kategori menu" className="flex items-center gap-2 overflow-x-auto pb-1">
+          {categories.map((cat) => {
+            const active = selectedCategory === cat;
             return (
               <button
-                key={item.id}
+                key={cat}
                 type="button"
-                onClick={() => addItem(item)}
-                className={`group relative rounded-2xl p-4 text-left transition active:scale-[0.98] cursor-pointer ${
-                  isNight
-                    ? 'pos-card-night hover:border-[#D9A66C]/50'
-                    : 'pos-card-day hover:border-[#1A100A]/30'
+                aria-pressed={active}
+                onClick={() => setSelectedCategory(cat)}
+                className={`min-h-[44px] px-4 rounded-full text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 border ${
+                  active
+                    ? 'bg-[#D9A66C] text-[#1A100A] border-[#D9A66C]'
+                    : `${subBarCls} ${subtleTextCls} hover:border-caramel-400/50`
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-[#D9A66C]">
-                    {item.category}
-                  </span>
-                  {inCart && (
-                    <span className="rounded-full bg-[#D9A66C] px-2 py-0.5 text-[11px] font-bold text-[#1A100A] tabular-nums">
-                      {inCart.qty}x
-                    </span>
-                  )}
-                </div>
-                <div className="mt-2 font-display text-xl font-semibold leading-snug">
-                  {item.name}
-                </div>
-                <div className="mt-3 flex items-center justify-between">
-                  <span className="text-sm font-bold tabular-nums">{formatRp(item.price)}</span>
-                  <span
-                    className={`rounded-full p-1.5 transition ${
-                      isNight
-                        ? 'bg-white/8 group-hover:bg-[#D9A66C] group-hover:text-[#1A100A]'
-                        : 'bg-[#1A100A]/8 group-hover:bg-[#1A100A] group-hover:text-white'
-                    }`}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </span>
-                </div>
+                {cat}
               </button>
             );
           })}
         </div>
-      </div>
 
-      {/* Right: Cart & Totals */}
-      <aside
-        className={`lg:col-span-4 rounded-3xl p-5 flex flex-col justify-between h-fit lg:sticky lg:top-20 ${
-          isNight ? 'pos-card-night' : 'pos-card-day'
-        }`}
-      >
-        <div>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <ShoppingBag className="h-4 w-4 text-[#D9A66C]" />
-              <h2 className="font-display text-2xl font-semibold">
-                {editingOrder ? 'Ubah Pesanan' : 'Keranjang'}
-              </h2>
-            </div>
-            {editingOrder ? (
-              <button
-                type="button"
-                onClick={onCancelEdit}
-                className="text-xs text-amber-400 hover:underline cursor-pointer"
-              >
-                Batal Ubah
-              </button>
-            ) : (
-              cart.length > 0 && (
-                <button
+        {filteredMenus.length === 0 ? (
+          <div className={`rounded-2xl p-8 text-center space-y-3 ${menuCardCls}`}>
+            <p className="text-sm font-semibold">
+              Menu &ldquo;{search}&rdquo; tidak ditemukan pada kategori {selectedCategory}.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setSelectedCategory('Semua');
+                searchInputRef.current?.focus();
+              }}
+              className="min-h-[44px] px-6 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-semibold hover:bg-[#E8C79F] transition-colors cursor-pointer"
+            >
+              Reset Pencarian
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {filteredMenus.map((item, idx) => {
+              const inCart = cart.find((c) => c.menuItem.id === item.id);
+              const inCartQty = inCart?.qty ?? 0;
+              return (
+                <motion.button
+                  key={item.id}
                   type="button"
-                  onClick={() => setCart([])}
-                  className="inline-flex items-center gap-1 text-xs opacity-65 hover:opacity-100 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Kosongkan</span>
-                </button>
-              )
-            )}
-          </div>
-
-          {/* Order type & table */}
-          <div className="mt-4 flex items-center gap-2">
-            {(['dine_in', 'takeaway'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setOrderType(t)}
-                className={`flex-1 rounded-full py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  orderType === t
-                    ? 'bg-[#D9A66C] text-[#1A100A]'
-                    : isNight
-                      ? 'bg-white/6 text-[#E5D7C6]'
-                      : 'bg-[#1A100A]/6 text-[#3B2A1E]'
-                }`}
-              >
-                {t === 'dine_in' ? 'Dine-In' : 'Takeaway'}
-              </button>
-            ))}
-            {orderType === 'dine_in' && (
-              <input
-                type="text"
-                value={dineInTable}
-                onChange={(e) => setDineInTable(e.target.value)}
-                placeholder="Meja"
-                className={`w-20 rounded-full px-3 py-1.5 text-center text-xs font-semibold outline-none ${
-                  isNight
-                    ? 'bg-white/8 border border-white/10 text-[#F5EFE6]'
-                    : 'bg-white border border-[#1A100A]/15 text-[#1A100A]'
-                }`}
-              />
-            )}
-          </div>
-
-          {/* Cart Items */}
-          <div className="mt-4 max-h-64 overflow-y-auto space-y-2.5 pr-1">
-            {cart.length === 0 ? (
-              <div className="py-10 text-center text-xs opacity-60">
-                Pilih menu di sebelah kiri untuk menambahkan ke pesanan.
-              </div>
-            ) : (
-              cart.map((line) => (
-                <div
-                  key={line.menuItem.id}
-                  className={`flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5 ${
-                    isNight ? 'bg-white/5' : 'bg-[#1A100A]/5'
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => addItem(item)}
+                  className={`group relative text-left rounded-xl overflow-hidden flex flex-col justify-between transition-colors cursor-pointer ${menuCardCls} ${
+                    inCartQty > 0 ? 'ring-2 ring-caramel-400' : ''
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold">{line.menuItem.name}</div>
-                    <div className="text-xs opacity-70 tabular-nums">
-                      {formatRp(line.menuItem.price)} × {line.qty}
+                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface-elevated">
+                    <img
+                      src={item.image ?? '/images/v2/hero-iced-palm-latte.jpg'}
+                      alt={item.name}
+                      width={320}
+                      height={240}
+                      loading={idx >= 4 ? 'lazy' : undefined}
+                      decoding="async"
+                      className="w-full h-full object-cover object-[center_26%] group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                    {inCartQty > 0 && (
+                      <span className="absolute top-2 right-2 min-w-8 h-8 px-2 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-bold flex items-center justify-center tabular-nums shadow-md">
+                        {inCartQty}×
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
+                    <div>
+                      <span className={`text-[11px] font-medium ${accentTextCls}`}>{item.category}</span>
+                      <div className="font-display font-semibold text-lg sm:text-xl leading-snug line-clamp-2 mt-0.5">
+                        {item.name}
+                      </div>
+                    </div>
+                    <div className={`flex items-center justify-between pt-2 border-t ${dividerCls}`}>
+                      <span className={`text-sm font-semibold tabular-nums ${accentTextCls}`}>
+                        {formatRp(item.price)}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+                          isDark
+                            ? 'bg-caramel-400/15 text-caramel-400 group-hover:bg-caramel-400 group-hover:text-ink-on-accent'
+                            : 'bg-ink-parchment text-caramel-400 group-hover:bg-caramel-600 group-hover:text-parchment-50'
+                        }`}
+                      >
+                        <Plus className="w-4 h-4" />
+                      </span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => updateQty(line.menuItem.id, -1)}
-                      className="rounded-full bg-white/10 p-1 hover:bg-white/20 cursor-pointer"
-                      aria-label="Kurangi"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="w-5 text-center text-xs font-bold tabular-nums">{line.qty}</span>
-                    <button
-                      type="button"
-                      onClick={() => updateQty(line.menuItem.id, 1)}
-                      className="rounded-full bg-[#D9A66C] p-1 text-[#1A100A] cursor-pointer"
-                      aria-label="Tambah"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+                </motion.button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <aside
+        aria-label="Keranjang pesanan aktif"
+        className={`md:col-span-5 xl:col-span-4 min-w-0 rounded-3xl p-4 sm:p-5 flex flex-col md:sticky md:top-20 scroll-mt-20 ${panelCls}`}
+      >
+        <div className={`flex items-start justify-between gap-2 pb-3.5 border-b ${dividerCls}`}>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display font-semibold text-2xl tracking-tight leading-none">
+                {editingOrder ? `Ubah #${editingOrder.receiptToken.slice(0, 6)}` : 'Pesanan Baru'}
+              </h2>
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                  editingOrder
+                    ? isDark
+                      ? 'bg-felt-600/35 text-felt-400 border border-felt-400/35'
+                      : 'bg-felt-600/15 text-felt-700 border border-felt-700/25'
+                    : isDark
+                      ? 'bg-caramel-400/15 text-caramel-300 border border-caramel-400/30'
+                      : 'bg-caramel-400/25 text-ink-parchment border border-caramel-600/30'
+                }`}
+              >
+                {editingOrder ? 'Tersimpan' : 'Draf Lokal'}
+              </span>
+            </div>
+            <div className={`text-xs mt-1 ${subtleTextCls}`}>
+              {orderType === 'dine_in' ? `Dine-In · ${dineInTable || 'Belum isi meja'}` : 'Takeaway · Bungkus'}
+            </div>
           </div>
 
-          {/* Discount */}
-          {cart.length > 0 && (
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <div className="relative">
-                <Tag className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-50" />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={discountText}
-                  onChange={(e) => setDiscountText(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Diskon (Rp)"
-                  className={`w-full rounded-xl pl-8 pr-3 py-2 text-xs tabular-nums outline-none ${
-                    isNight
-                      ? 'bg-black/30 border border-white/10 text-[#F5EFE6]'
-                      : 'bg-white/80 border border-[#1A100A]/12 text-[#1A100A]'
-                  }`}
-                />
+          {editingOrder ? (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="min-h-[44px] px-3 rounded-xl text-xs font-bold text-amber-400 hover:underline cursor-pointer"
+            >
+              Batal
+            </button>
+          ) : (
+            cart.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setCart([])}
+                className={`min-h-[44px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${dangerTextCls} ${
+                  isDark ? 'hover:bg-rose-500/15' : 'hover:bg-rose-100'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                <span>Kosongkan</span>
+              </button>
+            )
+          )}
+        </div>
+
+        <div className="py-3 space-y-2.5 max-h-[40vh] overflow-y-auto overflow-x-hidden pr-1">
+          {cart.length === 0 ? (
+            <div className={`py-10 text-center text-sm ${subtleTextCls}`}>
+              <Sparkles className={`w-6 h-6 mx-auto mb-2 ${accentTextCls}`} aria-hidden="true" />
+              Keranjang masih kosong. Ketuk menu untuk menambahkan pesanan.
+            </div>
+          ) : (
+            cart.map((line) => (
+              <div
+                key={line.menuItem.id}
+                className={`rounded-2xl p-3 flex items-center justify-between gap-2.5 border ${subBarCls}`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-bold line-clamp-2 leading-snug">{line.menuItem.name}</div>
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs mt-0.5">
+                    <span className={`font-semibold tabular-nums ${accentTextCls}`}>
+                      {formatRp(line.menuItem.price)} × {line.qty}
+                      {line.qty > 1 && (
+                        <span className={`ml-1.5 ${isDark ? 'text-ink-primary' : 'text-ink-parchment'}`}>
+                          = {formatRp(line.menuItem.price * line.qty)}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => updateQty(line.menuItem.id, -1)}
+                    aria-label={`Kurangi ${line.menuItem.name}`}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                      isDark
+                        ? 'bg-white/10 hover:bg-white/20 text-ink-primary'
+                        : 'bg-ink-parchment/10 hover:bg-ink-parchment/20 text-ink-parchment'
+                    }`}
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="w-6 text-center text-xs font-bold tabular-nums">{line.qty}</span>
+                  <button
+                    type="button"
+                    onClick={() => updateQty(line.menuItem.id, 1)}
+                    aria-label={`Tambah ${line.menuItem.name}`}
+                    className="w-9 h-9 rounded-full bg-[#D9A66C] text-[#1A100A] hover:bg-[#E8C79F] flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
+            ))
+          )}
+        </div>
+
+        {cart.length > 0 && (
+          <div className={`py-3 border-t ${dividerCls} grid grid-cols-2 gap-2`}>
+            <div className="relative">
+              <Tag className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${subtleTextCls}`} />
               <input
                 type="text"
-                value={discountReason}
-                onChange={(e) => setDiscountReason(e.target.value)}
-                placeholder="Alasan diskon"
-                className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${
-                  isNight
-                    ? 'bg-black/30 border border-white/10 text-[#F5EFE6]'
-                    : 'bg-white/80 border border-[#1A100A]/12 text-[#1A100A]'
-                }`}
+                inputMode="numeric"
+                value={discountText}
+                onChange={(e) => setDiscountText(e.target.value.replace(/\D/g, ''))}
+                placeholder="Diskon (Rp)"
+                className={`w-full min-h-[40px] pl-8 pr-3 rounded-xl border text-xs font-semibold tabular-nums outline-none ${inputCls}`}
               />
             </div>
-          )}
+            <input
+              type="text"
+              value={discountReason}
+              onChange={(e) => setDiscountReason(e.target.value)}
+              placeholder="Alasan diskon"
+              className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-medium outline-none ${inputCls}`}
+            />
+          </div>
+        )}
 
-          {/* Totals */}
-          <div className="mt-4 space-y-1.5 border-t border-white/10 pt-3 text-xs">
-            <div className="flex justify-between opacity-75">
-              <span>Subtotal</span>
-              <span className="tabular-nums">{formatRp(totals.subtotal)}</span>
+        <div className={`pt-3 border-t ${dividerCls} space-y-1.5 text-xs tabular-nums`}>
+          <div className="flex justify-between">
+            <span className={subtleTextCls}>Subtotal</span>
+            <span className="font-semibold">{formatRp(totals.subtotal)}</span>
+          </div>
+          {totals.discount > 0 && (
+            <div className={`flex justify-between font-semibold ${positiveTextCls}`}>
+              <span>Diskon</span>
+              <span>-{formatRp(totals.discount)}</span>
             </div>
-            {totals.discount > 0 && (
-              <div className="flex justify-between text-amber-400">
-                <span>Diskon</span>
-                <span className="tabular-nums">-{formatRp(totals.discount)}</span>
-              </div>
-            )}
-            <div className="flex justify-between opacity-75">
-              <span>Service (5%)</span>
-              <span className="tabular-nums">{formatRp(totals.service)}</span>
+          )}
+          <div className="flex justify-between">
+            <span className={subtleTextCls}>Service Charge (5%)</span>
+            <span>{formatRp(totals.service)}</span>
+          </div>
+          {totals.taxBreakdown.map((tb) => (
+            <div key={tb.category} className="flex justify-between">
+              <span className={subtleTextCls}>
+                {TAX_LABELS[tb.category] ?? tb.category} ({tb.taxRateBps / 100}%)
+              </span>
+              <span>{formatRp(tb.tax)}</span>
             </div>
-            <div className="flex justify-between opacity-75">
-              <span>PBJT (10%)</span>
-              <span className="tabular-nums">{formatRp(totals.tax)}</span>
-            </div>
-            <div className="flex justify-between pt-2 text-base font-bold">
-              <span>Total Tagihan</span>
-              <span className="tabular-nums text-[#D9A66C]">{formatRp(totals.total)}</span>
-            </div>
+          ))}
+          <div className={`flex justify-between items-center pt-3 mt-2 border-t ${dividerCls}`}>
+            <span className="font-display font-semibold text-xl">Total Tagihan</span>
+            <span className={`font-bold text-2xl tabular-nums ${accentTextCls}`}>{formatRp(totals.total)}</span>
           </div>
         </div>
 
-        {/* Action Buttons */}
-        <div className="mt-5 grid grid-cols-2 gap-2.5">
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
           <button
             type="button"
             disabled={cart.length === 0 || saving}
             onClick={() => handleAction(false)}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-full py-3 px-4 text-xs font-semibold transition disabled:opacity-40 cursor-pointer ${
-              isNight
-                ? 'bg-white/10 hover:bg-white/15 text-[#F5EFE6]'
-                : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15 text-[#1A100A]'
-            }`}
+            className={`min-h-[48px] px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border transition-colors disabled:opacity-40 cursor-pointer ${subBarCls}`}
           >
-            <Save className="h-3.5 w-3.5" />
+            <Save className="w-4 h-4" />
             <span>Simpan Terbuka</span>
           </button>
 
@@ -414,10 +516,10 @@ export function K3PosHome({
             type="button"
             disabled={cart.length === 0 || saving}
             onClick={() => handleAction(true)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#D9A66C] py-3 px-4 text-xs font-bold text-[#1A100A] shadow-md transition hover:brightness-105 disabled:opacity-40 cursor-pointer"
+            className="min-h-[48px] px-4 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-colors disabled:opacity-40 cursor-pointer"
           >
-            <CreditCard className="h-3.5 w-3.5" />
             <span>Bayar Sekarang</span>
+            <ArrowRight className="w-4 h-4" />
           </button>
         </div>
       </aside>

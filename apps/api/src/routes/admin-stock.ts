@@ -1,0 +1,843 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type { Hono } from 'hono';
+import { z } from 'zod';
+import { desc, eq, isNull, sql } from 'drizzle-orm';
+import {
+  activityLogs,
+  devices,
+  ingredients,
+  menuItems,
+  recipeLines,
+  settings,
+  stockMovements,
+  users,
+} from '@coffee-and-cue/db';
+import {
+  calculateMarginPercent,
+  calculateRecipeHpp,
+  calculateWeightedAvgCost,
+  can,
+  type PermissionAction,
+} from '@coffee-and-cue/shared';
+import { ApiError } from '../errors.js';
+import { hashToken } from '../crypto.js';
+import { nextMasterVersion, type AppDb } from '../sync-engine.js';
+
+export interface AdminRoutesDeps {
+  db: AppDb;
+  requireAdminAuth: (authHeader: string | undefined) => Promise<typeof users.$inferSelect>;
+  getNow: () => Date;
+}
+
+const createMenuSchema = z.object({
+  category: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(120),
+  price: z.number().int().min(0),
+  taxCategory: z.enum(['fnb', 'hiburan', 'hiburan_khusus']).default('fnb'),
+  active: z.boolean().default(true),
+});
+
+const updateMenuSchema = createMenuSchema.partial();
+
+const recipePutSchema = z.object({
+  lines: z.array(
+    z.object({
+      ingredientId: z.string().uuid(),
+      qty: z.number().positive(),
+    })
+  ),
+});
+
+const createIngredientSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  baseUnit: z.string().trim().min(1).max(20),
+  avgCostPer1000: z.number().int().min(0).default(0),
+  minStock: z.number().min(0).default(0),
+});
+
+const updateIngredientSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  baseUnit: z.string().trim().min(1).max(20).optional(),
+  minStock: z.number().min(0).optional(),
+});
+
+const stockPurchaseSchema = z.object({
+  ingredientId: z.string().uuid(),
+  qty: z.number().positive(),
+  totalCost: z.number().int().min(0),
+  note: z.string().trim().max(240).optional(),
+});
+
+const stockWasteSchema = z.object({
+  ingredientId: z.string().uuid(),
+  qty: z.number().positive(),
+  note: z.string().trim().min(1, 'Alasan waste wajib diisi').max(240),
+});
+
+const stockOpnameSchema = z.object({
+  ingredientId: z.string().uuid(),
+  countedQty: z.number().min(0),
+  note: z.string().trim().max(240).optional(),
+});
+
+const createUserSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  role: z.enum(['owner', 'manager', 'cashier', 'kitchen']),
+  email: z.string().email().optional(),
+  pin: z.string().regex(/^\d{4,8}$/).optional(),
+});
+
+const updateUserSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  role: z.enum(['owner', 'manager', 'cashier', 'kitchen']).optional(),
+  active: z.boolean().optional(),
+  pin: z.string().regex(/^\d{4,8}$/).optional(),
+});
+
+const putSettingsSchema = z.object({
+  key: z.string().trim().min(1).max(80),
+  value: z.unknown(),
+});
+
+async function getIngredientBalancesMap(db: AppDb): Promise<Map<string, number>> {
+  const rows = await db
+    .select({
+      ingredientId: stockMovements.ingredientId,
+      balance: sql<number>`COALESCE(SUM(${stockMovements.qty}), 0)::double precision`,
+    })
+    .from(stockMovements)
+    .groupBy(stockMovements.ingredientId);
+
+  return new Map(rows.map((r) => [r.ingredientId, Number(r.balance ?? 0)]));
+}
+
+async function getIngredientBalance(db: AppDb, ingredientId: string): Promise<number> {
+  const [row] = await db
+    .select({
+      balance: sql<number>`COALESCE(SUM(${stockMovements.qty}), 0)::double precision`,
+    })
+    .from(stockMovements)
+    .where(eq(stockMovements.ingredientId, ingredientId));
+  return Number(row?.balance ?? 0);
+}
+
+export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void {
+  const { db, requireAdminAuth, getNow } = deps;
+
+  async function requirePermission(authHeader: string | undefined, perm: PermissionAction) {
+    const actor = await requireAdminAuth(authHeader);
+    if (!can(actor.role, perm)) {
+      throw new ApiError('FORBIDDEN', 403, `Peran ${actor.role} tidak memiliki izin ${perm}`);
+    }
+    return actor;
+  }
+
+  // ==================== MENU ITEMS & RECIPES ====================
+
+  app.get('/api/v1/menu-items', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const [menus, allRecipes, allIngs] = await Promise.all([
+      db.select().from(menuItems).where(isNull(menuItems.deletedAt)),
+      db.select().from(recipeLines),
+      db.select().from(ingredients),
+    ]);
+
+    const ingMap = new Map(allIngs.map((i) => [i.id, i]));
+    const recipesByMenu = new Map<string, Array<{ ingredientId: string; ingredientName: string; baseUnit: string; qty: number; avgCostPer1000: number }>>();
+
+    for (const rl of allRecipes) {
+      const ing = ingMap.get(rl.ingredientId);
+      if (!ing) continue;
+      const list = recipesByMenu.get(rl.menuItemId) ?? [];
+      list.push({
+        ingredientId: rl.ingredientId,
+        ingredientName: ing.name,
+        baseUnit: ing.baseUnit,
+        qty: rl.qty,
+        avgCostPer1000: ing.avgCostPer1000,
+      });
+      recipesByMenu.set(rl.menuItemId, list);
+    }
+
+    return c.json({
+      menuItems: menus.map((m) => {
+        const lines = recipesByMenu.get(m.id) ?? [];
+        const hpp = calculateRecipeHpp(lines);
+        const marginPercent = Number(calculateMarginPercent(m.price, hpp).toFixed(2));
+        return {
+          ...m,
+          hpp,
+          marginPercent,
+          recipeLines: lines,
+        };
+      }),
+    });
+  });
+
+  app.post('/api/v1/menu-items', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const body = createMenuSchema.parse(await c.req.json());
+    const id = randomUUID();
+    const version = await nextMasterVersion(db);
+
+    const [created] = await db
+      .insert(menuItems)
+      .values({
+        id,
+        category: body.category,
+        name: body.name,
+        price: body.price,
+        taxCategory: body.taxCategory,
+        active: body.active,
+        version,
+      })
+      .returning();
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'menu.create',
+      entity: 'menu_item',
+      entityId: id,
+      payload: body,
+      createdAt: getNow(),
+    });
+
+    return c.json({ menuItem: { ...created, hpp: 0, marginPercent: 100 } }, 201);
+  });
+
+  app.patch('/api/v1/menu-items/:id', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const id = c.req.param('id');
+    const body = updateMenuSchema.parse(await c.req.json());
+
+    const [existing] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
+    if (!existing || existing.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
+    }
+
+    const version = await nextMasterVersion(db);
+    const [updated] = await db
+      .update(menuItems)
+      .set({ ...body, version })
+      .where(eq(menuItems.id, id))
+      .returning();
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'menu.update',
+      entity: 'menu_item',
+      entityId: id,
+      payload: body,
+      createdAt: getNow(),
+    });
+
+    return c.json({ menuItem: updated });
+  });
+
+  app.delete('/api/v1/menu-items/:id', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const id = c.req.param('id');
+    const [existing] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
+    if (!existing || existing.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
+    }
+
+    const now = getNow();
+    const version = await nextMasterVersion(db);
+    await db
+      .update(menuItems)
+      .set({ deletedAt: now, active: false, version })
+      .where(eq(menuItems.id, id));
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'menu.delete',
+      entity: 'menu_item',
+      entityId: id,
+      payload: { name: existing.name },
+      createdAt: now,
+    });
+
+    return c.json({ id, deletedAt: now.toISOString() });
+  });
+
+  app.get('/api/v1/menu-items/:id/recipe', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const id = c.req.param('id');
+    const [menu] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
+    if (!menu || menu.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
+    }
+
+    const lines = await db
+      .select({
+        id: recipeLines.id,
+        ingredientId: recipeLines.ingredientId,
+        qty: recipeLines.qty,
+        ingredientName: ingredients.name,
+        baseUnit: ingredients.baseUnit,
+        avgCostPer1000: ingredients.avgCostPer1000,
+      })
+      .from(recipeLines)
+      .innerJoin(ingredients, eq(recipeLines.ingredientId, ingredients.id))
+      .where(eq(recipeLines.menuItemId, id));
+
+    const hpp = calculateRecipeHpp(lines);
+    const marginPercent = Number(calculateMarginPercent(menu.price, hpp).toFixed(2));
+
+    return c.json({
+      menuItemId: id,
+      menuName: menu.name,
+      price: menu.price,
+      hpp,
+      marginPercent,
+      lines: lines.map((l) => ({
+        ...l,
+        lineCost: Math.round((l.qty * l.avgCostPer1000) / 1000),
+      })),
+    });
+  });
+
+  app.put('/api/v1/menu-items/:id/recipe', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const id = c.req.param('id');
+    const body = recipePutSchema.parse(await c.req.json());
+
+    const [menu] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
+    if (!menu || menu.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.delete(recipeLines).where(eq(recipeLines.menuItemId, id));
+      if (body.lines.length > 0) {
+        await tx.insert(recipeLines).values(
+          body.lines.map((l) => ({
+            id: randomUUID(),
+            menuItemId: id,
+            ingredientId: l.ingredientId,
+            qty: l.qty,
+          }))
+        );
+      }
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'recipe.update',
+        entity: 'menu_item',
+        entityId: id,
+        payload: { lineCount: body.lines.length },
+        createdAt: getNow(),
+      });
+    });
+
+    const lines = await db
+      .select({
+        qty: recipeLines.qty,
+        avgCostPer1000: ingredients.avgCostPer1000,
+      })
+      .from(recipeLines)
+      .innerJoin(ingredients, eq(recipeLines.ingredientId, ingredients.id))
+      .where(eq(recipeLines.menuItemId, id));
+
+    const hpp = calculateRecipeHpp(lines);
+    const marginPercent = Number(calculateMarginPercent(menu.price, hpp).toFixed(2));
+    return c.json({ menuItemId: id, hpp, marginPercent, lineCount: body.lines.length });
+  });
+
+  // ==================== INGREDIENTS & STOCK ====================
+
+  app.get('/api/v1/ingredients', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const [rows, balances] = await Promise.all([
+      db.select().from(ingredients).where(isNull(ingredients.deletedAt)),
+      getIngredientBalancesMap(db),
+    ]);
+
+    return c.json({
+      ingredients: rows.map((ing) => {
+        const balance = balances.get(ing.id) ?? 0;
+        return {
+          ...ing,
+          balance,
+          isLowStock: balance <= ing.minStock,
+        };
+      }),
+    });
+  });
+
+  app.post('/api/v1/ingredients', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const body = createIngredientSchema.parse(await c.req.json());
+    const id = randomUUID();
+
+    const [created] = await db
+      .insert(ingredients)
+      .values({
+        id,
+        name: body.name,
+        baseUnit: body.baseUnit,
+        avgCostPer1000: body.avgCostPer1000,
+        minStock: body.minStock,
+      })
+      .returning();
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'ingredient.create',
+      entity: 'ingredient',
+      entityId: id,
+      payload: body,
+      createdAt: getNow(),
+    });
+
+    return c.json({ ingredient: { ...created, balance: 0, isLowStock: 0 <= body.minStock } }, 201);
+  });
+
+  app.patch('/api/v1/ingredients/:id', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const id = c.req.param('id');
+    const body = updateIngredientSchema.parse(await c.req.json());
+
+    const [existing] = await db.select().from(ingredients).where(eq(ingredients.id, id)).limit(1);
+    if (!existing || existing.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+    }
+
+    const [updated] = await db
+      .update(ingredients)
+      .set(body)
+      .where(eq(ingredients.id, id))
+      .returning();
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'ingredient.update',
+      entity: 'ingredient',
+      entityId: id,
+      payload: body,
+      createdAt: getNow(),
+    });
+
+    return c.json({ ingredient: updated });
+  });
+
+  app.delete('/api/v1/ingredients/:id', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const id = c.req.param('id');
+    const [existing] = await db.select().from(ingredients).where(eq(ingredients.id, id)).limit(1);
+    if (!existing || existing.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+    }
+
+    const now = getNow();
+    await db.update(ingredients).set({ deletedAt: now }).where(eq(ingredients.id, id));
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'ingredient.delete',
+      entity: 'ingredient',
+      entityId: id,
+      payload: { name: existing.name },
+      createdAt: now,
+    });
+
+    return c.json({ id, deletedAt: now.toISOString() });
+  });
+
+  app.get('/api/v1/stock/balances', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const [rows, balances] = await Promise.all([
+      db.select().from(ingredients).where(isNull(ingredients.deletedAt)),
+      getIngredientBalancesMap(db),
+    ]);
+
+    return c.json({
+      balances: rows.map((ing) => {
+        const balance = balances.get(ing.id) ?? 0;
+        return {
+          ingredientId: ing.id,
+          name: ing.name,
+          baseUnit: ing.baseUnit,
+          balance,
+          minStock: ing.minStock,
+          avgCostPer1000: ing.avgCostPer1000,
+          isLowStock: balance <= ing.minStock,
+        };
+      }),
+    });
+  });
+
+  app.get('/api/v1/stock/movements', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const ingredientId = c.req.query('ingredientId');
+    const rawLimit = Number(c.req.query('limit') ?? '50');
+    const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 50;
+
+    const baseQuery = db
+      .select({
+        id: stockMovements.id,
+        ingredientId: stockMovements.ingredientId,
+        ingredientName: ingredients.name,
+        baseUnit: ingredients.baseUnit,
+        orderId: stockMovements.orderId,
+        userId: stockMovements.userId,
+        type: stockMovements.type,
+        qty: stockMovements.qty,
+        unitCostPer1000: stockMovements.unitCostPer1000,
+        note: stockMovements.note,
+        createdAt: stockMovements.createdAt,
+      })
+      .from(stockMovements)
+      .innerJoin(ingredients, eq(stockMovements.ingredientId, ingredients.id));
+
+    const rows = ingredientId
+      ? await baseQuery
+          .where(eq(stockMovements.ingredientId, ingredientId))
+          .orderBy(desc(stockMovements.createdAt))
+          .limit(limit)
+      : await baseQuery.orderBy(desc(stockMovements.createdAt)).limit(limit);
+
+    return c.json({ movements: rows });
+  });
+
+  app.post('/api/v1/stock/purchases', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const body = stockPurchaseSchema.parse(await c.req.json());
+
+    const [ing] = await db
+      .select()
+      .from(ingredients)
+      .where(eq(ingredients.id, body.ingredientId))
+      .limit(1);
+    if (!ing || ing.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+    }
+
+    const currentBalance = await getIngredientBalance(db, ing.id);
+    const purchaseCostPer1000 = Math.round((body.totalCost * 1000) / body.qty);
+    const newAvgCostPer1000 = calculateWeightedAvgCost(
+      currentBalance,
+      ing.avgCostPer1000,
+      body.qty,
+      purchaseCostPer1000
+    );
+
+    const now = getNow();
+    const movementId = randomUUID();
+
+    await db.transaction(async (tx) => {
+      await tx.insert(stockMovements).values({
+        id: movementId,
+        ingredientId: ing.id,
+        userId: actor.id,
+        type: 'purchase',
+        qty: body.qty,
+        unitCostPer1000: purchaseCostPer1000,
+        note: body.note ?? 'Pembelian bahan',
+        createdAt: now,
+      });
+
+      await tx
+        .update(ingredients)
+        .set({ avgCostPer1000: newAvgCostPer1000 })
+        .where(eq(ingredients.id, ing.id));
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'stock.purchase',
+        entity: 'ingredient',
+        entityId: ing.id,
+        payload: {
+          movementId,
+          qty: body.qty,
+          totalCost: body.totalCost,
+          previousAvgCostPer1000: ing.avgCostPer1000,
+          newAvgCostPer1000,
+        },
+        createdAt: now,
+      });
+    });
+
+    return c.json(
+      {
+        movementId,
+        ingredientId: ing.id,
+        previousBalance: currentBalance,
+        newBalance: currentBalance + body.qty,
+        previousAvgCostPer1000: ing.avgCostPer1000,
+        newAvgCostPer1000,
+      },
+      201
+    );
+  });
+
+  app.post('/api/v1/stock/waste', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const body = stockWasteSchema.parse(await c.req.json());
+
+    const [ing] = await db
+      .select()
+      .from(ingredients)
+      .where(eq(ingredients.id, body.ingredientId))
+      .limit(1);
+    if (!ing || ing.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+    }
+
+    const currentBalance = await getIngredientBalance(db, ing.id);
+    const now = getNow();
+    const movementId = randomUUID();
+
+    await db.transaction(async (tx) => {
+      await tx.insert(stockMovements).values({
+        id: movementId,
+        ingredientId: ing.id,
+        userId: actor.id,
+        type: 'waste',
+        qty: -body.qty,
+        unitCostPer1000: ing.avgCostPer1000,
+        note: body.note,
+        createdAt: now,
+      });
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'stock.waste',
+        entity: 'ingredient',
+        entityId: ing.id,
+        payload: { movementId, qty: body.qty, note: body.note },
+        createdAt: now,
+      });
+    });
+
+    return c.json(
+      {
+        movementId,
+        ingredientId: ing.id,
+        previousBalance: currentBalance,
+        newBalance: currentBalance - body.qty,
+      },
+      201
+    );
+  });
+
+  app.post('/api/v1/stock/opname', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const body = stockOpnameSchema.parse(await c.req.json());
+
+    const [ing] = await db
+      .select()
+      .from(ingredients)
+      .where(eq(ingredients.id, body.ingredientId))
+      .limit(1);
+    if (!ing || ing.deletedAt) {
+      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+    }
+
+    const currentBalance = await getIngredientBalance(db, ing.id);
+    const delta = body.countedQty - currentBalance;
+    const now = getNow();
+    const movementId = randomUUID();
+
+    await db.transaction(async (tx) => {
+      await tx.insert(stockMovements).values({
+        id: movementId,
+        ingredientId: ing.id,
+        userId: actor.id,
+        type: 'adjustment',
+        qty: delta,
+        unitCostPer1000: ing.avgCostPer1000,
+        note: body.note ?? 'Stok opname fisik',
+        createdAt: now,
+      });
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'stock.opname',
+        entity: 'ingredient',
+        entityId: ing.id,
+        payload: { movementId, previousBalance: currentBalance, countedQty: body.countedQty, delta },
+        createdAt: now,
+      });
+    });
+
+    return c.json(
+      {
+        movementId,
+        ingredientId: ing.id,
+        previousBalance: currentBalance,
+        countedQty: body.countedQty,
+        delta,
+      },
+      201
+    );
+  });
+
+  // ==================== USERS, SETTINGS & DEVICES ====================
+
+  app.get('/api/v1/users', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    const rows = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        email: users.email,
+        active: users.active,
+        deactivatedAt: users.deactivatedAt,
+        version: users.version,
+        createdAt: users.createdAt,
+      })
+      .from(users);
+    return c.json({ users: rows });
+  });
+
+  app.post('/api/v1/users', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    const body = createUserSchema.parse(await c.req.json());
+    const id = randomUUID();
+    const salt = randomBytes(8).toString('hex');
+    const proofKey = randomBytes(24).toString('hex');
+    const pinVerifier = body.pin ? hashToken(`${salt}:${body.pin}`) : null;
+    const version = await nextMasterVersion(db);
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        id,
+        name: body.name,
+        role: body.role,
+        email: body.email ?? null,
+        pinProofSalt: salt,
+        pinProofKey: proofKey,
+        pinVerifier,
+        active: true,
+        version,
+      })
+      .returning({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        email: users.email,
+        active: users.active,
+        version: users.version,
+      });
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'user.create',
+      entity: 'user',
+      entityId: id,
+      payload: { name: body.name, role: body.role },
+      createdAt: getNow(),
+    });
+
+    return c.json({ user: created }, 201);
+  });
+
+  app.patch('/api/v1/users/:id', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    const id = c.req.param('id');
+    const body = updateUserSchema.parse(await c.req.json());
+
+    const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+    if (!existing) {
+      throw new ApiError('NOT_FOUND', 404, 'Pengguna tidak ditemukan');
+    }
+
+    const version = await nextMasterVersion(db);
+    const updates: Record<string, unknown> = { version };
+    if (body.name !== undefined) updates.name = body.name;
+    if (body.role !== undefined) updates.role = body.role;
+    if (body.active !== undefined) {
+      updates.active = body.active;
+      updates.deactivatedAt = body.active ? null : getNow();
+    }
+    if (body.pin !== undefined) {
+      const salt = existing.pinProofSalt ?? randomBytes(8).toString('hex');
+      updates.pinProofSalt = salt;
+      updates.pinVerifier = hashToken(`${salt}:${body.pin}`);
+    }
+
+    const [updated] = await db
+      .update(users)
+      .set(updates)
+      .where(eq(users.id, id))
+      .returning({
+        id: users.id,
+        name: users.name,
+        role: users.role,
+        email: users.email,
+        active: users.active,
+        deactivatedAt: users.deactivatedAt,
+        version: users.version,
+      });
+
+    return c.json({ user: updated });
+  });
+
+  app.get('/api/v1/settings', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:dashboard');
+    const rows = await db.select().from(settings);
+    const map: Record<string, unknown> = {};
+    for (const r of rows) map[r.key] = r.value;
+    return c.json({ settings: map });
+  });
+
+  app.put('/api/v1/settings', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    const body = putSettingsSchema.parse(await c.req.json());
+    const version = await nextMasterVersion(db);
+
+    const [existing] = await db.select().from(settings).where(eq(settings.key, body.key)).limit(1);
+    if (existing) {
+      await db
+        .update(settings)
+        .set({ value: body.value as Record<string, unknown>, version })
+        .where(eq(settings.key, body.key));
+    } else {
+      await db.insert(settings).values({
+        key: body.key,
+        value: body.value as Record<string, unknown>,
+        version,
+      });
+    }
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'settings.update',
+      entity: 'settings',
+      entityId: body.key,
+      payload: { key: body.key, value: body.value },
+      createdAt: getNow(),
+    });
+
+    return c.json({ key: body.key, value: body.value, version });
+  });
+
+  app.get('/api/v1/devices', async (c) => {
+    await requirePermission(c.req.header('Authorization'), 'admin:devices');
+    const rows = await db
+      .select({
+        id: devices.id,
+        name: devices.name,
+        lastSeq: devices.lastSeq,
+        lastSeenAt: devices.lastSeenAt,
+        pendingCount: devices.pendingCount,
+        revokedAt: devices.revokedAt,
+      })
+      .from(devices);
+    return c.json({ devices: rows });
+  });
+}

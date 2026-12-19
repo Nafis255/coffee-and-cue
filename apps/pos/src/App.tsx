@@ -387,7 +387,7 @@ export function App() {
   return (
     <div
       className={`min-h-screen transition-colors ${
-        theme === 'night' ? 'bg-pos-night text-[#F5EFE6]' : 'bg-pos-day text-[#1A100A]'
+        theme === 'night' ? 'bg-smoked-stage text-ink-primary' : 'bg-frosted-day-stage text-ink-parchment'
       }`}
     >
       <PosTopBar
@@ -424,6 +424,7 @@ export function App() {
           <K6Payment
             order={payingOrder}
             theme={theme}
+            isOffline={simulateOffline}
             onBack={() => {
               setPayingOrder(null);
               setScreen('K3');

@@ -1,5 +1,18 @@
 import { useState } from 'react';
-import { ArrowLeft, CheckCircle2, Printer, Plus, Trash2 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  Banknote,
+  Building2,
+  CheckCircle2,
+  CreditCard,
+  Delete,
+  Plus,
+  Printer,
+  QrCode,
+  Trash2,
+  WifiOff,
+} from 'lucide-react';
 import type { PaymentMethod } from '@coffee-and-cue/shared';
 import type { LocalOrder, LocalPayment } from '../lib/db.js';
 import { formatRp, newUuid } from '../lib/sync.js';
@@ -8,57 +21,87 @@ import { printThermalReceipt } from '../lib/receipt.js';
 interface K6PaymentProps {
   order: LocalOrder;
   theme: 'night' | 'day';
+  isOffline?: boolean;
   onBack: () => void;
   onCompletePayment: (orderId: string, payments: LocalPayment[]) => Promise<LocalOrder>;
 }
 
-const METHODS: Array<{ id: PaymentMethod; label: string }> = [
-  { id: 'cash', label: 'Tunai' },
-  { id: 'qris', label: 'QRIS' },
-  { id: 'transfer', label: 'Transfer' },
-  { id: 'debit', label: 'Kartu Debit' },
+const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 460, damping: 32 };
+
+const METHODS: Array<{ id: PaymentMethod; label: string; icon: typeof Banknote }> = [
+  { id: 'cash', label: 'Tunai', icon: Banknote },
+  { id: 'qris', label: 'QRIS', icon: QrCode },
+  { id: 'transfer', label: 'Transfer', icon: Building2 },
+  { id: 'debit', label: 'Debit', icon: CreditCard },
 ];
 
-export function K6Payment({ order, theme, onBack, onCompletePayment }: K6PaymentProps) {
-  const isNight = theme === 'night';
-  const [method, setMethod] = useState<PaymentMethod>('cash');
-  const [amountText, setAmountText] = useState(String(order.total));
-  const [splits, setSplits] = useState<Array<{ id: string; method: PaymentMethod; amount: number; tendered?: number }>>([]);
+const METHOD_LABELS: Record<PaymentMethod, string> = {
+  cash: 'Tunai',
+  qris: 'QRIS',
+  transfer: 'Transfer',
+  debit: 'Debit',
+};
+
+const NUMPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'BACK'];
+
+export function K6Payment({
+  order,
+  theme,
+  isOffline = false,
+  onBack,
+  onCompletePayment,
+}: K6PaymentProps) {
+  const isDark = theme === 'night';
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('cash');
+  const [inputDigits, setInputDigits] = useState<string>(String(order.total));
+  const [reference, setReference] = useState('');
+  const [splitPayments, setSplitPayments] = useState<
+    Array<{ id: string; method: PaymentMethod; amount: number; tendered?: number; reference?: string }>
+  >([]);
   const [paidOrder, setPaidOrder] = useState<LocalOrder | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const paidSoFar = splits.reduce((s, p) => s + p.amount, 0);
-  const remaining = Math.max(0, order.total - paidSoFar);
-  const entered = Math.max(0, Number.parseInt(amountText.replace(/\D/g, '') || '0', 10));
+  const alreadyPaid = splitPayments.reduce((s, p) => s + p.amount, 0);
+  const remainingDue = Math.max(0, order.total - alreadyPaid);
+  const numericInput = Number(inputDigits) || 0;
+  const cashChange = selectedMethod === 'cash' ? Math.max(0, numericInput - remainingDue) : 0;
 
-  const addSplitPayment = () => {
-    if (entered <= 0 || remaining <= 0) return;
-    const appliedAmount = method === 'cash' ? Math.min(entered, remaining) : Math.min(entered, remaining);
-    const nextSplits = [
-      ...splits,
+  const handleNumpad = (key: string) => {
+    if (key === 'C') setInputDigits('');
+    else if (key === 'BACK') setInputDigits((prev) => prev.slice(0, -1));
+    else if (key === '000') setInputDigits((prev) => (prev === '' ? '' : `${prev}000`));
+    else setInputDigits((prev) => (prev === '0' ? key : `${prev}${key}`));
+  };
+
+  const handleAddPartial = () => {
+    if (numericInput <= 0 || remainingDue <= 0) return;
+    const applied = Math.min(numericInput, remainingDue);
+    const next = [
+      ...splitPayments,
       {
         id: newUuid(),
-        method,
-        amount: appliedAmount,
-        ...(method === 'cash' ? { tendered: entered } : {}),
+        method: selectedMethod,
+        amount: applied,
+        ...(selectedMethod === 'cash' ? { tendered: numericInput } : {}),
+        ...(reference.trim() ? { reference: reference.trim() } : {}),
       },
     ];
-    setSplits(nextSplits);
-    const nextRemaining = Math.max(0, order.total - nextSplits.reduce((s, p) => s + p.amount, 0));
-    setAmountText(String(nextRemaining));
+    setSplitPayments(next);
+    const nextRem = Math.max(0, order.total - next.reduce((s, p) => s + p.amount, 0));
+    setInputDigits(String(nextRem));
+    setReference('');
   };
 
   const handleSettle = async () => {
-    let finalPayments = [...splits];
-    if (finalPayments.length === 0 && entered >= order.total) {
-      finalPayments = [
-        {
-          id: newUuid(),
-          method,
-          amount: order.total,
-          ...(method === 'cash' ? { tendered: entered } : {}),
-        },
-      ];
+    let finalPayments = [...splitPayments];
+    if (remainingDue > 0 && numericInput >= remainingDue) {
+      finalPayments.push({
+        id: newUuid(),
+        method: selectedMethod,
+        amount: remainingDue,
+        ...(selectedMethod === 'cash' ? { tendered: numericInput } : {}),
+        ...(reference.trim() ? { reference: reference.trim() } : {}),
+      });
     }
     const sum = finalPayments.reduce((s, p) => s + p.amount, 0);
     if (sum !== order.total) return;
@@ -76,33 +119,42 @@ export function K6Payment({ order, theme, onBack, onCompletePayment }: K6Payment
     }
   };
 
-  const changeAmount =
-    splits.length === 0 && method === 'cash' && entered > order.total
-      ? entered - order.total
-      : splits.reduce((s, p) => s + Math.max(0, (p.tendered ?? p.amount) - p.amount), 0);
+  const cardSurface = isDark ? 'glass-dark text-ink-primary' : 'pos-day-card text-ink-parchment';
+  const subSurface = isDark
+    ? 'glass-dark-subtle text-ink-primary border border-border-subtle'
+    : 'pos-day-sub text-ink-parchment';
+  const subtleText = isDark ? 'text-ink-muted' : 'text-ink-parchment-muted';
+  const accentValue = isDark ? 'text-caramel-300' : 'text-roast-700';
+  const positiveText = isDark ? 'text-felt-400' : 'text-felt-700';
+  const dividerCls = isDark ? 'border-border-subtle' : 'border-roast-600/15';
+  const dashedDividerCls = isDark ? 'border-caramel-400/35' : 'border-caramel-600/35';
 
   if (paidOrder) {
+    const totalChange = paidOrder.payments.reduce(
+      (s, p) => s + Math.max(0, (p.tendered ?? p.amount) - p.amount),
+      0
+    );
     return (
-      <div className="mx-auto max-w-xl p-6">
-        <div className={`rounded-3xl p-8 text-center ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-          <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-400" />
+      <div className="max-w-xl mx-auto p-6">
+        <div className={`rounded-3xl p-8 text-center ${cardSurface}`}>
+          <CheckCircle2 className={`mx-auto h-14 w-14 ${positiveText}`} />
           <h1 className="mt-4 font-display text-3xl font-semibold">Pembayaran Lunas</h1>
-          <p className="mt-1 text-xs opacity-75">
-            Transaksi tersimpan di perangkat &amp; masuk antrean sinkronisasi server.
+          <p className={`mt-1 text-xs ${subtleText}`}>
+            Transaksi tersimpan permanen di perangkat &amp; masuk antrean sinkronisasi server.
           </p>
 
-          <div className={`mt-6 rounded-2xl p-4 text-sm space-y-2 ${isNight ? 'bg-black/30' : 'bg-[#1A100A]/5'}`}>
+          <div className={`mt-6 rounded-2xl p-4 text-sm space-y-2 ${subSurface}`}>
             <div className="flex justify-between">
-              <span className="opacity-70">Total Tagihan</span>
+              <span className={subtleText}>Total Tagihan</span>
               <span className="font-bold tabular-nums">{formatRp(paidOrder.total)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="opacity-70">Kembalian</span>
-              <span className="font-bold tabular-nums text-emerald-400">{formatRp(changeAmount)}</span>
+              <span className={subtleText}>Kembalian</span>
+              <span className={`font-bold tabular-nums ${positiveText}`}>{formatRp(totalChange)}</span>
             </div>
-            <div className="flex justify-between text-xs pt-2 border-t border-white/10">
-              <span className="opacity-70">Token Struk Digital</span>
-              <span className="font-mono text-[#D9A66C]">{paidOrder.receiptToken}</span>
+            <div className={`flex justify-between text-xs pt-2 border-t ${dividerCls}`}>
+              <span className={subtleText}>Token Struk Digital</span>
+              <span className="font-mono text-caramel-400">{paidOrder.receiptToken}</span>
             </div>
           </div>
 
@@ -110,7 +162,7 @@ export function K6Payment({ order, theme, onBack, onCompletePayment }: K6Payment
             <button
               type="button"
               onClick={() => printThermalReceipt(paidOrder, '80mm')}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C] px-5 py-2.5 text-xs font-bold text-[#1A100A] cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] px-5 py-2.5 text-xs font-bold text-[#1A100A] cursor-pointer"
             >
               <Printer className="h-4 w-4" />
               <span>Cetak Thermal 80mm</span>
@@ -118,9 +170,7 @@ export function K6Payment({ order, theme, onBack, onCompletePayment }: K6Payment
             <button
               type="button"
               onClick={() => printThermalReceipt(paidOrder, '58mm')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${
-                isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
-              }`}
+              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
             >
               <Printer className="h-4 w-4" />
               <span>58mm</span>
@@ -130,7 +180,7 @@ export function K6Payment({ order, theme, onBack, onCompletePayment }: K6Payment
           <button
             type="button"
             onClick={onBack}
-            className="mt-5 text-xs font-semibold text-[#D9A66C] hover:underline cursor-pointer"
+            className="mt-5 text-xs font-semibold text-caramel-400 hover:underline cursor-pointer"
           >
             Kembali ke Beranda Kasir (K3)
           </button>
@@ -140,176 +190,261 @@ export function K6Payment({ order, theme, onBack, onCompletePayment }: K6Payment
   }
 
   return (
-    <div className="mx-auto max-w-5xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-5">
-      {/* Left: Bill summary */}
-      <div className={`lg:col-span-5 rounded-3xl p-6 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-        <button
+    <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.97 }}
           onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-xs opacity-70 hover:opacity-100 mb-4 cursor-pointer"
+          className={`min-h-[44px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${subSurface}`}
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Kembali ke Kasir</span>
-        </button>
-
-        <h1 className="font-display text-3xl font-semibold">K6 · Pembayaran</h1>
-        <p className="text-xs opacity-70 mt-1">
-          {order.type === 'dine_in' ? `Dine-In (${order.dineInTable ?? '-'})` : 'Takeaway'} · {order.items.length} item
-        </p>
-
-        <div className="mt-5 space-y-2 border-t border-white/10 pt-4 text-xs">
-          {order.items
-            .filter((i) => i.status === 'active')
-            .map((it) => (
-              <div key={it.id} className="flex justify-between">
-                <span>
-                  {it.qty}× {it.name}
-                </span>
-                <span className="tabular-nums font-medium">{formatRp(it.qty * it.unitPrice)}</span>
-              </div>
-            ))}
-        </div>
-
-        <div className="mt-5 space-y-1.5 border-t border-white/10 pt-4 text-xs">
-          <div className="flex justify-between opacity-75">
-            <span>Subtotal</span>
-            <span className="tabular-nums">{formatRp(order.subtotal)}</span>
-          </div>
-          {order.discount > 0 && (
-            <div className="flex justify-between text-amber-400">
-              <span>Diskon</span>
-              <span className="tabular-nums">-{formatRp(order.discount)}</span>
-            </div>
-          )}
-          <div className="flex justify-between opacity-75">
-            <span>Service + PBJT</span>
-            <span className="tabular-nums">{formatRp(order.service + order.tax)}</span>
-          </div>
-          <div className="flex justify-between pt-2 text-lg font-bold">
-            <span>Total</span>
-            <span className="tabular-nums text-[#D9A66C]">{formatRp(order.total)}</span>
-          </div>
-        </div>
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          <span>Kembali ke Pesanan</span>
+        </motion.button>
+        <span className={`text-xs font-bold ${subtleText}`}>K6 · Pembayaran Kasir</span>
       </div>
 
-      {/* Right: Payment controls */}
-      <div className={`lg:col-span-7 rounded-3xl p-6 flex flex-col justify-between ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-        <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-[#D9A66C] mb-3">
-            Metode Pembayaran
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {METHODS.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setMethod(m.id)}
-                className={`rounded-2xl py-2.5 text-xs font-semibold transition cursor-pointer ${
-                  method === m.id
-                    ? 'bg-[#D9A66C] text-[#1A100A]'
-                    : isNight
-                      ? 'bg-white/6 hover:bg-white/10'
-                      : 'bg-[#1A100A]/6 hover:bg-[#1A100A]/10'
+      <div className="grid lg:grid-cols-12 gap-5">
+        {/* Bill Summary */}
+        <section className={`lg:col-span-5 rounded-3xl p-5 sm:p-6 flex flex-col justify-between ${cardSurface}`}>
+          <div className="space-y-4">
+            <div className={`flex items-center justify-between border-b pb-3.5 border-dashed ${dashedDividerCls}`}>
+              <div>
+                <h1 className="font-display font-semibold text-2xl tracking-tight leading-none">
+                  Tagihan #{order.receiptToken.slice(0, 6)}
+                </h1>
+                <p className={`text-xs mt-1 ${subtleText}`}>
+                  {order.type === 'dine_in' ? `Dine-In · Meja ${order.dineInTable ?? '-'}` : 'Takeaway'}
+                </p>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-extrabold ${
+                  isDark ? 'bg-caramel-400/20 text-caramel-300' : 'bg-caramel-500/20 text-roast-700'
                 }`}
               >
-                {m.label}
+                {order.items.filter((l) => l.status === 'active').length} Item Aktif
+              </span>
+            </div>
+
+            <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+              {order.items
+                .filter((l) => l.status === 'active')
+                .map((line) => (
+                  <div key={line.id} className="flex justify-between gap-2 text-xs font-semibold">
+                    <span>
+                      {line.qty}× {line.name}
+                    </span>
+                    <span className="tabular-nums shrink-0">{formatRp(line.qty * line.unitPrice)}</span>
+                  </div>
+                ))}
+            </div>
+
+            <div className={`pt-3.5 border-t border-dashed ${dashedDividerCls} space-y-1.5 text-xs tabular-nums`}>
+              <div className="flex justify-between">
+                <span className={subtleText}>Subtotal</span>
+                <span className="font-semibold">{formatRp(order.subtotal)}</span>
+              </div>
+              {order.discount > 0 && (
+                <div className={`flex justify-between font-semibold ${positiveText}`}>
+                  <span>Diskon</span>
+                  <span>-{formatRp(order.discount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span className={subtleText}>Service Charge (5%)</span>
+                <span>{formatRp(order.service)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className={subtleText}>PBJT (10%)</span>
+                <span>{formatRp(order.tax)}</span>
+              </div>
+              <div className={`flex justify-between items-center pt-3 mt-2 border-t ${dividerCls}`}>
+                <span className="font-display font-semibold text-xl">Total Tagihan</span>
+                <span className={`font-bold text-2xl tabular-nums ${accentValue}`}>{formatRp(order.total)}</span>
+              </div>
+            </div>
+          </div>
+
+          <AnimatePresence>
+            {splitPayments.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className={`mt-4 pt-3 border-t ${dividerCls} space-y-2`}
+              >
+                <div className={`text-xs font-extrabold uppercase tracking-wider ${positiveText}`}>
+                  Pembayaran Campuran Masuk
+                </div>
+                {splitPayments.map((sp) => (
+                  <div key={sp.id} className={`flex items-center justify-between pl-3 pr-1 py-1 rounded-xl text-xs ${subSurface}`}>
+                    <span className="font-bold">
+                      {METHOD_LABELS[sp.method]}
+                      {sp.reference ? ` · ${sp.reference}` : ''}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <span className="font-semibold tabular-nums">{formatRp(sp.amount)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSplitPayments((prev) => prev.filter((p) => p.id !== sp.id))}
+                        className="w-9 h-9 rounded-xl flex items-center justify-center text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex justify-between text-xs font-extrabold pt-1 tabular-nums">
+                  <span>Sisa Tagihan</span>
+                  <span className={accentValue}>{formatRp(remainingDue)}</span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </section>
+
+        {/* Payment Controls */}
+        <section className={`lg:col-span-7 rounded-3xl p-5 sm:p-6 space-y-4 ${cardSurface}`}>
+          {isOffline && (
+            <div
+              role="alert"
+              className={`p-3 rounded-2xl border text-xs font-bold flex items-center gap-2 ${
+                isDark
+                  ? 'bg-amber-400/15 border-amber-400/50 text-amber-200'
+                  : 'bg-amber-100 border-amber-600/40 text-amber-950'
+              }`}
+            >
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>Sedang Offline: pembayaran disimpan ke antrean IndexedDB dan disinkronkan saat online.</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-4 gap-2" role="group" aria-label="Metode pembayaran">
+            {METHODS.map((m) => {
+              const Icon = m.icon;
+              const active = selectedMethod === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setSelectedMethod(m.id);
+                    if (m.id !== 'cash' && remainingDue > 0) setInputDigits(String(remainingDue));
+                  }}
+                  className={`relative min-h-[64px] rounded-2xl flex flex-col items-center justify-center gap-1 text-xs font-extrabold transition-colors cursor-pointer ${
+                    active ? 'text-ink-on-accent' : isDark ? 'text-ink-primary/80' : 'text-roast-700'
+                  }`}
+                >
+                  {active ? (
+                    <motion.span
+                      layoutId="payment-method-pill"
+                      transition={SPRING_SNAPPY}
+                      className="absolute inset-0 rounded-2xl bg-caramel-400"
+                    />
+                  ) : (
+                    <span className={`absolute inset-0 rounded-2xl ${subSurface}`} />
+                  )}
+                  <span className="relative z-10 flex flex-col items-center gap-1">
+                    <Icon className="w-5 h-5" />
+                    <span>{m.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className={`rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${subSurface}`}>
+            <div>
+              <div className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>
+                {selectedMethod === 'cash' ? 'Uang Tunai Diterima' : `Nominal ${METHOD_LABELS[selectedMethod]}`}
+              </div>
+              <div className="font-bold text-3xl tracking-tight tabular-nums mt-0.5">
+                {formatRp(numericInput)}
+              </div>
+            </div>
+
+            {selectedMethod === 'cash' ? (
+              <div className="text-left sm:text-right">
+                <div className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>Kembalian</div>
+                <div className={`font-bold text-2xl tabular-nums ${cashChange > 0 ? positiveText : subtleText}`}>
+                  {formatRp(cashChange)}
+                </div>
+              </div>
+            ) : (
+              <div className="sm:w-56">
+                <label className={`block text-xs font-bold uppercase ${subtleText}`}>No. Referensi</label>
+                <input
+                  type="text"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="mis. QR-8841201"
+                  className={`w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border text-xs font-mono font-bold outline-none ${
+                    isDark
+                      ? 'bg-surface-base border-border-subtle text-ink-primary'
+                      : 'bg-white border-roast-600/20 text-ink-parchment'
+                  }`}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Quick Cash Chips */}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setInputDigits(String(remainingDue))}
+              className="min-h-[40px] px-4 rounded-full bg-caramel-400/20 border border-caramel-400/40 text-xs font-bold text-caramel-400 cursor-pointer"
+            >
+              Uang Pas ({formatRp(remainingDue)})
+            </button>
+            {[50_000, 100_000, 200_000].map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => setInputDigits(String(v))}
+                className={`min-h-[40px] px-4 rounded-full text-xs font-bold tabular-nums cursor-pointer ${subSurface}`}
+              >
+                {formatRp(v)}
               </button>
             ))}
           </div>
 
-          <div className="mt-5">
-            <label className="block text-xs font-semibold uppercase tracking-wider opacity-70 mb-2">
-              Nominal Diterima (Sisa Tagihan: {formatRp(remaining)})
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                inputMode="numeric"
-                value={amountText}
-                onChange={(e) => setAmountText(e.target.value.replace(/\D/g, ''))}
-                className={`flex-1 rounded-2xl px-4 py-3 text-xl font-bold tabular-nums outline-none ${
-                  isNight
-                    ? 'bg-black/35 border border-white/15 text-[#F5EFE6]'
-                    : 'bg-white border border-[#1A100A]/15 text-[#1A100A]'
-                }`}
-              />
-              <button
+          {/* Tactile 3x4 Numpad */}
+          <div className="grid grid-cols-3 gap-2">
+            {NUMPAD_KEYS.map((k) => (
+              <motion.button
+                key={k}
                 type="button"
-                onClick={addSplitPayment}
-                disabled={remaining <= 0 || entered <= 0}
-                className={`inline-flex items-center gap-1 rounded-2xl px-4 text-xs font-semibold transition disabled:opacity-40 cursor-pointer ${
-                  isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
-                }`}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => handleNumpad(k)}
+                className={`min-h-[50px] rounded-2xl text-base font-bold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${subSurface}`}
               >
-                <Plus className="h-4 w-4" />
-                <span>Split</span>
-              </button>
-            </div>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setAmountText(String(remaining))}
-                className="rounded-full bg-[#D9A66C]/20 px-3 py-1 text-xs font-semibold text-[#D9A66C] cursor-pointer"
-              >
-                Uang Pas ({formatRp(remaining)})
-              </button>
-              {[50_000, 100_000, 200_000].map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setAmountText(String(v))}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold tabular-nums cursor-pointer ${
-                    isNight ? 'bg-white/8 hover:bg-white/12' : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/12'
-                  }`}
-                >
-                  {formatRp(v)}
-                </button>
-              ))}
-            </div>
+                {k === 'BACK' ? <Delete className="w-5 h-5" /> : k}
+              </motion.button>
+            ))}
           </div>
 
-          {splits.length > 0 && (
-            <div className="mt-5 space-y-2">
-              <div className="text-xs font-semibold opacity-70">Rincian Split Bill</div>
-              {splits.map((s) => (
-                <div
-                  key={s.id}
-                  className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs ${
-                    isNight ? 'bg-white/5' : 'bg-[#1A100A]/5'
-                  }`}
-                >
-                  <span className="uppercase font-semibold">{s.method}</span>
-                  <div className="flex items-center gap-3">
-                    <span className="tabular-nums font-bold">{formatRp(s.amount)}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSplits((prev) => prev.filter((x) => x.id !== s.id))}
-                      className="text-red-400 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-6 border-t border-white/10 pt-4">
-          <div className="flex justify-between text-sm mb-4">
-            <span className="opacity-75">Kembalian</span>
-            <span className="font-bold tabular-nums text-emerald-400">{formatRp(changeAmount)}</span>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={remainingDue <= 0 || numericInput <= 0 || numericInput >= remainingDue}
+              onClick={handleAddPartial}
+              className={`sm:col-span-4 min-h-[52px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer ${subSurface}`}
+            >
+              <Plus className="w-4 h-4" />
+              <span>Split Bill</span>
+            </button>
+            <button
+              type="button"
+              disabled={submitting || (remainingDue > 0 && numericInput < remainingDue)}
+              onClick={handleSettle}
+              className="sm:col-span-8 min-h-[52px] rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-sm font-bold shadow-lg transition-colors disabled:opacity-40 cursor-pointer"
+            >
+              {submitting ? 'Memproses...' : `Selesaikan Pembayaran · ${formatRp(order.total)}`}
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={submitting || (splits.length > 0 ? remaining > 0 : entered < order.total)}
-            onClick={handleSettle}
-            className="w-full rounded-full bg-[#D9A66C] py-3.5 text-sm font-bold text-[#1A100A] shadow-lg transition hover:brightness-105 disabled:opacity-40 cursor-pointer"
-          >
-            {submitting ? 'Memproses...' : `Selesaikan Pembayaran · ${formatRp(order.total)}`}
-          </button>
-        </div>
+        </section>
       </div>
     </div>
   );
