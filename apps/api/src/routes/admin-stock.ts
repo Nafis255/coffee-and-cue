@@ -264,6 +264,34 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     return c.json({ id, deletedAt: now.toISOString() });
   });
 
+  app.post('/api/v1/menu-items/:id/restore', async (c) => {
+    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const id = c.req.param('id');
+    const [existing] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
+    if (!existing) {
+      throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
+    }
+
+    const version = await nextMasterVersion(db);
+    const [restored] = await db
+      .update(menuItems)
+      .set({ deletedAt: null, active: true, version })
+      .where(eq(menuItems.id, id))
+      .returning();
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'menu.restore',
+      entity: 'menu_item',
+      entityId: id,
+      payload: { name: existing.name },
+      createdAt: getNow(),
+    });
+
+    return c.json({ menuItem: restored });
+  });
+
   app.get('/api/v1/menu-items/:id/recipe', async (c) => {
     await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
     const id = c.req.param('id');
@@ -753,6 +781,24 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
     if (!existing) {
       throw new ApiError('NOT_FOUND', 404, 'Pengguna tidak ditemukan');
+    }
+
+    if (body.active === false && existing.id === actor.id) {
+      throw new ApiError('INVALID_TRANSITION', 422, 'Tidak dapat menonaktifkan akun Anda sendiri');
+    }
+    if (body.active === false && existing.role === 'owner') {
+      const activeOwners = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.role, 'owner'));
+      const otherActiveOwners = activeOwners.filter((o) => o.id !== existing.id);
+      if (otherActiveOwners.length === 0) {
+        throw new ApiError(
+          'INVALID_TRANSITION',
+          422,
+          'Tidak dapat menonaktifkan pemilik (owner) aktif terakhir'
+        );
+      }
     }
 
     const version = await nextMasterVersion(db);

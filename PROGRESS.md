@@ -23,8 +23,8 @@ Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI &
 | **Pra-M0** | Sistem Desain & UI Prototype v2 (`ui-prototype-v2/`) | **Selesai** | 7 layar inti (`P1`, `P2`, `K3`, `K4`, `K6`, `A2`, `A4`) + aset media HD & animasi terverifikasi |
 | **M0** | Fondasi Monorepo, `packages/shared`, `packages/db`, `packages/ui`, CI | **Selesai** | Turborepo, `shared` (33 tes), `db` (`db:verify` PGlite), `ui`, & GitHub Actions CI lulus |
 | **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Selesai** | `apps/api` (14/14 tes TDD §9.3) & `apps/pos` (PWA + Dexie + K1/K2/K3/K6/K7/K8/K9 + thermal) terverifikasi |
-| **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Berjalan** | M2 Step 1 (`apps/api` Master Data & Stok, 18/18 tes) selesai; lanjut ke M2 Step 2 (`apps/web`) |
-| **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Belum** | Sinkronisasi realtime 2 layar via `/api/v1/ws` |
+| **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Selesai** | `apps/api` (18/18 tes) & `apps/web` (`AdminShell` 1:1 + 8 layar live terverifikasi) |
+| **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Berjalan** | Memulai M3 Step 1: API `/tables`, `/rate-plans` (anti-overlap) & Realtime Event Bus/WS |
 | **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean BullMQ (`A2`, `A9`-`A11`) | **Belum** | Ekspor CSV/PDF & laporan pajak bulanan |
 | **M5** | Publik Demo, E2E Playwright, Observabilitas & Deploy Docker Compose | **Belum** | Caddy HTTPS, Sentry, Pino, reset demo 03.00 WITA |
 
@@ -67,11 +67,11 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 
 ---
 
-### M2: Stok, HPP Otomatis & Master Data Admin (PRD §7B, TDD §4.4-4.5) — `[~]` BERJALAN
-- [x] API Master Data: `/menu-items`, `/ingredients`, `/menu-items/:id/recipe`, `/settings`, `/users`, `/devices` (soft delete untuk menu & bahan, RBAC, bump master version untuk `/sync/pull`, kalkulasi HPP & margin% otomatis).
+### M2: Stok, HPP Otomatis & Master Data Admin (PRD §7B, TDD §4.4-4.5) — `[x]` SELESAI
+- [x] API Master Data: `/menu-items` (+ `/restore`), `/ingredients`, `/menu-items/:id/recipe`, `/settings`, `/users` (proteksi anti-nonaktif owner aktif terakhir), `/devices` (soft delete untuk menu & bahan, RBAC, bump master version untuk `/sync/pull`, kalkulasi HPP & margin% otomatis).
 - [x] API Pergerakan Stok: `POST /stock/purchases` (update HPP rata-rata tertimbang termasuk dari stok negatif PRD §8.3), `POST /stock/waste`, `POST /stock/opname`, `GET /stock/balances`, `GET /stock/movements` (lulus 18/18 tes `@coffee-and-cue/api`).
-- [ ] `apps/web` (Panel Admin): porting 1:1 `AdminShell` dan `A4` (Editor Resep & HPP) dari `ui-prototype-v2/` terhubung langsung ke API.
-- [ ] Bangun layar admin mengikuti gaya `AdminShell` v2: `A1` (Login), `A3` (Menu), `A5` (Bahan & Stok + Kartu Stok), `A6` (Pembelian), `A7` (Stok Opname & Waste), `A12` (Pengguna & Pengaturan), `A13` (Perangkat Kasir).
+- [x] `apps/web` (Panel Admin Vite + React 19): porting 1:1 `AdminShell` (58px espresso pill sidebar, caramel glow, circular reveal) dan `A4` (Editor Resep & HPP) dari `ui-prototype-v2/` terhubung langsung ke API.
+- [x] Layar admin baru mengikuti gaya `AdminShell` v2: `A1` (Login), `A3` (Menu + konfirmasi 2-langkah + Undo 5 dtk), `A5` (Bahan & Stok + Kartu Stok), `A6` (Pembelian + pratinjau HPP tertimbang), `A7` (Stok Opname & Waste), `A12` (Pengguna & Pengaturan), `A13` (Perangkat Kasir + konfirmasi 2-langkah). Verifikasi browser live 8/8 layar LULUS (0 console error, 0 failed request).
 
 ---
 
@@ -123,19 +123,19 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 | **K7** | Pesanan Terbuka | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K7OpenOrders.tsx` + void beralasan |
 | **K8** | Tutup Shift | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K8CloseShift.tsx` + rekonsiliasi kas |
 | **K9** | Status Sinkronisasi | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K9SyncStatus.tsx` + `retryOf` |
-| **A1** | Login Admin | Admin | `[ ]` Belum | `[ ]` Belum | Email + kata sandi (Better Auth) |
-| **A2** | Dashboard Pemilik | Admin | `[x]` Selesai | `[ ]` Belum | `A2Dashboard.tsx` (gaya glassy espresso-latte) |
-| **A3** | Kelola Menu | Admin | `[ ]` Belum | `[ ]` Belum | Tabel menu, kategori, harga, aktif/nonaktif |
-| **A4** | Editor Resep & HPP | Admin | `[x]` Selesai | `[ ]` Belum | `A4RecipeEditor.tsx` (live HPP & margin) |
-| **A5** | Bahan & Stok | Admin | `[ ]` Belum | `[ ]` Belum | Saldo stok, status minimum, kartu stok |
-| **A6** | Pembelian Bahan | Admin | `[ ]` Belum | `[ ]` Belum | Form pembelian + konversi satuan |
-| **A7** | Stok Opname & Waste | Admin | `[ ]` Belum | `[ ]` Belum | Input stok fisik & selisih otomatis |
-| **A8** | Meja & Tarif | Admin | `[ ]` Belum | `[ ]` Belum | Editor tarif + pratinjau garis waktu 24 jam |
-| **A9** | Laporan & Ekspor | Admin | `[ ]` Belum | `[ ]` Belum | Penjualan, menu, meja, shift, pajak + CSV/PDF |
-| **A10** | Riwayat Pesanan | Admin | `[ ]` Belum | `[ ]` Belum | Cari pesanan, detail, struk, void berwenang |
-| **A11** | Log Aktivitas | Admin | `[~]` Parsial | `[ ]` Belum | Ringkasan log berfilter ada di kartu `A2` |
-| **A12** | Pengguna & Pengaturan | Admin | `[ ]` Belum | `[ ]` Belum | Pengguna, peran, PIN, pajak, service, jam buka |
-| **A13** | Perangkat Kasir | Admin | `[ ]` Belum | `[ ]` Belum | Daftar perangkat, daftarkan, cabut, discard |
+| **A1** | Login Admin | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A1Login.tsx` (Owner/Manager demo RBAC) |
+| **A2** | Dashboard Pemilik | Admin | `[x]` Selesai | `[ ]` Belum | `A2Dashboard.tsx` (gaya glassy espresso-latte, M4) |
+| **A3** | Kelola Menu | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A3MenuManager.tsx` (+ 2-step delete & Undo) |
+| **A4** | Editor Resep & HPP | Admin | `[x]` Selesai | `[x]` Selesai | `apps/web/src/screens/A4RecipeEditor.tsx` (1:1 port + live API) |
+| **A5** | Bahan & Stok | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A5IngredientsStock.tsx` (+ Kartu Stok) |
+| **A6** | Pembelian Bahan | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A6Purchases.tsx` (+ pratinjau HPP tertimbang) |
+| **A7** | Stok Opname & Waste | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A7OpnameWaste.tsx` |
+| **A8** | Meja & Tarif | Admin | `[ ]` Belum | `[ ]` Belum | Editor tarif + pratinjau garis waktu 24 jam (M3) |
+| **A9** | Laporan & Ekspor | Admin | `[ ]` Belum | `[ ]` Belum | Penjualan, menu, meja, shift, pajak + CSV/PDF (M4) |
+| **A10** | Riwayat Pesanan | Admin | `[ ]` Belum | `[ ]` Belum | Cari pesanan, detail, struk, void berwenang (M4) |
+| **A11** | Log Aktivitas | Admin | `[~]` Parsial | `[ ]` Belum | Ringkasan log berfilter ada di kartu `A2` (M4) |
+| **A12** | Pengguna & Pengaturan | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A12UsersSettings.tsx` (+ anti-lockout owner) |
+| **A13** | Perangkat Kasir | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A13Devices.tsx` (+ pairing token & 2-step revoke) |
 
 ---
 
@@ -150,7 +150,8 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - **2026-12-17 (M0 Selesai):** Pembangunan `@coffee-and-cue/ui` (token CSS/TS + 4 logo HD transparan) dan `.github/workflows/ci.yml` (Node 22 + pnpm 12: typecheck, Vitest, PGlite `db:verify`, build). Seluruh Milestone M0 selesai dan terverifikasi.
 - **2026-12-17 (M1 Langkah 1):** Pembangunan `@coffee-and-cue/api` (Hono, Auth, 12 command offline sync `/sync/push` & `/sync/pull`, public receipt) lulus 14/14 tes integrasi (13 skenario TDD §9.3 + auth/receipt) (`8290ad4`).
 - **2026-12-18 (M1 Selesai):** Pembangunan `@coffee-and-cue/pos` (PWA React 19 + Vite 6 + Dexie IndexedDB + TanStack Query + `K1`, `K2`, `K3`, `K6`, `K7`, `K8`, `K9` + cetak thermal 80mm/58mm), lulus `pnpm typecheck` (8/8), `pnpm test` (54 tes lintas 4 paket), `pnpm build` (5/5), dan verifikasi E2E browser live `K1 -> K2 -> K3 -> K6 -> K9` (0 console error, 0 broken image).
-- **2026-12-19 (M2 Langkah 1 + Porting 1:1 POS):** Implementasi API Master Data, Resep/HPP & Pergerakan Stok di `apps/api/src/routes/admin-stock.ts` (lulus 18/18 tes `@coffee-and-cue/api`) serta porting 1:1 visual `PosTopBar`, `K3`, dan `K6` (foto studio menu, frosted-latte day mode, numpad 3x4, konsistensi Title Case `Online`/`Offline`) dari `ui-prototype-v2` ke `apps/pos`.
+- **2026-12-19 (M2 Langkah 1 + Porting 1:1 POS):** Implementasi API Master Data, Resep/HPP & Pergerakan Stok di `apps/api/src/routes/admin-stock.ts` (lulus 18/18 tes `@coffee-and-cue/api`) serta porting 1:1 visual `PosTopBar`, `K3`, dan `K6` (foto studio menu, frosted-latte day mode, numpad 3x4, konsistensi Title Case `Online`/`Offline`) dari `ui-prototype-v2` ke `apps/pos` (`1700915`).
+- **2026-12-20 (M2 Selesai):** Pembangunan `apps/web` (Panel Pengelola dengan porting 1:1 `AdminShell` & `A4RecipeEditor` + `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13` terhubung live ke `apps/api`), penambahan konfirmasi hapus 2-langkah di seluruh aksi destruktif, toast `Urungkan` 5 detik di `K3`, `A3` (`/restore`), & `A4`, serta proteksi anti-nonaktif owner aktif terakhir. Lulus `pnpm typecheck` (9/9), `pnpm build` (6/6), dan verifikasi browser live 8/8 layar (0 console error, 0 failed request).
 
 ---
 

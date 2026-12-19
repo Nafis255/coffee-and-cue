@@ -60,6 +60,7 @@ export function K6Payment({
   >([]);
   const [paidOrder, setPaidOrder] = useState<LocalOrder | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmRemoveSplitId, setConfirmRemoveSplitId] = useState<string | null>(null);
 
   const alreadyPaid = splitPayments.reduce((s, p) => s + p.amount, 0);
   const remainingDue = Math.max(0, order.total - alreadyPaid);
@@ -286,10 +287,25 @@ export function K6Payment({
                       <span className="font-semibold tabular-nums">{formatRp(sp.amount)}</span>
                       <button
                         type="button"
-                        onClick={() => setSplitPayments((prev) => prev.filter((p) => p.id !== sp.id))}
-                        className="w-9 h-9 rounded-xl flex items-center justify-center text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                        onClick={() => {
+                          if (confirmRemoveSplitId !== sp.id) {
+                            setConfirmRemoveSplitId(sp.id);
+                            window.setTimeout(() => {
+                              setConfirmRemoveSplitId((curr) => (curr === sp.id ? null : curr));
+                            }, 4000);
+                            return;
+                          }
+                          setConfirmRemoveSplitId(null);
+                          setSplitPayments((prev) => prev.filter((p) => p.id !== sp.id));
+                        }}
+                        className={`rounded-xl inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                          confirmRemoveSplitId === sp.id
+                            ? 'bg-rose-600 text-white px-2.5 h-8 text-[11px] font-bold'
+                            : 'w-9 h-9 text-rose-400 hover:bg-rose-500/15'
+                        }`}
                       >
                         <Trash2 className="w-4 h-4" />
+                        {confirmRemoveSplitId === sp.id && <span>Yakin?</span>}
                       </button>
                     </div>
                   </div>

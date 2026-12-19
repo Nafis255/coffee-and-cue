@@ -25,7 +25,9 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
   - M1 (**SELESAI**) + Porting 1:1 POS:
     - `apps/api`: Hono API + Auth + Offline Sync Engine (`/sync/push` 12 command MVP, `/sync/pull?cursor=`) + Public Receipt + 14/14 tes integrasi TDD §9.3 (`8290ad4`).
     - `apps/pos`: PWA Kasir React 19 + Vite 6 + Dexie IndexedDB + TanStack Query + porting 1:1 visual `PosTopBar`, `K3` (12 foto studio menu), `K6` (4 metode + numpad 3x4) + `K1`, `K2`, `K7`, `K8`, `K9` + cetak thermal 80mm/58mm (`dca1c60`).
-  - M2 Step 1 (**SELESAI**): API Master Data (`/menu-items`, `/menu-items/:id/recipe`, `/ingredients`, `/users`, `/settings`, `/devices`) & Pergerakan Stok (`/stock/purchases` HPP rata-rata tertimbang, `/stock/waste`, `/stock/opname`, `/stock/balances`, `/stock/movements`) di `apps/api/src/routes/admin-stock.ts` — lulus 18/18 tes `@coffee-and-cue/api`, `pnpm typecheck` (8/8), `pnpm build` (5/5). Memasuki **M2 Step 2 (`apps/web` — Panel Admin)**.
+  - M2 (**SELESAI**):
+    - `apps/api`: API Master Data (`/menu-items` + `/restore`, `/menu-items/:id/recipe`, `/ingredients`, `/users` + proteksi owner, `/settings`, `/devices`) & Pergerakan Stok (`/stock/purchases` HPP rata-rata tertimbang, `/stock/waste`, `/stock/opname`, `/stock/balances`, `/stock/movements`) — 18/18 tes lulus.
+    - `apps/web`: Panel Pengelola Vite + React 19 (`localhost:5177`) dengan porting 1:1 `AdminShell` & `A4RecipeEditor` + `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13`, konfirmasi hapus 2-langkah + toast `Urungkan` 5 detik (`K3`, `A3`, `A4`). Lulus `pnpm typecheck` (9/9), `pnpm build` (6/6), & verifikasi browser live 8/8 layar (0 error). Memasuki **M3 (Meja Biliar Berbasis Waktu & Realtime WebSocket)**.
   - Widget mengambang `Pindah Layar (P1)` di pojok kanan bawah `App.tsx` tetap dipertahankan sesuai permintaan pengguna.
 - **Belum Selesai / Menunggu Konfirmasi Pengguna**:
   - Tidak ada item tertunda di halaman profil v2 (seluruh navigasi POS di `P1LandingV2.tsx` sudah dibersihkan, sementara widget `Pindah Layar (P1)` di `App.tsx` dipertahankan sesuai permintaan pengguna).
@@ -77,6 +79,9 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 
 ## 6. Next step (Langkah Berikutnya)
 
-1. **M2 Step 2 (`apps/web` — Panel Admin Glassy Espresso-Latte)**:
-   - Porting 1:1 `AdminShell` (58px espresso pill sidebar, caramel glow, circular reveal intro, `/images/v2/logo-mark-white.png`) dan `A4RecipeEditor` (Editor Resep & HPP live) dari `ui-prototype-v2/`.
-   - Bangun `A1` (Login Admin / Demo Role), `A3` (Kelola Menu), `A5` (Bahan & Stok + Kartu Stok), `A6` (Pembelian Bahan + HPP tertimbang), `A7` (Stok Opname & Waste), `A12` (Pengguna & Pengaturan), dan `A13` (Perangkat Kasir) terhubung langsung ke `apps/api` (`http://localhost:3001`).
+1. **M3 Step 1 (`apps/api` — API Master Meja & Tarif + Realtime Event Bus/WebSocket)**:
+   - Implementasikan CRUD `/api/v1/tables` & `/api/v1/rate-plans` (validasi larangan tarif tumpang tindih `validateRatePlans` -> `422 RATE_PLAN_INVALID`, soft delete, bump master version).
+   - Implementasikan `GET /api/v1/tables/live` dan realtime event stream (`/api/v1/events` SSE + event bus untuk `table.updated`, `order.updated`, `master.changed`, `sync.status`).
+2. **M3 Step 2 (`apps/pos` `K4`/`K5` + `apps/web` `A8`)**:
+   - Porting 1:1 `BilliardTableTopDown` & `K4` (Denah Meja Biliar 9-feet) + layar `K5` (Detail Meja: sesi berjalan, tambah F&B, pindah meja, selesai -> bayar) ke `apps/pos` terhubung ke `/sync/push` & realtime stream.
+   - Bangun layar `A8` (Meja & Tarif + pratinjau garis waktu 24 jam per jenis hari) di `apps/web`.

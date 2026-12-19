@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  api,
+  clearSession,
+  getStoredSession,
+  type ApiIngredient,
+  type ApiMenuItem,
+  type AuthUser,
+} from './lib/api.js';
+import { AdminShell, type AdminScreenId } from './components/AdminShell.js';
+import { A1Login } from './screens/A1Login.js';
+import { A3MenuManager } from './screens/A3MenuManager.js';
+import { A4RecipeEditor } from './screens/A4RecipeEditor.js';
+import { A5IngredientsStock } from './screens/A5IngredientsStock.js';
+import { A6Purchases } from './screens/A6Purchases.js';
+import { A7OpnameWaste } from './screens/A7OpnameWaste.js';
+import { A12UsersSettings } from './screens/A12UsersSettings.js';
+import { A13Devices } from './screens/A13Devices.js';
+
+export function App() {
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
+  const [screen, setScreen] = useState<AdminScreenId>('A4');
+  const [selectedRecipeMenuId, setSelectedRecipeMenuId] = useState<string | undefined>(undefined);
+  const [menus, setMenus] = useState<ApiMenuItem[]>([]);
+  const [ingredients, setIngredients] = useState<ApiIngredient[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const refreshData = useCallback(async () => {
+    setLoadingData(true);
+    setLoadError(null);
+    try {
+      const [mRes, iRes] = await Promise.all([api.getMenuItems(), api.getIngredients()]);
+      setMenus(mRes.menuItems);
+      setIngredients(iRes.ingredients);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memuat data dari server API';
+      setLoadError(msg);
+      if (msg.toLowerCase().includes('sesi') || msg.toLowerCase().includes('autentikasi')) {
+        clearSession();
+        setUser(null);
+      }
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      void refreshData();
+    }
+  }, [user, refreshData]);
+
+  const handleLogout = () => {
+    clearSession();
+    setUser(null);
+    setMenus([]);
+    setIngredients([]);
+  };
+
+  if (!user) {
+    return (
+      <A1Login
+        onLoginSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          setScreen('A4');
+        }}
+      />
+    );
+  }
+
+  return (
+    <AdminShell
+      activeScreen={screen}
+      onNavigate={setScreen}
+      user={user}
+      onLogout={handleLogout}
+    >
+      {loadError && (
+        <div className="mb-4 rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800 flex items-center justify-between gap-2">
+          <span>{loadError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshData()}
+            className="rounded-full bg-rose-700 text-white px-3 py-1 text-[11px] cursor-pointer"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      )}
+
+      {loadingData && menus.length === 0 ? (
+        <div className="admin-card p-10 text-center text-xs text-[#8a786b]">
+          Memuat data dari server Coffee &amp; Cue...
+        </div>
+      ) : (
+        <>
+          {screen === 'A3' && (
+            <A3MenuManager
+              menus={menus}
+              onRefresh={refreshData}
+              onOpenRecipe={(menuId) => {
+                setSelectedRecipeMenuId(menuId);
+                setScreen('A4');
+              }}
+            />
+          )}
+
+          {screen === 'A4' && (
+            <A4RecipeEditor
+              menus={menus}
+              ingredients={ingredients}
+              initialMenuId={selectedRecipeMenuId}
+              onRefresh={refreshData}
+            />
+          )}
+
+          {screen === 'A5' && (
+            <A5IngredientsStock ingredients={ingredients} onRefresh={refreshData} />
+          )}
+
+          {screen === 'A6' && (
+            <A6Purchases ingredients={ingredients} onRefresh={refreshData} />
+          )}
+
+          {screen === 'A7' && (
+            <A7OpnameWaste ingredients={ingredients} onRefresh={refreshData} />
+          )}
+
+          {screen === 'A12' && <A12UsersSettings currentUser={user} />}
+
+          {screen === 'A13' && <A13Devices />}
+        </>
+      )}
+    </AdminShell>
+  );
+}

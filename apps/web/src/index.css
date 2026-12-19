@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+@theme {
+  --color-caramel-400: #D9A66C;
+  --color-caramel-500: #C68B59;
+  --color-caramel-600: #A86D3B;
+  --color-felt-700: #163B28;
+  --color-felt-400: #5EB585;
+  --font-display: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #ece5dd;
+    color: #2a1d15;
+    text-rendering: optimizeLegibility;
+    overflow-x: clip;
+  }
+
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Exact Admin Workspace (Glassy Espresso & Latte Theme from ui-prototype-v2) */
+.admin-stage {
+  background: #ece5dd;
+  color: #2a1d15;
+}
+
+.admin-shell {
+  background:
+    radial-gradient(55% 60% at 0% 0%, #ecd9c2 0%, rgba(236, 217, 194, 0) 70%),
+    radial-gradient(50% 70% at 100% 55%, #f3d6bd 0%, rgba(246, 220, 201, 0) 70%),
+    linear-gradient(120deg, #efe2d2, #f6f0e9 45%, #f1e6da);
+  box-shadow: 0 30px 60px -30px rgba(58, 36, 22, 0.35);
+}
+
+.admin-side {
+  background: linear-gradient(180deg, #3a2619, #24170f);
+  box-shadow: 0 14px 30px -12px rgba(30, 15, 6, 0.6);
+}
+
+.admin-side-glow {
+  background: radial-gradient(circle at 40% 35%, #fff1de, #e3bd8f 60%, #c9925f);
+  box-shadow:
+    0 0 0 5px rgba(227, 189, 143, 0.18),
+    0 0 28px 6px rgba(227, 189, 143, 0.55);
+}
+
+.admin-card {
+  background: rgba(255, 255, 255, 0.74);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 22px;
+  box-shadow: 0 10px 30px -18px rgba(58, 36, 22, 0.25);
+  transition: transform 0.35s cubic-bezier(0.3, 1.4, 0.5, 1), box-shadow 0.35s ease;
+}
+
+.admin-card-hov:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 22px 40px -22px rgba(58, 36, 22, 0.35);
+}
+
+.admin-hero {
+  background: linear-gradient(120deg, #3a2619, #2a1b12 60%, #33231a);
+  color: #fbf1e6;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 22px;
+  box-shadow: 0 18px 38px -20px rgba(30, 15, 6, 0.55);
+}
+
+@keyframes adminDrift {
+  0% {
+    transform: translate(0, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.7;
+  }
+  85% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate(var(--dx), var(--dy));
+    opacity: 0;
+  }
+}
+
+.admin-particle {
+  animation: adminDrift var(--dur) linear var(--del) infinite;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(168, 109, 59, 0.28);
+  border-radius: 9999px;
+}

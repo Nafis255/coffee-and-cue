@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Minus,
   Plus,
+  RotateCcw,
   Save,
   Search,
   Sparkles,
@@ -86,6 +87,15 @@ export function K3PosHome({
   const [discountText, setDiscountText] = useState(editingOrder ? String(editingOrder.discount) : '0');
   const [discountReason, setDiscountReason] = useState(editingOrder?.discountReason ?? '');
   const [saving, setSaving] = useState(false);
+  const [confirmClearCart, setConfirmClearCart] = useState(false);
+  const [undoCartSnapshot, setUndoCartSnapshot] = useState<CartLine[] | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+    };
+  }, []);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -384,19 +394,50 @@ export function K3PosHome({
             cart.length > 0 && (
               <button
                 type="button"
-                onClick={() => setCart([])}
-                className={`min-h-[44px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${dangerTextCls} ${
-                  isDark ? 'hover:bg-rose-500/15' : 'hover:bg-rose-100'
+                onClick={() => {
+                  if (!confirmClearCart) {
+                    setConfirmClearCart(true);
+                    window.setTimeout(() => setConfirmClearCart(false), 4000);
+                    return;
+                  }
+                  setConfirmClearCart(false);
+                  const snapshot = [...cart];
+                  setCart([]);
+                  setUndoCartSnapshot(snapshot);
+                  if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+                  undoTimerRef.current = window.setTimeout(() => setUndoCartSnapshot(null), 5000);
+                }}
+                className={`min-h-[44px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+                  confirmClearCart
+                    ? 'bg-rose-600 text-white'
+                    : `${dangerTextCls} ${isDark ? 'hover:bg-rose-500/15' : 'hover:bg-rose-100'}`
                 }`}
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
-                <span>Kosongkan</span>
+                <span>{confirmClearCart ? 'Yakin Kosongkan?' : 'Kosongkan'}</span>
               </button>
             )
           )}
         </div>
 
         <div className="py-3 space-y-2.5 max-h-[40vh] overflow-y-auto overflow-x-hidden pr-1">
+          {undoCartSnapshot && (
+            <div className="rounded-2xl bg-[#3a2619] text-[#fbf1e6] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <span>Keranjang dikosongkan ({undoCartSnapshot.length} item).</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setCart(undoCartSnapshot);
+                  setUndoCartSnapshot(null);
+                  if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C] text-[#1A100A] px-3 py-1 font-bold cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Urungkan</span>
+              </button>
+            </div>
+          )}
           {cart.length === 0 ? (
             <div className={`py-10 text-center text-sm ${subtleTextCls}`}>
               <Sparkles className={`w-6 h-6 mx-auto mb-2 ${accentTextCls}`} aria-hidden="true" />
