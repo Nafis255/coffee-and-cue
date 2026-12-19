@@ -75,11 +75,11 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 
 ---
 
-### M3: Meja Biliar Berbasis Waktu & Realtime WebSocket (PRD §7C, TDD §8.1) — `[ ]`
-- [ ] API Master Meja & Tarif: `/tables`, `/rate-plans` (validasi larangan tarif tumpang tindih & soft delete).
-- [ ] WebSocket `/api/v1/ws` dengan `pg_notify` untuk broadcast event `table.updated`, `order.updated`, `master.changed`, `sync.status`.
-- [ ] Porting `K4` (Denah Meja + `BilliardTableTopDown`) dari `ui-prototype-v2/` ke `apps/pos` terhubung ke `/sync/push` & WebSocket.
-- [ ] Bangun layar `K5` (Detail Meja penuh: sesi berjalan, tambah F&B, pindah meja, selesai) dan `A8` (Meja & Tarif dengan pratinjau garis waktu 24 jam per jenis hari).
+### M3: Meja Biliar Berbasis Waktu & Realtime WebSocket (PRD §7C, TDD §8.1) — `[~]` BERJALAN
+- [x] API Master Meja & Tarif: `/tables`, `/tables/live`, `/tables/:id/{start,move,end}`, `/rate-plans` (validasi larangan tarif tumpang tindih `422 RATE_PLAN_INVALID`, proteksi hapus meja aktif `TABLE_SESSION_RUNNING`, soft delete — lulus 20/20 tes `@coffee-and-cue/api`).
+- [x] Realtime Event Bus & Stream (`/api/v1/events` SSE) menyiarkan `table.updated`, `order.updated`, `master.changed`, `sync.status`.
+- [ ] Porting 1:1 `K4` (Denah Meja + `BilliardTableTopDown`) & `K5` (Detail Meja: sesi berjalan, tambah F&B, pindah meja, selesai) dari `ui-prototype-v2/` ke `apps/pos` terhubung ke API & realtime stream.
+- [ ] Bangun layar `A8` (Meja & Tarif dengan pratinjau garis waktu 24 jam per jenis hari) di `apps/web`.
 - [ ] Verifikasi realtime 2 layar berdampingan (momen "wow" demo #3).
 
 ---

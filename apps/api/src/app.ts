@@ -24,11 +24,14 @@ import {
   type IncomingSyncCommand,
 } from './sync-engine.js';
 import { registerAdminStockRoutes } from './routes/admin-stock.js';
+import { registerTablesRatesRoutes } from './routes/tables-rates.js';
+import { RealtimeEventBus } from './realtime.js';
 
 export interface CreateAppOptions {
   db: AppDb;
   sessionSecret?: string;
   now?: () => Date;
+  realtimeBus?: RealtimeEventBus;
 }
 
 const syncCommandSchema = z.object({
@@ -66,6 +69,7 @@ export function createApp(options: CreateAppOptions) {
   const db = options.db;
   const sessionSecret = options.sessionSecret ?? process.env.SESSION_SECRET ?? 'dev-coffee-cue-secret';
   const getNow = options.now ?? (() => new Date());
+  const realtimeBus = options.realtimeBus ?? new RealtimeEventBus();
 
   const app = new Hono();
 
@@ -251,6 +255,15 @@ export function createApp(options: CreateAppOptions) {
       commands: parsed.commands as IncomingSyncCommand[],
       now: getNow(),
     });
+    const applied = out.results.filter((r) => r.status === 'applied').length;
+    const rejected = out.results.filter((r) => r.status === 'rejected').length;
+    if (applied > 0) {
+      const hasTableCmd = parsed.commands.some((cmd) => cmd.type.startsWith('table.'));
+      const hasOrderCmd = parsed.commands.some((cmd) => cmd.type.startsWith('order.'));
+      if (hasTableCmd) realtimeBus.publish('table.updated', { deviceId: device.id, applied });
+      if (hasOrderCmd) realtimeBus.publish('order.updated', { deviceId: device.id, applied });
+    }
+    realtimeBus.publish('sync.status', { deviceId: device.id, applied, rejected });
     return c.json(out);
   });
 
@@ -360,6 +373,7 @@ export function createApp(options: CreateAppOptions) {
   });
 
   registerAdminStockRoutes(app, { db, requireAdminAuth, getNow });
+  registerTablesRatesRoutes(app, { db, realtimeBus, requireAdminAuth, getNow });
 
   return app;
 }
