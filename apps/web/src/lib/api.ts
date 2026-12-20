@@ -78,6 +78,203 @@ export interface ApiPlayTable {
   status: 'available' | 'occupied';
 }
 
+export interface ApiReportSummary {
+  period: { from: string; to: string; spanDays: number };
+  revenue: number;
+  subtotal: number;
+  discount: number;
+  service: number;
+  tax: number;
+  orderCount: number;
+  avgOrderValue: number;
+  fnbRevenue: number;
+  tableRevenue: number;
+  totalHpp: number;
+  grossProfit: number;
+  grossMarginPct: number;
+  voidCount: number;
+  voidAmount: number;
+  paymentBreakdown: Array<{ method: string; count: number; amount: number }>;
+  live: {
+    activeTableCount: number;
+    totalTableCount: number;
+    lowStockCount: number;
+  };
+  previousPeriod: {
+    from: string;
+    to: string;
+    revenue: number;
+    orderCount: number;
+    avgOrderValue: number;
+    fnbRevenue: number;
+    tableRevenue: number;
+  };
+  comparison: {
+    revenueDeltaPct: number | null;
+    orderCountDeltaPct: number | null;
+    avgOrderValueDeltaPct: number | null;
+  };
+}
+
+export interface ApiSalesTrendPoint {
+  bucket: string;
+  revenue: number;
+  fnbRevenue: number;
+  tableRevenue: number;
+  orderCount: number;
+  discount: number;
+  tax: number;
+}
+
+export interface ApiMenuReportRow {
+  menuItemId: string;
+  name: string;
+  category: string;
+  qty: number;
+  revenue: number;
+  hpp: number;
+  profit: number;
+  marginPct: number;
+}
+
+export interface ApiTableReportRow {
+  tableId: string;
+  code: string;
+  type: string;
+  sessionCount: number;
+  totalMinutes: number;
+  revenue: number;
+  occupancyPct: number;
+}
+
+export interface ApiTableHeatmapCell {
+  dayOfWeek: number;
+  hour: number;
+  sessionCount: number;
+  occupiedMinutes: number;
+}
+
+export interface ApiShiftSummary {
+  id: string;
+  userId: string;
+  cashierName: string;
+  deviceId: string;
+  deviceName: string;
+  openedAt: string;
+  closedAt: string | null;
+  openingCash: number;
+  closingCash: number | null;
+  closeNote: string | null;
+}
+
+export interface ApiShiftReportDetail {
+  shift: ApiShiftSummary;
+  orderCount: number;
+  openCount: number;
+  voidCount: number;
+  totalSales: number;
+  cashSales: number;
+  expectedCash: number;
+  actualCash: number | null;
+  cashVariance: number | null;
+  paymentsByMethod: Array<{ method: string; count: number; amount: number }>;
+}
+
+export interface ApiMonthlyTaxRow {
+  month: number;
+  label: string;
+  orderCount: number;
+  grossRevenue: number;
+  discount: number;
+  netBase: number;
+  service: number;
+  pbjtFnb: number;
+  pbjtHiburan: number;
+  pbjtHiburanKhusus: number;
+  totalTax: number;
+  totalRevenue: number;
+}
+
+export interface ApiOrderSummary {
+  id: string;
+  orderCode: string;
+  shiftId: string;
+  cashierName: string;
+  deviceName: string;
+  type: 'dine_in' | 'takeaway' | 'table_play';
+  dineInTable: string | null;
+  status: 'open' | 'paid' | 'void';
+  subtotal: number;
+  discount: number;
+  discountReason: string | null;
+  service: number;
+  tax: number;
+  total: number;
+  voidReason: string | null;
+  voidedAt: string | null;
+  voidedByName: string | null;
+  receiptToken: string;
+  createdAt: string;
+  paidAt: string | null;
+  itemCount: number;
+  itemNames: string[];
+  paymentMethods: string[];
+}
+
+export interface ApiOrderDetail extends Omit<ApiOrderSummary, 'itemCount' | 'itemNames' | 'paymentMethods'> {
+  taxBreakdown: Array<{
+    category: string;
+    subtotal: number;
+    base: number;
+    service: number;
+    taxRateBps: number;
+    tax: number;
+    total: number;
+  }>;
+  items: Array<{
+    id: string;
+    menuItemId: string;
+    name: string;
+    taxCategory: string;
+    qty: number;
+    unitPrice: number;
+    unitCost: number;
+    status: string;
+    voidReason: string | null;
+  }>;
+  sessions: Array<{
+    id: string;
+    tableId: string;
+    tableCode: string;
+    startedAt: string;
+    endedAt: string | null;
+    amount: number;
+    rateBreakdown: unknown;
+  }>;
+  payments: Array<{
+    id: string;
+    method: string;
+    amount: number;
+    tendered: number | null;
+    reference: string | null;
+    createdAt: string;
+  }>;
+}
+
+export interface ApiActivityLog {
+  id: string;
+  userId: string;
+  userName: string;
+  userRole: string | null;
+  approverUserId: string | null;
+  approverName: string | null;
+  action: string;
+  entity: string;
+  entityId: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface ApiRatePlan {
   id: string;
   name: string;
@@ -282,4 +479,111 @@ export const api = {
     }),
   deleteRatePlan: (id: string) =>
     apiFetch<{ id: string }>(`/api/v1/rate-plans/${id}`, { method: 'DELETE' }),
+
+  getReportSummary: (from?: string, to?: string) => {
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return apiFetch<ApiReportSummary>(`/api/v1/reports/summary${qs.toString() ? `?${qs}` : ''}`);
+  },
+  getReportSalesTrend: (from?: string, to?: string, granularity: 'day' | 'week' | 'month' = 'day') => {
+    const qs = new URLSearchParams({ granularity });
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return apiFetch<{ period: { from: string; to: string }; granularity: string; series: ApiSalesTrendPoint[] }>(
+      `/api/v1/reports/sales-trend?${qs}`
+    );
+  },
+  getReportMenu: (from?: string, to?: string) => {
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return apiFetch<{
+      period: { from: string; to: string };
+      items: ApiMenuReportRow[];
+      totals: { qty: number; revenue: number; hpp: number; profit: number; marginPct: number };
+    }>(`/api/v1/reports/menu${qs.toString() ? `?${qs}` : ''}`);
+  },
+  getReportTables: (from?: string, to?: string) => {
+    const qs = new URLSearchParams();
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    return apiFetch<{
+      period: { from: string; to: string };
+      operatingHoursPerDay: number;
+      tables: ApiTableReportRow[];
+      heatmap: ApiTableHeatmapCell[];
+    }>(`/api/v1/reports/tables${qs.toString() ? `?${qs}` : ''}`);
+  },
+  getReportShifts: (limit = 30) =>
+    apiFetch<{ shifts: ApiShiftSummary[] }>(`/api/v1/reports/shifts?limit=${limit}`),
+  getReportShiftDetail: (id: string) =>
+    apiFetch<ApiShiftReportDetail>(`/api/v1/reports/shifts/${id}`),
+  getReportMonthlyTax: (year: number) =>
+    apiFetch<{
+      year: number;
+      months: ApiMonthlyTaxRow[];
+      annualTotals: Omit<ApiMonthlyTaxRow, 'month' | 'label'>;
+    }>(`/api/v1/reports/monthly-tax?year=${year}`),
+
+  getOrders: (params?: { status?: string; type?: string; search?: string; from?: string; to?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.type) qs.set('type', params.type);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return apiFetch<{ orders: ApiOrderSummary[] }>(`/api/v1/orders${qs.toString() ? `?${qs}` : ''}`);
+  },
+  getOrderDetail: (id: string) => apiFetch<{ order: ApiOrderDetail }>(`/api/v1/orders/${id}`),
+  voidOrder: (id: string, reason: string) =>
+    apiFetch<{ order: { id: string; status: string; voidReason: string; stockRestored: boolean } }>(
+      `/api/v1/orders/${id}/void`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }
+    ),
+
+  getActivityLogs: (params?: {
+    userId?: string;
+    action?: string;
+    entity?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+    cursor?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.userId) qs.set('userId', params.userId);
+    if (params?.action) qs.set('action', params.action);
+    if (params?.entity) qs.set('entity', params.entity);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.cursor) qs.set('cursor', params.cursor);
+    return apiFetch<{ logs: ApiActivityLog[]; nextCursor: string | null }>(
+      `/api/v1/activity-logs${qs.toString() ? `?${qs}` : ''}`
+    );
+  },
+
+  downloadCsv: async (pathWithQuery: string, filename: string) => {
+    const session = getStoredSession();
+    const res = await fetch(pathWithQuery, {
+      headers: session?.token ? { Authorization: `Bearer ${session.token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error('Gagal mengunduh berkas CSV');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
 };

@@ -25,7 +25,7 @@ Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI &
 | **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Selesai** | `apps/api` (14/14 tes TDD §9.3) & `apps/pos` (PWA + Dexie + K1/K2/K3/K6/K7/K8/K9 + thermal) terverifikasi |
 | **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Selesai** | `apps/api` (18/18 tes) & `apps/web` (`AdminShell` 1:1 + 8 layar live terverifikasi) |
 | **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Selesai** | API `/tables`, `/rate-plans` (anti-overlap), SSE `/events`, `K4`/`K5` 9-feet (`apps/pos`) & `A8` timeline 24 jam (`apps/web`) terverifikasi |
-| **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean Job (`A2`, `A9`-`A11`) | **Berjalan** | API laporan, riwayat pesanan & audit log selesai (23/23 tes); lanjut UI `A2` & `A9`-`A11` |
+| **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean Job (`A2`, `A9`-`A11`) | **Selesai** | API laporan/pajak/void/audit (23/23 tes) & UI `A2` 1:1 + `A9`-`A11` + tooltip sidebar terverifikasi |
 | **M5** | Publik Demo, E2E Playwright, Observabilitas & Deploy Docker Compose | **Belum** | Caddy HTTPS, Sentry, Pino, reset demo 03.00 WITA |
 
 ---
@@ -84,11 +84,11 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 
 ---
 
-### M4: Dashboard Pemilik, Laporan, Audit Log & Antrean Job (PRD §7D/F, TDD §4.6/8.2) — `[ ]`
-- [ ] Antrean Job (Redis 7 + BullMQ): worker ekspor PDF/CSV, agregasi laporan harian, dan notifikasi asinkron.
+### M4: Dashboard Pemilik, Laporan, Audit Log & Antrean Job (PRD §7D/F, TDD §4.6/8.2) — `[x]` SELESAI
 - [x] API Laporan & Log: `/reports/summary`, `/reports/sales-trend`, `/reports/menu`, `/reports/tables`, `/reports/shifts/:id`, `/reports/monthly-tax`, `/orders` (+ `/void` berwenang & pemulihan stok), `/activity-logs` (+ ekspor CSV, batas hari operasional 06:00 WITA — lulus 23/23 tes `@coffee-and-cue/api`).
-- [ ] Porting `A2` (Dashboard Pemilik) dari `ui-prototype-v2/` ke `apps/web` terhubung ke data API & laporan real-time.
-- [ ] Bangun layar `A9` (Laporan + Ekspor CSV/PDF), `A10` (Riwayat Pesanan + Void berwenang), dan `A11` (Log Aktivitas berfilter).
+- [x] Porting 1:1 `A2` (Dashboard Pemilik) dari `ui-prototype-v2/` ke `apps/web` sebagai halaman utama pasca-login `A1`, terhubung live ke API & SSE + auto-snap tanggal data terbaru.
+- [x] Layar `A9` (Laporan 5 tab + Ekspor CSV & Cetak/PDF), `A10` (Riwayat Pesanan + Void berwenang 2-langkah + pengembalian stok), `A11` (Log Aktivitas berfilter + paginasi cursor + ekspor CSV), serta tooltip instan pada seluruh ikon sidebar `AdminShell`.
+- [ ] Antrean Job opsional (Redis 7 + BullMQ) untuk digest & reset demo terjadwal (digabung bersama infrastruktur Docker Compose di M5).
 
 ---
 
@@ -124,16 +124,16 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 | **K8** | Tutup Shift | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K8CloseShift.tsx` + rekonsiliasi kas |
 | **K9** | Status Sinkronisasi | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K9SyncStatus.tsx` + `retryOf` |
 | **A1** | Login Admin | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A1Login.tsx` (Owner/Manager demo RBAC) |
-| **A2** | Dashboard Pemilik | Admin | `[x]` Selesai | `[ ]` Belum | `A2Dashboard.tsx` (gaya glassy espresso-latte, M4) |
+| **A2** | Dashboard Pemilik | Admin | `[x]` Selesai | `[x]` Selesai | `apps/web/src/screens/A2Dashboard.tsx` (1:1 port + live API/SSE) |
 | **A3** | Kelola Menu | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A3MenuManager.tsx` (+ 2-step delete & Undo) |
 | **A4** | Editor Resep & HPP | Admin | `[x]` Selesai | `[x]` Selesai | `apps/web/src/screens/A4RecipeEditor.tsx` (1:1 port + live API) |
 | **A5** | Bahan & Stok | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A5IngredientsStock.tsx` (+ Kartu Stok) |
 | **A6** | Pembelian Bahan | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A6Purchases.tsx` (+ pratinjau HPP tertimbang) |
 | **A7** | Stok Opname & Waste | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A7OpnameWaste.tsx` |
 | **A8** | Meja & Tarif | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A8TablesRates.tsx` (timeline 24 jam + anti-overlap + SSE) |
-| **A9** | Laporan & Ekspor | Admin | `[ ]` Belum | `[ ]` Belum | Penjualan, menu, meja, shift, pajak + CSV/PDF (M4) |
-| **A10** | Riwayat Pesanan | Admin | `[ ]` Belum | `[ ]` Belum | Cari pesanan, detail, struk, void berwenang (M4) |
-| **A11** | Log Aktivitas | Admin | `[~]` Parsial | `[ ]` Belum | Ringkasan log berfilter ada di kartu `A2` (M4) |
+| **A9** | Laporan & Ekspor | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A9Reports.tsx` (5 tab + heatmap + PBJT + CSV/PDF) |
+| **A10** | Riwayat Pesanan | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A10OrderHistory.tsx` (+ detail & void 2-langkah) |
+| **A11** | Log Aktivitas | Admin | `[~]` Parsial | `[x]` Selesai | `apps/web/src/screens/A11ActivityLogs.tsx` (berfilter + cursor + CSV) |
 | **A12** | Pengguna & Pengaturan | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A12UsersSettings.tsx` (+ anti-lockout owner) |
 | **A13** | Perangkat Kasir | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A13Devices.tsx` (+ pairing token & 2-step revoke) |
 
@@ -153,7 +153,8 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - **2026-12-19 (M2 Langkah 1 + Porting 1:1 POS):** Implementasi API Master Data, Resep/HPP & Pergerakan Stok di `apps/api/src/routes/admin-stock.ts` (lulus 18/18 tes `@coffee-and-cue/api`) serta porting 1:1 visual `PosTopBar`, `K3`, dan `K6` (foto studio menu, frosted-latte day mode, numpad 3x4, konsistensi Title Case `Online`/`Offline`) dari `ui-prototype-v2` ke `apps/pos` (`1700915`).
 - **2026-12-20 (M2 Selesai):** Pembangunan `apps/web` (Panel Pengelola dengan porting 1:1 `AdminShell` & `A4RecipeEditor` + `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13` terhubung live ke `apps/api`), penambahan konfirmasi hapus 2-langkah di seluruh aksi destruktif, toast `Urungkan` 5 detik di `K3`, `A3` (`/restore`), & `A4`, serta proteksi anti-nonaktif owner aktif terakhir. Lulus `pnpm typecheck` (9/9), `pnpm build` (6/6), dan verifikasi browser live 8/8 layar (0 console error, 0 failed request).
 - **2026-12-20 (M3 Selesai):** Implementasi API Master Meja & Tarif anti-tumpang-tindih (`apps/api/src/routes/tables-rates.ts`) + `RealtimeEventBus` SSE (`/api/v1/events`, 20/20 tes `@coffee-and-cue/api` lulus, `ef8f128`), porting 1:1 `BilliardTableTopDown` + `K4`/`K5` ke `apps/pos`, dan pembangunan `A8TablesRates` (garis waktu tarif 24 jam + SSE) di `apps/web`. Verifikasi browser live 2 layar (`5176` <-> `5177`) lulus (0 console error, 0 broken image).
-- **2026-12-20 (M4 Langkah 1):** Implementasi API Laporan, Riwayat Pesanan & Audit Log (`apps/api/src/routes/reports.ts`: `/reports/{summary,sales-trend,menu,tables,shifts,monthly-tax}`, `/orders` + `/void` berwenang & pengembalian stok resep, `/activity-logs`, batas hari operasional 06:00 WITA, ekspor CSV) lulus `pnpm typecheck` (9/9), `pnpm test` (23/23 `@coffee-and-cue/api`), dan `pnpm build` (6/6).
+- **2026-12-20 (M4 Langkah 1):** Implementasi API Laporan, Riwayat Pesanan & Audit Log (`apps/api/src/routes/reports.ts`: `/reports/{summary,sales-trend,menu,tables,shifts,monthly-tax}`, `/orders` + `/void` berwenang & pengembalian stok resep, `/activity-logs`, batas hari operasional 06:00 WITA, ekspor CSV) lulus `pnpm typecheck` (9/9), `pnpm test` (23/23 `@coffee-and-cue/api`), dan `pnpm build` (6/6) (`22764e5`).
+- **2026-12-20 (M4 Selesai):** Porting 1:1 `A2Dashboard` (halaman utama pasca-login `A1`, live API + SSE + auto-snap tanggal terbaru) dan pembangunan `A9Reports` (5 tab + heatmap WITA + PBJT bulanan + CSV/PDF), `A10OrderHistory` (master-detail sticky + void 2-langkah), `A11ActivityLogs` (filter + metadata chips + CSV), serta tooltip instan di sidebar `AdminShell`. Lulus `typecheck`, `vite build`, dan verifikasi browser live (0 console error, 0 failed request, 0 broken image).
 
 ---
 

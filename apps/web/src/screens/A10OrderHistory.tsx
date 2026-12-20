@@ -1,0 +1,409 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ReceiptText,
+  RefreshCw,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import {
+  api,
+  formatRp,
+  type ApiOrderDetail,
+  type ApiOrderSummary,
+} from '../lib/api.js';
+
+const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
+  paid: { label: 'Lunas', cls: 'bg-[#163B28]/12 text-[#163B28]' },
+  open: { label: 'Terbuka', cls: 'bg-amber-500/15 text-amber-800' },
+  void: { label: 'Void', cls: 'bg-rose-600/15 text-rose-700' },
+};
+
+const TYPE_LABELS: Record<string, string> = {
+  dine_in: 'Dine-in',
+  takeaway: 'Takeaway',
+  table_play: 'Meja Biliar',
+};
+
+export const A10OrderHistory: React.FC = () => {
+  const [orders, setOrders] = useState<ApiOrderSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ApiOrderDetail | null>(null);
+
+  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [typeFilter, setTypeFilter] = useState<string>('');
+  const [search, setSearch] = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // 2-step void confirmation state with 4s auto-reset
+  const [voidReason, setVoidReason] = useState('');
+  const [confirmVoidArmed, setConfirmVoidArmed] = useState(false);
+  const [voiding, setVoiding] = useState(false);
+
+  const loadOrders = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await api.getOrders({
+        status: statusFilter || undefined,
+        type: typeFilter || undefined,
+        search: search.trim() || undefined,
+        limit: 80,
+      });
+      setOrders(res.orders);
+      if (!selectedId && res.orders[0]) {
+        setSelectedId(res.orders[0].id);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan');
+    } finally {
+      setLoading(false);
+    }
+  }, [statusFilter, typeFilter, search, selectedId]);
+
+  useEffect(() => {
+    void loadOrders();
+  }, [loadOrders]);
+
+  const loadDetail = useCallback(async (id: string) => {
+    setLoadingDetail(true);
+    setConfirmVoidArmed(false);
+    setVoidReason('');
+    try {
+      const res = await api.getOrderDetail(id);
+      setDetail(res.order);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat detail pesanan');
+    } finally {
+      setLoadingDetail(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedId) {
+      void loadDetail(selectedId);
+    } else {
+      setDetail(null);
+    }
+  }, [selectedId, loadDetail]);
+
+  useEffect(() => {
+    if (!confirmVoidArmed) return;
+    const t = window.setTimeout(() => setConfirmVoidArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [confirmVoidArmed]);
+
+  const handleVoidAction = async () => {
+    if (!detail) return;
+    const trimmed = voidReason.trim();
+    if (!trimmed) {
+      setError('Alasan void wajib diisi sebelum membatalkan pesanan.');
+      return;
+    }
+    if (!confirmVoidArmed) {
+      setError(null);
+      setConfirmVoidArmed(true);
+      return;
+    }
+    setVoiding(true);
+    setError(null);
+    try {
+      const res = await api.voidOrder(detail.id, trimmed);
+      setConfirmVoidArmed(false);
+      setVoidReason('');
+      setToast(
+        `Pesanan #${detail.orderCode} dibatalkan.${res.order.stockRestored ? ' Stok resep otomatis dikembalikan.' : ''}`
+      );
+      window.setTimeout(() => setToast(null), 4000);
+      await Promise.all([loadOrders(), loadDetail(detail.id)]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal membatalkan pesanan');
+    } finally {
+      setVoiding(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="admin-hero p-5 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
+            A10 · Riwayat Pesanan &amp; Void Berwenang
+          </div>
+          <h1 className="font-display text-3xl font-semibold text-[#fbf1e6] mt-0.5">
+            Daftar Transaksi, Struk &amp; Pembatalan
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadOrders()}
+          className="min-h-[38px] px-4 rounded-full text-xs font-medium text-[#faecdc] border border-white/15 hover:bg-white/10 inline-flex items-center gap-1.5 self-start md:self-auto cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <span>Muat Ulang</span>
+        </button>
+      </div>
+
+      {toast && (
+        <div className="rounded-2xl bg-[#163B28] text-[#F5ECE2] px-4 py-3 text-xs font-semibold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#5EB585] shrink-0" aria-hidden="true" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800">
+          {error}
+        </div>
+      )}
+
+      {/* Search & Filter Bar */}
+      <div className="admin-card p-3.5 flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search
+            className="w-4 h-4 text-[#8a786b] absolute left-3.5 top-1/2 -translate-y-1/2"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari kode pesanan, kasir, meja, atau menu..."
+            className="w-full rounded-full bg-white border border-[#2a1d15]/12 pl-9 pr-4 py-2 text-xs text-[#2a1d15] placeholder:text-[#8a786b]"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-full bg-white border border-[#2a1d15]/12 px-3.5 py-2 text-xs font-semibold text-[#2a1d15]"
+        >
+          <option value="">Semua Status</option>
+          <option value="paid">Lunas</option>
+          <option value="open">Terbuka</option>
+          <option value="void">Void</option>
+        </select>
+        <select
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          className="rounded-full bg-white border border-[#2a1d15]/12 px-3.5 py-2 text-xs font-semibold text-[#2a1d15]"
+        >
+          <option value="">Semua Tipe</option>
+          <option value="dine_in">Dine-in</option>
+          <option value="takeaway">Takeaway</option>
+          <option value="table_play">Meja Biliar</option>
+        </select>
+      </div>
+
+      {/* Master-Detail Split */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+        <div className="admin-card overflow-hidden md:col-span-7 min-w-0">
+          <div className="max-h-[580px] overflow-y-auto divide-y divide-[#2a1d15]/8">
+            {orders.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[#8a786b]">
+                Tidak ada pesanan sesuai filter.
+              </div>
+            ) : (
+              orders.map((o) => {
+                const badge = STATUS_BADGES[o.status] ?? {
+                  label: o.status,
+                  cls: 'bg-[#2a1d15]/10 text-[#2a1d15]',
+                };
+                const displayCode = o.id.startsWith('0000000')
+                  ? o.id.slice(-6).toUpperCase()
+                  : o.orderCode;
+                const active = selectedId === o.id;
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => setSelectedId(o.id)}
+                    className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                      active ? 'bg-[#f3e2cc]/65' : 'hover:bg-white/60'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-[#2a1d15]">
+                          #{displayCode}
+                        </span>
+                        <span className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                        <span className="text-[10.5px] text-[#8a786b]">
+                          {TYPE_LABELS[o.type] ?? o.type}
+                          {o.dineInTable ? ` · ${o.dineInTable}` : ''}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#6a5546] truncate mt-1">
+                        {o.cashierName} · {new Date(o.createdAt).toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <div className="text-sm font-semibold text-[#2a1d15]">{formatRp(o.total)}</div>
+                      <div className="text-[10.5px] text-[#8a786b] uppercase">
+                        {o.paymentMethods.join(', ') || '-'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Detail Card */}
+        <div className="admin-card p-5 space-y-4 md:col-span-5 md:sticky md:top-4 min-w-0">
+          {loadingDetail ? (
+            <div className="py-10 text-center text-xs text-[#8a786b]">Memuat detail pesanan...</div>
+          ) : !detail ? (
+            <div className="py-10 text-center text-xs text-[#8a786b]">
+              Pilih salah satu pesanan untuk melihat rincian struk &amp; aksi void.
+            </div>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-2 border-b border-[#2a1d15]/10 pb-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <ReceiptText className="w-4 h-4 text-[#a0673f]" aria-hidden="true" />
+                    <h2 className="font-mono text-base font-bold text-[#2a1d15]">
+                      #{detail.id.startsWith('0000000') ? detail.id.slice(-6).toUpperCase() : detail.orderCode}
+                    </h2>
+                    <span
+                      className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full ${
+                        STATUS_BADGES[detail.status]?.cls ?? ''
+                      }`}
+                    >
+                      {STATUS_BADGES[detail.status]?.label ?? detail.status}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8a786b] mt-1">
+                    {detail.cashierName} ({detail.deviceName}) ·{' '}
+                    {new Date(detail.createdAt).toLocaleString('id-ID')}
+                  </p>
+                </div>
+              </div>
+
+              {/* Items */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8a786b]">
+                  Item &amp; Sesi Meja
+                </div>
+                <div className="space-y-1.5 text-xs tabular-nums">
+                  {detail.items.map((it) => (
+                    <div
+                      key={it.id}
+                      className={`flex justify-between ${it.status === 'void' ? 'line-through text-rose-700/70' : 'text-[#2a1d15]'}`}
+                    >
+                      <span>
+                        {it.qty}× {it.name}
+                      </span>
+                      <span className="font-semibold">{formatRp(it.qty * it.unitPrice)}</span>
+                    </div>
+                  ))}
+                  {detail.sessions.map((s) => (
+                    <div key={s.id} className="flex justify-between text-[#7a4a2b]">
+                      <span>Meja {s.tableCode} (Sesi Biliar)</span>
+                      <span className="font-semibold">{formatRp(s.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Totals */}
+              <div className="space-y-1 text-xs pt-3 border-t border-[#2a1d15]/10 tabular-nums">
+                <div className="flex justify-between text-[#8a786b]">
+                  <span>Subtotal</span>
+                  <span>{formatRp(detail.subtotal)}</span>
+                </div>
+                {detail.discount > 0 && (
+                  <div className="flex justify-between text-rose-700">
+                    <span>Diskon {detail.discountReason ? `(${detail.discountReason})` : ''}</span>
+                    <span>-{formatRp(detail.discount)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-[#8a786b]">
+                  <span>Service Charge</span>
+                  <span>{formatRp(detail.service)}</span>
+                </div>
+                <div className="flex justify-between text-[#8a786b]">
+                  <span>PBJT</span>
+                  <span>{formatRp(detail.tax)}</span>
+                </div>
+                <div className="flex justify-between text-sm font-bold text-[#2a1d15] pt-1.5 border-t border-[#2a1d15]/10">
+                  <span>Total Tagihan</span>
+                  <span>{formatRp(detail.total)}</span>
+                </div>
+              </div>
+
+              {/* Payments */}
+              {detail.payments.length > 0 && (
+                <div className="space-y-1 text-xs pt-2 border-t border-[#2a1d15]/10 tabular-nums">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8a786b]">
+                    Pembayaran
+                  </div>
+                  {detail.payments.map((pm) => (
+                    <div key={pm.id} className="flex justify-between">
+                      <span className="uppercase font-semibold text-[#6a5546]">{pm.method}</span>
+                      <span className="font-semibold">{formatRp(pm.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Void Info or Void Action */}
+              {detail.status === 'void' ? (
+                <div className="rounded-2xl bg-rose-600/10 border border-rose-600/20 p-3.5 text-xs text-rose-900 space-y-1">
+                  <div className="font-semibold inline-flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Pesanan Dibatalkan (Void)</span>
+                  </div>
+                  <div>Alasan: {detail.voidReason ?? '-'}</div>
+                  <div className="text-[11px] text-rose-800/80">
+                    Oleh {detail.voidedByName ?? 'Admin'} ·{' '}
+                    {detail.voidedAt ? new Date(detail.voidedAt).toLocaleString('id-ID') : ''}
+                  </div>
+                </div>
+              ) : (
+                <div className="pt-3 border-t border-[#2a1d15]/10 space-y-2.5">
+                  <label className="block text-xs font-semibold text-[#2a1d15]">
+                    Batalkan Pesanan (Void Berwenang)
+                    <input
+                      type="text"
+                      value={voidReason}
+                      onChange={(e) => setVoidReason(e.target.value)}
+                      placeholder="Wajib isi alasan void (mis. salah input kasir)..."
+                      className="mt-1.5 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-normal text-[#2a1d15]"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={voiding}
+                    onClick={() => void handleVoidAction()}
+                    className={`w-full min-h-[40px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      confirmVoidArmed
+                        ? 'bg-rose-700 text-white hover:bg-rose-800'
+                        : 'bg-rose-600/12 text-rose-800 hover:bg-rose-600/20'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {voiding
+                        ? 'Memproses Void...'
+                        : confirmVoidArmed
+                          ? 'Klik Sekali Lagi untuk Konfirmasi Void'
+                          : 'Void Pesanan & Kembalikan Stok'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,226 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Download, RefreshCw, ShieldAlert } from 'lucide-react';
+import { api, type ApiActivityLog } from '../lib/api.js';
+
+const ACTION_FILTERS: Array<{ value: string; label: string }> = [
+  { value: '', label: 'Semua Aksi' },
+  { value: 'order.void', label: 'Void Pesanan' },
+  { value: 'stock.', label: 'Stok & HPP' },
+  { value: 'table.', label: 'Meja Biliar' },
+  { value: 'rate_plan.', label: 'Tarif Meja' },
+  { value: 'menu.', label: 'Menu & Resep' },
+  { value: 'shift.', label: 'Shift Kasir' },
+  { value: 'user.', label: 'Pengguna' },
+  { value: 'device.', label: 'Perangkat' },
+];
+
+export const A11ActivityLogs: React.FC = () => {
+  const [logs, setLogs] = useState<ApiActivityLog[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [actionFilter, setActionFilter] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadLogs = useCallback(
+    async (appendCursor?: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await api.getActivityLogs({
+          action: actionFilter || undefined,
+          from: from || undefined,
+          to: to || undefined,
+          limit: 50,
+          cursor: appendCursor,
+        });
+        if (appendCursor) {
+          setLogs((prev) => {
+            const seen = new Set(prev.map((l) => l.id));
+            return [...prev, ...res.logs.filter((l) => !seen.has(l.id))];
+          });
+        } else {
+          setLogs(res.logs);
+        }
+        setNextCursor(res.nextCursor);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Gagal memuat log aktivitas');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [actionFilter, from, to]
+  );
+
+  useEffect(() => {
+    void loadLogs();
+  }, [loadLogs]);
+
+  const handleExportCsv = async () => {
+    const qs = new URLSearchParams({ format: 'csv' });
+    if (actionFilter) qs.set('action', actionFilter);
+    if (from) qs.set('from', from);
+    if (to) qs.set('to', to);
+    try {
+      await api.downloadCsv(`/api/v1/activity-logs?${qs}`, 'log-aktivitas.csv');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunduh CSV log');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="admin-hero p-5 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
+            A11 · Jejak Audit &amp; Keamanan
+          </div>
+          <h1 className="font-display text-3xl font-semibold text-[#fbf1e6] mt-0.5">
+            Log Aktivitas Sistem (Terbaru Dulu)
+          </h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleExportCsv()}
+            className="min-h-[38px] px-4 rounded-full text-xs font-semibold text-[#3b1a08] inline-flex items-center gap-1.5 cursor-pointer"
+            style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Ekspor CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadLogs()}
+            aria-label="Muat ulang log"
+            className="w-9 h-9 rounded-full border border-white/15 hover:bg-white/10 grid place-items-center text-[#faecdc] cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="admin-card p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {ACTION_FILTERS.map((f) => (
+            <button
+              key={f.value || 'all'}
+              type="button"
+              onClick={() => setActionFilter(f.value)}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                actionFilter === f.value
+                  ? 'bg-[#2e1f17] text-[#fbf1e6]'
+                  : 'bg-[#2a1d15]/[0.05] text-[#6a5546] hover:text-[#2a1d15]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2 text-xs">
+          <input
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
+          />
+          <span className="text-[#8a786b]">s/d</span>
+          <input
+            type="date"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
+          />
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800">
+          {error}
+        </div>
+      )}
+
+      {/* Log List */}
+      <div className="admin-card overflow-hidden">
+        <div className="divide-y divide-[#2a1d15]/8">
+          {logs.length === 0 ? (
+            <div className="p-8 text-center text-xs text-[#8a786b]">
+              Belum ada aktivitas yang cocok dengan filter.
+            </div>
+          ) : (
+            logs.map((log) => (
+              <div
+                key={log.id}
+                className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-white/60"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    className={`w-8 h-8 rounded-full grid place-items-center shrink-0 ${
+                      log.action.includes('void') || log.action.includes('delete')
+                        ? 'bg-rose-600/15 text-rose-700'
+                        : 'bg-[#f3e2cc] text-[#7a4a2b]'
+                    }`}
+                  >
+                    <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-[#2a1d15]">
+                        {log.action}
+                      </span>
+                      <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#2a1d15]/8 text-[#6a5546] font-medium">
+                        {log.entity} #{log.entityId.slice(0, 8)}
+                      </span>
+                      {log.approverName && (
+                        <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#163B28]/12 text-[#163B28] font-semibold">
+                          Disetujui: {log.approverName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      {Object.entries(log.payload ?? {}).length > 0 ? (
+                        Object.entries(log.payload ?? {}).map(([k, v]) => (
+                          <span
+                            key={k}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#2a1d15]/[0.045] px-2 py-0.5 text-[11px] text-[#6a5546]"
+                          >
+                            <span className="font-semibold text-[#2a1d15]">{k}:</span>
+                            <span className="truncate max-w-[220px]">
+                              {typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)}
+                            </span>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-[11px] text-[#8a786b]">-</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right shrink-0 text-[11px] text-[#8a786b] tabular-nums pl-11 sm:pl-0">
+                  <div className="font-semibold text-[#2a1d15]">{log.userName}</div>
+                  <div>{new Date(log.createdAt).toLocaleString('id-ID')}</div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {nextCursor && (
+          <div className="p-3.5 border-t border-[#2a1d15]/8 text-center">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadLogs(nextCursor)}
+              className="px-4 py-2 rounded-full bg-[#2e1f17] text-[#fbf1e6] text-xs font-semibold hover:bg-[#4a3122] transition-colors cursor-pointer"
+            >
+              {loading ? 'Memuat...' : 'Muat Lebih Banyak'}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  BarChart3,
   ChefHat,
   ClipboardCheck,
+  LayoutDashboard,
   LogOut,
   MonitorSmartphone,
   Package,
+  ReceiptText,
+  ShieldAlert,
   Timer,
   Truck,
   Users,
@@ -13,7 +17,19 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../lib/api.js';
 
-export type AdminScreenId = 'A3' | 'A4' | 'A5' | 'A6' | 'A7' | 'A8' | 'A12' | 'A13';
+export type AdminScreenId =
+  | 'A2'
+  | 'A3'
+  | 'A4'
+  | 'A5'
+  | 'A6'
+  | 'A7'
+  | 'A8'
+  | 'A9'
+  | 'A10'
+  | 'A11'
+  | 'A12'
+  | 'A13';
 
 interface AdminShellProps {
   activeScreen: AdminScreenId;
@@ -133,12 +149,16 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   }, [introPhase, measureLogoTarget]);
 
   const navLinks: Array<{ id: AdminScreenId; label: string; icon: React.ReactNode }> = [
+    { id: 'A2', label: 'A2 · Dashboard Pemilik', icon: <LayoutDashboard className="w-[18px] h-[18px]" /> },
     { id: 'A3', label: 'A3 · Kelola Menu', icon: <UtensilsCrossed className="w-[18px] h-[18px]" /> },
     { id: 'A4', label: 'A4 · Editor Resep & HPP', icon: <ChefHat className="w-[18px] h-[18px]" /> },
     { id: 'A5', label: 'A5 · Bahan & Kartu Stok', icon: <Package className="w-[18px] h-[18px]" /> },
     { id: 'A6', label: 'A6 · Pembelian Bahan', icon: <Truck className="w-[18px] h-[18px]" /> },
     { id: 'A7', label: 'A7 · Opname & Waste', icon: <ClipboardCheck className="w-[18px] h-[18px]" /> },
     { id: 'A8', label: 'A8 · Meja & Tarif', icon: <Timer className="w-[18px] h-[18px]" /> },
+    { id: 'A9', label: 'A9 · Laporan & Ekspor', icon: <BarChart3 className="w-[18px] h-[18px]" /> },
+    { id: 'A10', label: 'A10 · Riwayat Pesanan', icon: <ReceiptText className="w-[18px] h-[18px]" /> },
+    { id: 'A11', label: 'A11 · Log Aktivitas', icon: <ShieldAlert className="w-[18px] h-[18px]" /> },
     { id: 'A12', label: 'A12 · Pengguna & Pengaturan', icon: <Users className="w-[18px] h-[18px]" /> },
     { id: 'A13', label: 'A13 · Perangkat Kasir', icon: <MonitorSmartphone className="w-[18px] h-[18px]" /> },
   ];
@@ -236,15 +256,15 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           {/* 58px Espresso Floating Pill Sidebar (1:1 ui-prototype-v2) */}
           <nav
             aria-label="Navigasi panel pengelola"
-            className="admin-side sticky top-3 self-start flex-none w-[52px] sm:w-[58px] min-h-[calc(100vh-56px)] rounded-[26px] sm:rounded-[30px] flex flex-col items-center justify-between py-3.5 sm:py-4 z-20"
+            className="admin-side sticky top-3 self-start flex-none w-[52px] sm:w-[58px] min-h-[calc(100vh-56px)] rounded-[26px] sm:rounded-[30px] flex flex-col items-center justify-between py-3.5 sm:py-4 z-40"
           >
             <div className="flex flex-col items-center gap-2 w-full">
               <button
                 ref={logoBtnRef}
                 type="button"
                 onClick={playIntro}
-                title="Putar ulang animasi intro"
-                className="w-10 h-10 rounded-[14px] grid place-items-center mb-2 hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Putar ulang animasi intro"
+                className="group relative w-10 h-10 rounded-[14px] grid place-items-center mb-2 hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <img
                   ref={logoImgRef}
@@ -254,16 +274,26 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                   height={23}
                   className="w-7 h-auto object-contain"
                 />
+                <span
+                  role="tooltip"
+                  className="pointer-events-none absolute left-[calc(100%+14px)] top-1/2 -translate-y-1/2 -translate-x-1 opacity-0 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-150 ease-out whitespace-nowrap rounded-xl bg-[#24170f] text-[#fbf1e6] border border-[#e3bd8f]/25 px-3 py-1.5 text-xs font-medium shadow-[0_12px_28px_-8px_rgba(20,10,4,0.65)] z-50"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 rotate-45 bg-[#24170f] border-l border-b border-[#e3bd8f]/25"
+                  />
+                  Putar Ulang Intro
+                </span>
               </button>
 
               <div className="flex flex-col items-center gap-1.5 w-full">
                 {navLinks.map((item) => {
                   const active = activeScreen === item.id;
+                  const [codePart, namePart] = item.label.split(' · ');
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      title={item.label}
                       aria-label={item.label}
                       aria-current={active ? 'page' : undefined}
                       onClick={() => onNavigate(item.id)}
@@ -279,6 +309,19 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                         />
                       )}
                       <span className="relative z-10">{item.icon}</span>
+                      <span
+                        role="tooltip"
+                        className="pointer-events-none absolute left-[calc(100%+14px)] top-1/2 -translate-y-1/2 -translate-x-1 opacity-0 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-150 ease-out whitespace-nowrap rounded-xl bg-[#24170f] text-[#fbf1e6] border border-[#e3bd8f]/25 px-3 py-1.5 text-xs font-medium shadow-[0_12px_28px_-8px_rgba(20,10,4,0.65)] z-50 flex items-center gap-1.5"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 rotate-45 bg-[#24170f] border-l border-b border-[#e3bd8f]/25"
+                        />
+                        <span className="text-[10.5px] font-bold text-[#e3bd8f] tracking-wide">
+                          {codePart}
+                        </span>
+                        {namePart && <span className="text-[#fbf1e6]">{namePart}</span>}
+                      </span>
                     </button>
                   );
                 })}
@@ -287,19 +330,39 @@ export const AdminShell: React.FC<AdminShellProps> = ({
 
             <div className="flex flex-col items-center gap-2 pt-3 border-t border-white/10 w-8">
               <div
-                title={`${user.name} (${user.role})`}
-                className="w-9 h-9 rounded-full bg-[#e3bd8f]/20 border border-[#e3bd8f]/40 text-[#f4dcbc] text-[11px] font-bold grid place-items-center"
+                tabIndex={0}
+                aria-label={`${user.name} (${user.role})`}
+                className="group relative w-9 h-9 rounded-full bg-[#e3bd8f]/20 border border-[#e3bd8f]/40 text-[#f4dcbc] text-[11px] font-bold grid place-items-center"
               >
                 {initials}
+                <span
+                  role="tooltip"
+                  className="pointer-events-none absolute left-[calc(100%+14px)] top-1/2 -translate-y-1/2 -translate-x-1 opacity-0 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-150 ease-out whitespace-nowrap rounded-xl bg-[#24170f] text-[#fbf1e6] border border-[#e3bd8f]/25 px-3 py-1.5 text-xs font-medium shadow-[0_12px_28px_-8px_rgba(20,10,4,0.65)] z-50"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 rotate-45 bg-[#24170f] border-l border-b border-[#e3bd8f]/25"
+                  />
+                  {user.name} · <span className="capitalize text-[#e3bd8f]">{user.role}</span>
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onLogout}
-                title="Keluar ke Login (A1)"
-                aria-label="Keluar"
-                className="w-9 h-9 rounded-full text-[#faecdc]/65 hover:text-white hover:bg-white/10 grid place-items-center transition-colors cursor-pointer"
+                aria-label="Keluar ke Login (A1)"
+                className="group relative w-9 h-9 rounded-full text-[#faecdc]/65 hover:text-white hover:bg-white/10 grid place-items-center transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
+                <span
+                  role="tooltip"
+                  className="pointer-events-none absolute left-[calc(100%+14px)] top-1/2 -translate-y-1/2 -translate-x-1 opacity-0 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-150 ease-out whitespace-nowrap rounded-xl bg-[#24170f] text-[#fbf1e6] border border-[#e3bd8f]/25 px-3 py-1.5 text-xs font-medium shadow-[0_12px_28px_-8px_rgba(20,10,4,0.65)] z-50"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 rotate-45 bg-[#24170f] border-l border-b border-[#e3bd8f]/25"
+                  />
+                  Keluar ke Login (A1)
+                </span>
               </button>
             </div>
           </nav>

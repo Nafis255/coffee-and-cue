@@ -82,6 +82,45 @@
   box-shadow: 0 18px 38px -20px rgba(30, 15, 6, 0.55);
 }
 
+.admin-toastbox {
+  background: linear-gradient(120deg, #3a2619, #2a1b12);
+  border-radius: 22px;
+}
+
+@keyframes adminRing {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 94.2;
+  }
+}
+
+.admin-ring-progress {
+  stroke-dasharray: 94.2;
+  animation: adminRing 6s linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-particle,
+  .admin-ring-progress {
+    animation: none !important;
+  }
+}
+
+@media print {
+  .admin-side,
+  .print-hide {
+    display: none !important;
+  }
+  .admin-stage,
+  .admin-shell {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+}
+
 @keyframes adminDrift {
   0% {
     transform: translate(0, 0);

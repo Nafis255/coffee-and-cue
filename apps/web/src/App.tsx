@@ -9,18 +9,22 @@ import {
 } from './lib/api.js';
 import { AdminShell, type AdminScreenId } from './components/AdminShell.js';
 import { A1Login } from './screens/A1Login.js';
+import { A2Dashboard } from './screens/A2Dashboard.js';
 import { A3MenuManager } from './screens/A3MenuManager.js';
 import { A4RecipeEditor } from './screens/A4RecipeEditor.js';
 import { A5IngredientsStock } from './screens/A5IngredientsStock.js';
 import { A6Purchases } from './screens/A6Purchases.js';
 import { A7OpnameWaste } from './screens/A7OpnameWaste.js';
 import { A8TablesRates } from './screens/A8TablesRates.js';
+import { A9Reports } from './screens/A9Reports.js';
+import { A10OrderHistory } from './screens/A10OrderHistory.js';
+import { A11ActivityLogs } from './screens/A11ActivityLogs.js';
 import { A12UsersSettings } from './screens/A12UsersSettings.js';
 import { A13Devices } from './screens/A13Devices.js';
 
 export function App() {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
-  const [screen, setScreen] = useState<AdminScreenId>('A4');
+  const [screen, setScreen] = useState<AdminScreenId>('A2');
   const [selectedRecipeMenuId, setSelectedRecipeMenuId] = useState<string | undefined>(undefined);
   const [menus, setMenus] = useState<ApiMenuItem[]>([]);
   const [ingredients, setIngredients] = useState<ApiIngredient[]>([]);
@@ -52,6 +56,11 @@ export function App() {
     }
   }, [user, refreshData]);
 
+  const handleNavigate = useCallback((next: AdminScreenId) => {
+    setScreen(next);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
   const handleLogout = () => {
     clearSession();
     setUser(null);
@@ -64,7 +73,7 @@ export function App() {
       <A1Login
         onLoginSuccess={(loggedInUser) => {
           setUser(loggedInUser);
-          setScreen('A4');
+          setScreen('A2');
         }}
       />
     );
@@ -73,7 +82,7 @@ export function App() {
   return (
     <AdminShell
       activeScreen={screen}
-      onNavigate={setScreen}
+      onNavigate={handleNavigate}
       user={user}
       onLogout={handleLogout}
     >
@@ -96,6 +105,18 @@ export function App() {
         </div>
       ) : (
         <>
+          {screen === 'A2' && (
+            <A2Dashboard
+              menus={menus}
+              ingredients={ingredients}
+              onEditRecipe={(menuId) => {
+                setSelectedRecipeMenuId(menuId);
+                handleNavigate('A4');
+              }}
+              onNavigate={handleNavigate}
+            />
+          )}
+
           {screen === 'A3' && (
             <A3MenuManager
               menus={menus}
@@ -129,6 +150,12 @@ export function App() {
           )}
 
           {screen === 'A8' && <A8TablesRates />}
+
+          {screen === 'A9' && <A9Reports />}
+
+          {screen === 'A10' && <A10OrderHistory />}
+
+          {screen === 'A11' && <A11ActivityLogs />}
 
           {screen === 'A12' && <A12UsersSettings currentUser={user} />}
 

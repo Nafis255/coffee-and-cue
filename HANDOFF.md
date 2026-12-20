@@ -90,8 +90,9 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
 - **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
 
-### Langkah Konkret Berikutnya: **Milestone M4 Step 2 (Dashboard Pemilik, Laporan & Audit Log UI)**
-1. **M4 Step 1 (`apps/api` - SELESAI):** Endpoint `/reports/{summary,sales-trend,menu,tables,shifts,monthly-tax}`, `/orders`, `/orders/:id/void`, dan `/activity-logs` (+ CSV & batas hari operasional 06:00 WITA) selesai dan lulus 23/23 tes `@coffee-and-cue/api`.
-2. **M4 Step 2 (`apps/web` - BERIKUTNYA: Porting 1:1 `A2` Dashboard + `A9`, `A10`, `A11`):**
-   - Porting **1:1** `ui-prototype-v2/src/screens/A2Dashboard.tsx` ke `apps/web` (jadikan halaman mendarat utama setelah login `A1`) terhubung live ke `/api/v1/reports/*` & `/activity-logs`.
-   - Bangun `A9` (Laporan & Ekspor CSV/PDF), `A10` (Riwayat Pesanan + detail struk + void berwenang 2-langkah), dan `A11` (Log Aktivitas berfilter) di dalam `AdminShell`.
+### Langkah Konkret Berikutnya: **Milestone M5 (Publik Demo `P1`/`P2`, E2E Playwright, Observabilitas & Docker Compose)**
+1. **M4 (`apps/api` & `apps/web` - SELESAI):** Seluruh API laporan/pajak/void/audit (`22764e5`) serta UI `A2` 1:1, `A9`, `A10`, `A11`, dan tooltip instan sidebar selesai dan terverifikasi live di browser (0 console error, 0 failed request, 0 broken image).
+2. **M5 Step 1 (`apps/web` - Porting 1:1 `P1` Halaman Depan & `P2` Struk Digital QR):**
+   - Porting **1:1** `ui-prototype-v2/src/screens/P1LandingV2.tsx` (termasuk Lenis + GSAP + aset media HD v2) dan `P2DigitalReceipt.tsx` (terhubung live ke `GET /api/v1/public/receipts/:token`) ke `apps/web` dengan routing publik (`/`, `/r/:token`, `/admin`).
+3. **M5 Step 2 (E2E Playwright, Observabilitas & Docker Compose):**
+   - Suite Playwright untuk 5 momen "wow" demo (PRD §16), logging terstruktur Pino + Sentry, serta `docker-compose.yml` (Caddy, web, pos, api, postgres, redis + BullMQ reset demo 03.00 WITA).
