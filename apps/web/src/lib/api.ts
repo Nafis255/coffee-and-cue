@@ -70,6 +70,24 @@ export interface ApiDeviceRow {
   revokedAt: string | null;
 }
 
+export interface ApiPlayTable {
+  id: string;
+  code: string;
+  type: 'regular' | 'vip';
+  active: boolean;
+  status: 'available' | 'occupied';
+}
+
+export interface ApiRatePlan {
+  id: string;
+  name: string;
+  tableType: 'regular' | 'vip';
+  dayType: 'weekday' | 'weekend' | 'all';
+  startTime: string;
+  endTime: string;
+  pricePerHour: number;
+}
+
 const TOKEN_KEY = 'cc_admin_token';
 const USER_KEY = 'cc_admin_user';
 
@@ -240,4 +258,28 @@ export const api = {
     apiFetch<{ id: string; revokedAt: string }>(`/api/v1/auth/devices/${id}`, {
       method: 'DELETE',
     }),
+
+  getLiveTables: () => apiFetch<{ tables: ApiPlayTable[] }>('/api/v1/tables/live'),
+  createTable: (body: { code: string; type: 'regular' | 'vip' }) =>
+    apiFetch<{ table: ApiPlayTable }>('/api/v1/tables', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteTable: (id: string) => apiFetch<{ id: string }>(`/api/v1/tables/${id}`, { method: 'DELETE' }),
+
+  getRatePlans: () => apiFetch<{ ratePlans: ApiRatePlan[] }>('/api/v1/rate-plans'),
+  createRatePlan: (body: {
+    name: string;
+    tableType: 'regular' | 'vip';
+    dayType: 'weekday' | 'weekend' | 'all';
+    startTime: string;
+    endTime: string;
+    pricePerHour: number;
+  }) =>
+    apiFetch<{ ratePlan: ApiRatePlan }>('/api/v1/rate-plans', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteRatePlan: (id: string) =>
+    apiFetch<{ id: string }>(`/api/v1/rate-plans/${id}`, { method: 'DELETE' }),
 };

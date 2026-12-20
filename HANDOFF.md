@@ -27,7 +27,12 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
     - `apps/pos`: PWA Kasir React 19 + Vite 6 + Dexie IndexedDB + TanStack Query + porting 1:1 visual `PosTopBar`, `K3` (12 foto studio menu), `K6` (4 metode + numpad 3x4) + `K1`, `K2`, `K7`, `K8`, `K9` + cetak thermal 80mm/58mm (`dca1c60`).
   - M2 (**SELESAI**):
     - `apps/api`: API Master Data (`/menu-items` + `/restore`, `/menu-items/:id/recipe`, `/ingredients`, `/users` + proteksi owner, `/settings`, `/devices`) & Pergerakan Stok (`/stock/purchases` HPP rata-rata tertimbang, `/stock/waste`, `/stock/opname`, `/stock/balances`, `/stock/movements`) — 18/18 tes lulus.
-    - `apps/web`: Panel Pengelola Vite + React 19 (`localhost:5177`) dengan porting 1:1 `AdminShell` & `A4RecipeEditor` + `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13`, konfirmasi hapus 2-langkah + toast `Urungkan` 5 detik (`K3`, `A3`, `A4`). Lulus `pnpm typecheck` (9/9), `pnpm build` (6/6), & verifikasi browser live 8/8 layar (0 error). Memasuki **M3 (Meja Biliar Berbasis Waktu & Realtime WebSocket)**.
+    - `apps/web`: Panel Pengelola Vite + React 19 (`localhost:5177`) dengan porting 1:1 `AdminShell` & `A4RecipeEditor` + `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13`, konfirmasi hapus 2-langkah + toast `Urungkan` 5 detik (`K3`, `A3`, `A4`) (`75f5785`).
+  - M3 (**SELESAI**):
+    - `apps/api`: API Master Meja & Tarif anti-overlap (`apps/api/src/routes/tables-rates.ts`: `POST/PATCH/DELETE /tables`, `/tables/live`, `/tables/:id/{start,move,end}`, `GET/POST/PATCH/DELETE /rate-plans` dengan `422 RATE_PLAN_INVALID`) + `RealtimeEventBus` (`apps/api/src/realtime.ts`, SSE `GET /api/v1/events`) — lulus **20/20 tes `@coffee-and-cue/api`** (`ef8f128`).
+    - `apps/pos` (`localhost:5176`): Porting 1:1 `BilliardTableTopDown.tsx` + `K4TableMap.tsx` + panel `K5 · Detail Meja` (mulai, pindah, akhiri 2-langkah, timer live, SSE realtime) + tab `Meja Biliar` di `PosTopBar.tsx`.
+    - `apps/web` (`localhost:5177`): `A8TablesRates.tsx` (pratinjau garis waktu tarif 24 jam operasional `10:00–02:00 WITA` per tipe meja & jenis hari, CRUD meja/tarif + konfirmasi 2-langkah + SSE realtime).
+    - Verifikasi monorepo & browser live 2 layar (`5176` <-> `5177`): `pnpm typecheck` (9/9), `pnpm test` (`shared` 33 + `db` 5 invarian + `pos` 2 + `api` 20), `pnpm build` (6/6), browser 0 console error & 0 broken image. Memasuki **M4 (Dashboard Pemilik `A2` 1:1, Laporan `A9`, Riwayat Pesanan `A10`, Log Aktivitas `A11`)**.
   - Widget mengambang `Pindah Layar (P1)` di pojok kanan bawah `App.tsx` tetap dipertahankan sesuai permintaan pengguna.
 - **Belum Selesai / Menunggu Konfirmasi Pengguna**:
   - Tidak ada item tertunda di halaman profil v2 (seluruh navigasi POS di `P1LandingV2.tsx` sudah dibersihkan, sementara widget `Pindah Layar (P1)` di `App.tsx` dipertahankan sesuai permintaan pengguna).
@@ -79,9 +84,16 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 
 ## 6. Next step (Langkah Berikutnya)
 
-1. **M3 Step 1 (`apps/api` — API Master Meja & Tarif + Realtime Event Bus/WebSocket)**:
-   - Implementasikan CRUD `/api/v1/tables` & `/api/v1/rate-plans` (validasi larangan tarif tumpang tindih `validateRatePlans` -> `422 RATE_PLAN_INVALID`, soft delete, bump master version).
-   - Implementasikan `GET /api/v1/tables/live` dan realtime event stream (`/api/v1/events` SSE + event bus untuk `table.updated`, `order.updated`, `master.changed`, `sync.status`).
-2. **M3 Step 2 (`apps/pos` `K4`/`K5` + `apps/web` `A8`)**:
-   - Porting 1:1 `BilliardTableTopDown` & `K4` (Denah Meja Biliar 9-feet) + layar `K5` (Detail Meja: sesi berjalan, tambah F&B, pindah meja, selesai -> bayar) ke `apps/pos` terhubung ke `/sync/push` & realtime stream.
-   - Bangun layar `A8` (Meja & Tarif + pratinjau garis waktu 24 jam per jenis hari) di `apps/web`.
+### Aturan Kerja Wajib yang Disepakati dengan Pengguna
+- **Review-Before-Commit:** JANGAN langsung commit/push setelah menyelesaikan satu sub-langkah. Selalu verifikasi (`typecheck`, `test`, `build`, dan browser jika UI), laporkan hasil ke pengguna, tunggu balasan **OK**, baru update `PROGRESS.md`/`HANDOFF.md` dan commit + push ke `main`.
+- **Porting 1:1 dari `ui-prototype-v2/`:** Layar yang sudah ada di `ui-prototype-v2/` (`A2`, `P1`, `P2`, dll.) wajib di-porting **1:1 secara visual** (termasuk animasi, tipografi `Cormorant Garamond` + `Plus Jakarta Sans tabular-nums`, dan aset media) lalu disambungkan ke data live `apps/api`. Layar baru mengikuti bahasa desain yang sama persis.
+- **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
+- **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
+
+### Langkah Konkret Berikutnya: **Milestone M4 (Dashboard Pemilik, Laporan & Audit Log)**
+1. **M4 Step 1 (`apps/api` — API Laporan, Riwayat Pesanan & Audit Log):**
+   - Implementasikan endpoint di `apps/api/src/routes/reports.ts`: `GET /api/v1/reports/summary`, `/reports/sales-trend`, `/reports/menu`, `/reports/tables`, `/reports/shifts/:id`, `/reports/monthly-tax` (+ ekspor CSV), `GET /api/v1/orders` & `POST /api/v1/orders/:id/void` (void berwenang + pengembalian stok + audit log), dan `GET /api/v1/activity-logs` (berfilter aksi/entitas/tanggal).
+   - Tulis suite tes integrasi `apps/api/src/__tests__/reports.test.ts` dan verifikasi penuh `pnpm typecheck`, `pnpm test`, `pnpm build`.
+2. **M4 Step 2 (`apps/web` — Porting 1:1 `A2` Dashboard + `A9`, `A10`, `A11`):**
+   - Porting **1:1** `ui-prototype-v2/src/screens/A2Dashboard.tsx` ke `apps/web` (jadikan halaman mendarat utama setelah login `A1`) terhubung live ke `/api/v1/reports/*` & `/activity-logs`.
+   - Bangun `A9` (Laporan & Ekspor CSV/PDF), `A10` (Riwayat Pesanan + detail struk + void berwenang 2-langkah), dan `A11` (Log Aktivitas berfilter) di dalam `AdminShell`.

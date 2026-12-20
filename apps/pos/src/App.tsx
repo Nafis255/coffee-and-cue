@@ -23,6 +23,7 @@ import { PosTopBar, type PosScreen } from './components/PosTopBar.js';
 import { K1PinLogin } from './screens/K1PinLogin.js';
 import { K2OpenShift } from './screens/K2OpenShift.js';
 import { K3PosHome, type CartLine } from './screens/K3PosHome.js';
+import { K4TableMap } from './screens/K4TableMap.js';
 import { K6Payment } from './screens/K6Payment.js';
 import { K7OpenOrders } from './screens/K7OpenOrders.js';
 import { K8CloseShift } from './screens/K8CloseShift.js';
@@ -48,6 +49,7 @@ export function App() {
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [deviceToken, setDeviceToken] = useState('');
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
+  const [runningTablesCount, setRunningTablesCount] = useState(0);
 
   const refreshState = useCallback(async () => {
     const [u, m, o, ob, openShift, savedTheme, savedOffline, savedToken] = await Promise.all([
@@ -399,6 +401,7 @@ export function App() {
         user={activeUser}
         shift={activeShift}
         openOrdersCount={openOrdersCount}
+        runningTablesCount={runningTablesCount}
         pendingSyncCount={pendingSyncCount}
         rejectedSyncCount={rejectedSyncCount}
         isOffline={simulateOffline}
@@ -418,6 +421,10 @@ export function App() {
             onCancelEdit={() => setEditingOrder(null)}
             onSaveOpenOrder={handleSaveOpenOrder}
           />
+        )}
+
+        {screen === 'K4' && (
+          <K4TableMap theme={theme} onRunningCountChange={setRunningTablesCount} />
         )}
 
         {screen === 'K6' && payingOrder && (

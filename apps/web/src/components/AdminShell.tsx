@@ -6,13 +6,14 @@ import {
   LogOut,
   MonitorSmartphone,
   Package,
+  Timer,
   Truck,
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
 import type { AuthUser } from '../lib/api.js';
 
-export type AdminScreenId = 'A3' | 'A4' | 'A5' | 'A6' | 'A7' | 'A12' | 'A13';
+export type AdminScreenId = 'A3' | 'A4' | 'A5' | 'A6' | 'A7' | 'A8' | 'A12' | 'A13';
 
 interface AdminShellProps {
   activeScreen: AdminScreenId;
@@ -137,6 +138,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     { id: 'A5', label: 'A5 · Bahan & Kartu Stok', icon: <Package className="w-[18px] h-[18px]" /> },
     { id: 'A6', label: 'A6 · Pembelian Bahan', icon: <Truck className="w-[18px] h-[18px]" /> },
     { id: 'A7', label: 'A7 · Opname & Waste', icon: <ClipboardCheck className="w-[18px] h-[18px]" /> },
+    { id: 'A8', label: 'A8 · Meja & Tarif', icon: <Timer className="w-[18px] h-[18px]" /> },
     { id: 'A12', label: 'A12 · Pengguna & Pengaturan', icon: <Users className="w-[18px] h-[18px]" /> },
     { id: 'A13', label: 'A13 · Perangkat Kasir', icon: <MonitorSmartphone className="w-[18px] h-[18px]" /> },
   ];

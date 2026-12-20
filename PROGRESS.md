@@ -24,8 +24,8 @@ Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI &
 | **M0** | Fondasi Monorepo, `packages/shared`, `packages/db`, `packages/ui`, CI | **Selesai** | Turborepo, `shared` (33 tes), `db` (`db:verify` PGlite), `ui`, & GitHub Actions CI lulus |
 | **M1** | Backend API, Auth, Offline Sync (`/sync/push`, `/sync/pull`) & POS Inti | **Selesai** | `apps/api` (14/14 tes TDD §9.3) & `apps/pos` (PWA + Dexie + K1/K2/K3/K6/K7/K8/K9 + thermal) terverifikasi |
 | **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Selesai** | `apps/api` (18/18 tes) & `apps/web` (`AdminShell` 1:1 + 8 layar live terverifikasi) |
-| **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Berjalan** | Memulai M3 Step 1: API `/tables`, `/rate-plans` (anti-overlap) & Realtime Event Bus/WS |
-| **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean BullMQ (`A2`, `A9`-`A11`) | **Belum** | Ekspor CSV/PDF & laporan pajak bulanan |
+| **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Selesai** | API `/tables`, `/rate-plans` (anti-overlap), SSE `/events`, `K4`/`K5` 9-feet (`apps/pos`) & `A8` timeline 24 jam (`apps/web`) terverifikasi |
+| **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean Job (`A2`, `A9`-`A11`) | **Belum** | Berikutnya: API laporan/audit + porting 1:1 `A2` Dashboard + `A9`-`A11` |
 | **M5** | Publik Demo, E2E Playwright, Observabilitas & Deploy Docker Compose | **Belum** | Caddy HTTPS, Sentry, Pino, reset demo 03.00 WITA |
 
 ---
@@ -75,12 +75,12 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 
 ---
 
-### M3: Meja Biliar Berbasis Waktu & Realtime WebSocket (PRD §7C, TDD §8.1) — `[~]` BERJALAN
+### M3: Meja Biliar Berbasis Waktu & Realtime WebSocket (PRD §7C, TDD §8.1) — `[x]` SELESAI
 - [x] API Master Meja & Tarif: `/tables`, `/tables/live`, `/tables/:id/{start,move,end}`, `/rate-plans` (validasi larangan tarif tumpang tindih `422 RATE_PLAN_INVALID`, proteksi hapus meja aktif `TABLE_SESSION_RUNNING`, soft delete — lulus 20/20 tes `@coffee-and-cue/api`).
 - [x] Realtime Event Bus & Stream (`/api/v1/events` SSE) menyiarkan `table.updated`, `order.updated`, `master.changed`, `sync.status`.
-- [ ] Porting 1:1 `K4` (Denah Meja + `BilliardTableTopDown`) & `K5` (Detail Meja: sesi berjalan, tambah F&B, pindah meja, selesai) dari `ui-prototype-v2/` ke `apps/pos` terhubung ke API & realtime stream.
-- [ ] Bangun layar `A8` (Meja & Tarif dengan pratinjau garis waktu 24 jam per jenis hari) di `apps/web`.
-- [ ] Verifikasi realtime 2 layar berdampingan (momen "wow" demo #3).
+- [x] Porting 1:1 `K4` (Denah Meja + `BilliardTableTopDown` 9-feet) & `K5` (Detail Meja: sesi berjalan, timer live, pindah meja, selesai dengan konfirmasi 2-langkah) dari `ui-prototype-v2/` ke `apps/pos` terhubung ke API & realtime stream.
+- [x] Layar `A8` (Meja & Tarif dengan pratinjau garis waktu 24 jam operasional `10:00–02:00 WITA` per tipe meja & jenis hari, CRUD meja/tarif + konfirmasi hapus 2-langkah) di `apps/web`.
+- [x] Verifikasi realtime 2 layar berdampingan (`5176` POS `K4` <-> `5177` Admin `A8`, 0 console error, 0 broken image).
 
 ---
 
@@ -117,8 +117,8 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 | **K1** | Login PIN Kasir | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K1PinLogin.tsx` (100% offline) |
 | **K2** | Buka Shift | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K2OpenShift.tsx` |
 | **K3** | Beranda Kasir (POS) | Kasir | `[x]` Selesai | `[x]` Selesai | `apps/pos/src/screens/K3PosHome.tsx` (Mode Malam & Siang) |
-| **K4** | Denah Meja Biliar | Kasir | `[x]` Selesai | `[ ]` Belum | `K4TableMap.tsx` + `BilliardTableTopDown.tsx` (M3) |
-| **K5** | Detail Meja | Kasir | `[~]` Parsial | `[ ]` Belum | Panel detail saat ini tergabung di samping `K4` (M3) |
+| **K4** | Denah Meja Biliar | Kasir | `[x]` Selesai | `[x]` Selesai | `apps/pos/src/screens/K4TableMap.tsx` + `BilliardTableTopDown.tsx` (realtime SSE) |
+| **K5** | Detail Meja | Kasir | `[~]` Parsial | `[x]` Selesai | Panel detail `K5` di `K4TableMap.tsx` (mulai, pindah, akhiri 2-langkah) |
 | **K6** | Pembayaran | Kasir | `[x]` Selesai | `[x]` Selesai | `apps/pos/src/screens/K6Payment.tsx` + thermal 80mm/58mm |
 | **K7** | Pesanan Terbuka | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K7OpenOrders.tsx` + void beralasan |
 | **K8** | Tutup Shift | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K8CloseShift.tsx` + rekonsiliasi kas |
@@ -130,7 +130,7 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 | **A5** | Bahan & Stok | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A5IngredientsStock.tsx` (+ Kartu Stok) |
 | **A6** | Pembelian Bahan | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A6Purchases.tsx` (+ pratinjau HPP tertimbang) |
 | **A7** | Stok Opname & Waste | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A7OpnameWaste.tsx` |
-| **A8** | Meja & Tarif | Admin | `[ ]` Belum | `[ ]` Belum | Editor tarif + pratinjau garis waktu 24 jam (M3) |
+| **A8** | Meja & Tarif | Admin | `[ ]` Belum | `[x]` Selesai | `apps/web/src/screens/A8TablesRates.tsx` (timeline 24 jam + anti-overlap + SSE) |
 | **A9** | Laporan & Ekspor | Admin | `[ ]` Belum | `[ ]` Belum | Penjualan, menu, meja, shift, pajak + CSV/PDF (M4) |
 | **A10** | Riwayat Pesanan | Admin | `[ ]` Belum | `[ ]` Belum | Cari pesanan, detail, struk, void berwenang (M4) |
 | **A11** | Log Aktivitas | Admin | `[~]` Parsial | `[ ]` Belum | Ringkasan log berfilter ada di kartu `A2` (M4) |
@@ -152,6 +152,7 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - **2026-12-18 (M1 Selesai):** Pembangunan `@coffee-and-cue/pos` (PWA React 19 + Vite 6 + Dexie IndexedDB + TanStack Query + `K1`, `K2`, `K3`, `K6`, `K7`, `K8`, `K9` + cetak thermal 80mm/58mm), lulus `pnpm typecheck` (8/8), `pnpm test` (54 tes lintas 4 paket), `pnpm build` (5/5), dan verifikasi E2E browser live `K1 -> K2 -> K3 -> K6 -> K9` (0 console error, 0 broken image).
 - **2026-12-19 (M2 Langkah 1 + Porting 1:1 POS):** Implementasi API Master Data, Resep/HPP & Pergerakan Stok di `apps/api/src/routes/admin-stock.ts` (lulus 18/18 tes `@coffee-and-cue/api`) serta porting 1:1 visual `PosTopBar`, `K3`, dan `K6` (foto studio menu, frosted-latte day mode, numpad 3x4, konsistensi Title Case `Online`/`Offline`) dari `ui-prototype-v2` ke `apps/pos` (`1700915`).
 - **2026-12-20 (M2 Selesai):** Pembangunan `apps/web` (Panel Pengelola dengan porting 1:1 `AdminShell` & `A4RecipeEditor` + `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13` terhubung live ke `apps/api`), penambahan konfirmasi hapus 2-langkah di seluruh aksi destruktif, toast `Urungkan` 5 detik di `K3`, `A3` (`/restore`), & `A4`, serta proteksi anti-nonaktif owner aktif terakhir. Lulus `pnpm typecheck` (9/9), `pnpm build` (6/6), dan verifikasi browser live 8/8 layar (0 console error, 0 failed request).
+- **2026-12-20 (M3 Selesai):** Implementasi API Master Meja & Tarif anti-tumpang-tindih (`apps/api/src/routes/tables-rates.ts`) + `RealtimeEventBus` SSE (`/api/v1/events`, 20/20 tes `@coffee-and-cue/api` lulus, `ef8f128`), porting 1:1 `BilliardTableTopDown` + `K4`/`K5` ke `apps/pos`, dan pembangunan `A8TablesRates` (garis waktu tarif 24 jam + SSE) di `apps/web`. Verifikasi browser live 2 layar (`5176` <-> `5177`) lulus (0 console error, 0 broken image).
 
 ---
 

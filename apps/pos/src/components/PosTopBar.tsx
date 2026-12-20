@@ -8,13 +8,14 @@ import {
   ReceiptText,
   RefreshCw,
   Sun,
+  Timer,
   Wallet,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import type { LocalShift, LocalUser } from '../lib/db.js';
 
-export type PosScreen = 'K3' | 'K6' | 'K7' | 'K8' | 'K9';
+export type PosScreen = 'K3' | 'K4' | 'K6' | 'K7' | 'K8' | 'K9';
 
 interface PosTopBarProps {
   activeScreen: PosScreen;
@@ -22,6 +23,7 @@ interface PosTopBarProps {
   user: LocalUser;
   shift: LocalShift;
   openOrdersCount: number;
+  runningTablesCount: number;
   pendingSyncCount: number;
   rejectedSyncCount: number;
   isOffline: boolean;
@@ -39,6 +41,7 @@ export function PosTopBar({
   user,
   shift,
   openOrdersCount,
+  runningTablesCount,
   pendingSyncCount,
   rejectedSyncCount,
   isOffline,
@@ -53,10 +56,11 @@ export function PosTopBar({
     id: PosScreen;
     label: string;
     icon: typeof LayoutGrid;
-    badge?: number;
+    badge?: number | string;
     alert?: boolean;
   }> = [
     { id: 'K3', label: 'Menu', icon: LayoutGrid },
+    { id: 'K4', label: 'Meja Biliar', icon: Timer, badge: runningTablesCount > 0 ? runningTablesCount : undefined },
     { id: 'K7', label: 'Terbuka', icon: ReceiptText, badge: openOrdersCount },
     { id: 'K8', label: 'Tutup Shift', icon: Wallet },
     {
@@ -138,7 +142,7 @@ export function PosTopBar({
                 <span className="relative z-10 flex items-center gap-1.5">
                   <Icon className="w-4 h-4" aria-hidden="true" />
                   <span>{tab.label}</span>
-                  {tab.badge !== undefined && tab.badge > 0 && (
+                  {tab.badge !== undefined && (typeof tab.badge === 'string' || tab.badge > 0) && (
                     <span
                       className={`px-2 py-0.5 rounded-full text-xs font-bold tabular-nums ${
                         tab.alert

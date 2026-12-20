@@ -14,6 +14,7 @@ import { A4RecipeEditor } from './screens/A4RecipeEditor.js';
 import { A5IngredientsStock } from './screens/A5IngredientsStock.js';
 import { A6Purchases } from './screens/A6Purchases.js';
 import { A7OpnameWaste } from './screens/A7OpnameWaste.js';
+import { A8TablesRates } from './screens/A8TablesRates.js';
 import { A12UsersSettings } from './screens/A12UsersSettings.js';
 import { A13Devices } from './screens/A13Devices.js';
 
@@ -126,6 +127,8 @@ export function App() {
           {screen === 'A7' && (
             <A7OpnameWaste ingredients={ingredients} onRefresh={refreshData} />
           )}
+
+          {screen === 'A8' && <A8TablesRates />}
 
           {screen === 'A12' && <A12UsersSettings currentUser={user} />}
 
