@@ -90,10 +90,8 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
 - **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
 
-### Langkah Konkret Berikutnya: **Milestone M4 (Dashboard Pemilik, Laporan & Audit Log)**
-1. **M4 Step 1 (`apps/api` — API Laporan, Riwayat Pesanan & Audit Log):**
-   - Implementasikan endpoint di `apps/api/src/routes/reports.ts`: `GET /api/v1/reports/summary`, `/reports/sales-trend`, `/reports/menu`, `/reports/tables`, `/reports/shifts/:id`, `/reports/monthly-tax` (+ ekspor CSV), `GET /api/v1/orders` & `POST /api/v1/orders/:id/void` (void berwenang + pengembalian stok + audit log), dan `GET /api/v1/activity-logs` (berfilter aksi/entitas/tanggal).
-   - Tulis suite tes integrasi `apps/api/src/__tests__/reports.test.ts` dan verifikasi penuh `pnpm typecheck`, `pnpm test`, `pnpm build`.
-2. **M4 Step 2 (`apps/web` — Porting 1:1 `A2` Dashboard + `A9`, `A10`, `A11`):**
+### Langkah Konkret Berikutnya: **Milestone M4 Step 2 (Dashboard Pemilik, Laporan & Audit Log UI)**
+1. **M4 Step 1 (`apps/api` - SELESAI):** Endpoint `/reports/{summary,sales-trend,menu,tables,shifts,monthly-tax}`, `/orders`, `/orders/:id/void`, dan `/activity-logs` (+ CSV & batas hari operasional 06:00 WITA) selesai dan lulus 23/23 tes `@coffee-and-cue/api`.
+2. **M4 Step 2 (`apps/web` - BERIKUTNYA: Porting 1:1 `A2` Dashboard + `A9`, `A10`, `A11`):**
    - Porting **1:1** `ui-prototype-v2/src/screens/A2Dashboard.tsx` ke `apps/web` (jadikan halaman mendarat utama setelah login `A1`) terhubung live ke `/api/v1/reports/*` & `/activity-logs`.
    - Bangun `A9` (Laporan & Ekspor CSV/PDF), `A10` (Riwayat Pesanan + detail struk + void berwenang 2-langkah), dan `A11` (Log Aktivitas berfilter) di dalam `AdminShell`.

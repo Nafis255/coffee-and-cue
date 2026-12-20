@@ -354,7 +354,7 @@ async function insertOrderItems(
   }
 }
 
-async function recordStockMovementsForOrder(
+export async function recordStockMovementsForOrder(
   db: AppDb,
   orderId: string,
   userId: string,

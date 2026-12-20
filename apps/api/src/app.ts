@@ -25,6 +25,7 @@ import {
 } from './sync-engine.js';
 import { registerAdminStockRoutes } from './routes/admin-stock.js';
 import { registerTablesRatesRoutes } from './routes/tables-rates.js';
+import { registerReportsRoutes } from './routes/reports.js';
 import { RealtimeEventBus } from './realtime.js';
 
 export interface CreateAppOptions {
@@ -374,6 +375,7 @@ export function createApp(options: CreateAppOptions) {
 
   registerAdminStockRoutes(app, { db, requireAdminAuth, getNow });
   registerTablesRatesRoutes(app, { db, realtimeBus, requireAdminAuth, getNow });
+  registerReportsRoutes(app, { db, realtimeBus, requireAdminAuth, getNow });
 
   return app;
 }
