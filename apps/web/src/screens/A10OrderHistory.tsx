@@ -285,6 +285,14 @@ export const A10OrderHistory: React.FC = () => {
                     {new Date(detail.createdAt).toLocaleString('id-ID')}
                   </p>
                 </div>
+                <a
+                  href={`/r/${encodeURIComponent(detail.receiptToken)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shrink-0 rounded-full bg-[#2e1f17] text-[#fbf1e6] px-3 py-1.5 text-[11px] font-semibold hover:bg-[#4a3122] transition-colors"
+                >
+                  Struk QR
+                </a>
               </div>
 
               {/* Items */}

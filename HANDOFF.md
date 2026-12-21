@@ -90,9 +90,9 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
 - **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
 
-### Langkah Konkret Berikutnya: **Milestone M5 (Publik Demo `P1`/`P2`, E2E Playwright, Observabilitas & Docker Compose)**
-1. **M4 (`apps/api` & `apps/web` - SELESAI):** Seluruh API laporan/pajak/void/audit (`22764e5`) serta UI `A2` 1:1, `A9`, `A10`, `A11`, dan tooltip instan sidebar selesai dan terverifikasi live di browser (0 console error, 0 failed request, 0 broken image).
-2. **M5 Step 1 (`apps/web` - Porting 1:1 `P1` Halaman Depan & `P2` Struk Digital QR):**
-   - Porting **1:1** `ui-prototype-v2/src/screens/P1LandingV2.tsx` (termasuk Lenis + GSAP + aset media HD v2) dan `P2DigitalReceipt.tsx` (terhubung live ke `GET /api/v1/public/receipts/:token`) ke `apps/web` dengan routing publik (`/`, `/r/:token`, `/admin`).
-3. **M5 Step 2 (E2E Playwright, Observabilitas & Docker Compose):**
-   - Suite Playwright untuk 5 momen "wow" demo (PRD §16), logging terstruktur Pino + Sentry, serta `docker-compose.yml` (Caddy, web, pos, api, postgres, redis + BullMQ reset demo 03.00 WITA).
+### Langkah Konkret Berikutnya: **Milestone M5 Step 2 (Observabilitas, E2E Playwright & Docker Compose)**
+1. **M5 Step 1 (`apps/web` - SELESAI):** Porting 1:1 `P1` & `P2` + routing `/`, `/r/:token`, `/admin` selesai dan terverifikasi live di browser (seluruh 24/24 layar MVP terintegrasi penuh).
+2. **M5 Step 2 (BERIKUTNYA):**
+   - Observabilitas: logging terstruktur Pino per request/device + integrasi Sentry opsional via `SENTRY_DSN` di `apps/api`.
+   - Deployment Docker Compose (TDD §10.1): `docker-compose.yml`, `Caddyfile` (HTTPS otomatis), `Dockerfile` untuk `api`, `web`, `pos`, layanan `postgres` & `redis`, plus skrip backup harian & jadwal reset demo 03.00 WITA.
+   - Suite E2E Playwright (`e2e/`) mencakup 5 momen "wow" demo (PRD §16) & verifikasi gerbang CI.

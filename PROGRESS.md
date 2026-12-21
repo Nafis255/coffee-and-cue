@@ -26,7 +26,7 @@ Pelacak progres pembangunan **Coffee & Cue Makassar** dari awal (eksplorasi UI &
 | **M2** | Stok, HPP Otomatis & Master Data Admin (`A1`, `A3`-`A7`, `A12`-`A13`) | **Selesai** | `apps/api` (18/18 tes) & `apps/web` (`AdminShell` 1:1 + 8 layar live terverifikasi) |
 | **M3** | Meja Biliar Berbasis Waktu & Realtime WebSocket (`K4`, `K5`, `A8`) | **Selesai** | API `/tables`, `/rate-plans` (anti-overlap), SSE `/events`, `K4`/`K5` 9-feet (`apps/pos`) & `A8` timeline 24 jam (`apps/web`) terverifikasi |
 | **M4** | Dashboard Pemilik, Laporan, Audit Log & Antrean Job (`A2`, `A9`-`A11`) | **Selesai** | API laporan/pajak/void/audit (23/23 tes) & UI `A2` 1:1 + `A9`-`A11` + tooltip sidebar terverifikasi |
-| **M5** | Publik Demo, E2E Playwright, Observabilitas & Deploy Docker Compose | **Belum** | Caddy HTTPS, Sentry, Pino, reset demo 03.00 WITA |
+| **M5** | Publik Demo, E2E Playwright, Observabilitas & Deploy Docker Compose | **Berjalan** | `P1` & `P2` live 1:1 selesai (24/24 layar MVP); lanjut Pino/Sentry, E2E Playwright & Docker Compose |
 
 ---
 
@@ -93,7 +93,7 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 ---
 
 ### M5: Publik Demo, E2E Testing, Observabilitas & Deployment (PRD §16, TDD §9-10) — `[ ]`
-- [ ] Porting `P1` (Halaman Depan + tombol masuk demo per peran & mode tur opsional) dan `P2` (Struk Digital via token QR) ke `apps/web`.
+- [x] Porting 1:1 `P1` (Halaman Depan editorial + Lenis/GSAP + aset v2 + tautan footer `/admin` & `/r/demo`) dan `P2` (Struk Digital via token QR `GET /api/v1/public/receipts/:token` + toggle `80mm`/`58mm`) ke `apps/web` dengan routing publik `/`, `/r/:token`, `/admin`.
 - [ ] Tes End-to-End (Playwright) mencakup 5 momen "wow" demo (PRD §16): offline sync, tarif lintas batas di struk, realtime 2 layar meja, editor resep live HPP, dan audit log void/diskon.
 - [ ] Observabilitas: integrasi Sentry + log terstruktur Pino per perangkat.
 - [ ] Deployment Docker Compose (TDD §10.1): layanan `caddy` (HTTPS otomatis), `web`, `pos`, `api`, `postgres`, `redis`, backup harian, dan jadwal reset data demo 03.00 WITA.
@@ -112,8 +112,8 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 
 | Kode | Nama Layar | Grup | Prototipe UI (`ui-prototype-v2`) | Integrasi Produksi (`apps/*`) | Catatan |
 | :---: | :--- | :--- | :---: | :---: | :--- |
-| **P1** | Halaman Depan / Profil | Publik | `[x]` Selesai | `[ ]` Belum | `P1LandingV2.tsx` + Lenis + GSAP + aset v2 |
-| **P2** | Struk Digital (QR) | Publik | `[x]` Selesai | `[ ]` Belum | `P2DigitalReceipt.tsx` (`80mm`/`58mm`, logo HD) |
+| **P1** | Halaman Depan / Profil | Publik | `[x]` Selesai | `[x]` Selesai | `apps/web/src/screens/P1LandingV2.tsx` (1:1 port + Lenis/GSAP) |
+| **P2** | Struk Digital (QR) | Publik | `[x]` Selesai | `[x]` Selesai | `apps/web/src/screens/P2DigitalReceipt.tsx` (live `/r/:token` + `/r/demo`) |
 | **K1** | Login PIN Kasir | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K1PinLogin.tsx` (100% offline) |
 | **K2** | Buka Shift | Kasir | `[ ]` Belum | `[x]` Selesai | `apps/pos/src/screens/K2OpenShift.tsx` |
 | **K3** | Beranda Kasir (POS) | Kasir | `[x]` Selesai | `[x]` Selesai | `apps/pos/src/screens/K3PosHome.tsx` (Mode Malam & Siang) |
@@ -154,7 +154,8 @@ Tahap validasi arah visual, interaksi, dan alur utama sebelum masuk ke implement
 - **2026-12-20 (M2 Selesai):** Pembangunan `apps/web` (Panel Pengelola dengan porting 1:1 `AdminShell` & `A4RecipeEditor` + `A1`, `A3`, `A5`, `A6`, `A7`, `A12`, `A13` terhubung live ke `apps/api`), penambahan konfirmasi hapus 2-langkah di seluruh aksi destruktif, toast `Urungkan` 5 detik di `K3`, `A3` (`/restore`), & `A4`, serta proteksi anti-nonaktif owner aktif terakhir. Lulus `pnpm typecheck` (9/9), `pnpm build` (6/6), dan verifikasi browser live 8/8 layar (0 console error, 0 failed request).
 - **2026-12-20 (M3 Selesai):** Implementasi API Master Meja & Tarif anti-tumpang-tindih (`apps/api/src/routes/tables-rates.ts`) + `RealtimeEventBus` SSE (`/api/v1/events`, 20/20 tes `@coffee-and-cue/api` lulus, `ef8f128`), porting 1:1 `BilliardTableTopDown` + `K4`/`K5` ke `apps/pos`, dan pembangunan `A8TablesRates` (garis waktu tarif 24 jam + SSE) di `apps/web`. Verifikasi browser live 2 layar (`5176` <-> `5177`) lulus (0 console error, 0 broken image).
 - **2026-12-20 (M4 Langkah 1):** Implementasi API Laporan, Riwayat Pesanan & Audit Log (`apps/api/src/routes/reports.ts`: `/reports/{summary,sales-trend,menu,tables,shifts,monthly-tax}`, `/orders` + `/void` berwenang & pengembalian stok resep, `/activity-logs`, batas hari operasional 06:00 WITA, ekspor CSV) lulus `pnpm typecheck` (9/9), `pnpm test` (23/23 `@coffee-and-cue/api`), dan `pnpm build` (6/6) (`22764e5`).
-- **2026-12-20 (M4 Selesai):** Porting 1:1 `A2Dashboard` (halaman utama pasca-login `A1`, live API + SSE + auto-snap tanggal terbaru) dan pembangunan `A9Reports` (5 tab + heatmap WITA + PBJT bulanan + CSV/PDF), `A10OrderHistory` (master-detail sticky + void 2-langkah), `A11ActivityLogs` (filter + metadata chips + CSV), serta tooltip instan di sidebar `AdminShell`. Lulus `typecheck`, `vite build`, dan verifikasi browser live (0 console error, 0 failed request, 0 broken image).
+- **2026-12-20 (M4 Selesai):** Porting 1:1 `A2Dashboard` (halaman utama pasca-login `A1`, live API + SSE + auto-snap tanggal terbaru) dan pembangunan `A9Reports` (5 tab + heatmap WITA + PBJT bulanan + CSV/PDF), `A10OrderHistory` (master-detail sticky + void 2-langkah), `A11ActivityLogs` (filter + metadata chips + CSV), serta tooltip instan di sidebar `AdminShell` (`d5e6cdc`).
+- **2026-12-21 (M5 Langkah 1):** Porting 1:1 `P1LandingV2` (+ Lenis & GSAP `ScrollTrigger` + 19 aset media v2) dan `P2DigitalReceipt` (terhubung live ke `GET /api/v1/public/receipts/:token` + `/r/demo` + tombol `Struk QR` di `A10`) ke `apps/web` dengan routing `/`, `/r/:token`, dan `/admin`. Seluruh 24/24 layar MVP kini terintegrasi penuh; lulus `typecheck`, `vite build`, dan verifikasi browser live (0 console error, 0 failed request, 0 broken image).
 
 ---
 

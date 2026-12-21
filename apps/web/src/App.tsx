@@ -8,6 +8,9 @@ import {
   type AuthUser,
 } from './lib/api.js';
 import { AdminShell, type AdminScreenId } from './components/AdminShell.js';
+import { SmoothScroll } from './components/SmoothScroll.js';
+import { P1Landing } from './screens/P1LandingV2.js';
+import { P2DigitalReceipt } from './screens/P2DigitalReceipt.js';
 import { A1Login } from './screens/A1Login.js';
 import { A2Dashboard } from './screens/A2Dashboard.js';
 import { A3MenuManager } from './screens/A3MenuManager.js';
@@ -23,6 +26,9 @@ import { A12UsersSettings } from './screens/A12UsersSettings.js';
 import { A13Devices } from './screens/A13Devices.js';
 
 export function App() {
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
   const [screen, setScreen] = useState<AdminScreenId>('A2');
   const [selectedRecipeMenuId, setSelectedRecipeMenuId] = useState<string | undefined>(undefined);
@@ -30,6 +36,24 @@ export function App() {
   const [ingredients, setIngredients] = useState<ApiIngredient[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const navigatePath = useCallback((nextPath: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setPathname(nextPath);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const isAdminRoute = pathname.startsWith('/admin');
+  const receiptMatch = pathname.match(/^\/r\/([^/]+)\/?$/);
+  const receiptToken = receiptMatch ? decodeURIComponent(receiptMatch[1] ?? '') : null;
 
   const refreshData = useCallback(async () => {
     setLoadingData(true);
@@ -51,10 +75,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (user) {
+    if (user && isAdminRoute) {
       void refreshData();
     }
-  }, [user, refreshData]);
+  }, [user, isAdminRoute, refreshData]);
 
   const handleNavigate = useCallback((next: AdminScreenId) => {
     setScreen(next);
@@ -67,6 +91,22 @@ export function App() {
     setMenus([]);
     setIngredients([]);
   };
+
+  if (receiptToken) {
+    return <P2DigitalReceipt token={receiptToken} onBack={() => navigatePath('/')} />;
+  }
+
+  if (!isAdminRoute) {
+    return (
+      <>
+        <SmoothScroll resetKey={pathname} />
+        <P1Landing
+          onOpenAdmin={() => navigatePath('/admin')}
+          onOpenReceiptDemo={() => navigatePath('/r/demo')}
+        />
+      </>
+    );
+  }
 
   if (!user) {
     return (
