@@ -27,6 +27,7 @@ import { registerAdminStockRoutes } from './routes/admin-stock.js';
 import { registerTablesRatesRoutes } from './routes/tables-rates.js';
 import { registerReportsRoutes } from './routes/reports.js';
 import { RealtimeEventBus } from './realtime.js';
+import { APP_VERSION, logger, reportError } from './observability.js';
 
 export interface CreateAppOptions {
   db: AppDb;
@@ -76,8 +77,27 @@ export function createApp(options: CreateAppOptions) {
 
   app.use('*', cors());
 
+  app.use('*', async (c, next) => {
+    const requestId = c.req.header('X-Request-Id') ?? randomUUID();
+    const started = Date.now();
+    await next();
+    c.header('X-Request-Id', requestId);
+    logger.info(
+      {
+        requestId,
+        method: c.req.method,
+        path: c.req.path,
+        status: c.res.status,
+        durationMs: Date.now() - started,
+        hasDeviceToken: Boolean(c.req.header('X-Device-Token')),
+      },
+      'http_request'
+    );
+  });
+
   app.onError((err, c) => {
     const requestId = c.req.header('X-Request-Id') ?? randomUUID();
+    c.header('X-Request-Id', requestId);
     if (err instanceof ApiError) {
       return c.json(formatErrorBody(err, requestId), err.httpStatus as 400);
     }
@@ -87,6 +107,11 @@ export function createApp(options: CreateAppOptions) {
       });
       return c.json(formatErrorBody(apiErr, requestId), 400);
     }
+    reportError(err, {
+      requestId,
+      method: c.req.method,
+      path: c.req.path,
+    });
     const internalErr = new ApiError('INTERNAL', 500, 'Terjadi kesalahan internal server');
     return c.json(formatErrorBody(internalErr, requestId), 500);
   });
@@ -126,10 +151,20 @@ export function createApp(options: CreateAppOptions) {
     return device;
   }
 
-  app.get('/api/v1/health', (c) => {
+  app.get('/api/v1/health', async (c) => {
+    let database: 'ok' | 'degraded' = 'ok';
+    try {
+      await db.select({ id: settings.key }).from(settings).limit(1);
+    } catch {
+      database = 'degraded';
+    }
     return c.json({
-      ok: true,
+      ok: database === 'ok',
       service: 'coffee-and-cue-api',
+      version: APP_VERSION,
+      database,
+      redis: process.env.REDIS_URL ? 'configured' : 'local_fallback',
+      demoMode: process.env.DEMO_MODE !== 'false',
       serverTime: getNow().toISOString(),
     });
   });

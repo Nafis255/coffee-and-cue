@@ -6,9 +6,11 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:e2e": "playwright test",
     "lint": "turbo run lint"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "turbo": "^2.5.0",
     "typescript": "^5.8.3"
   }

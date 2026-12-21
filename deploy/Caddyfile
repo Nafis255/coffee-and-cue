@@ -1,0 +1,30 @@
+{
+  email admin@coffeecue.id
+}
+
+{$APP_DOMAIN:localhost} {
+  encode zstd gzip
+
+  header {
+    X-Content-Type-Options nosniff
+    X-Frame-Options SAMEORIGIN
+    Referrer-Policy strict-origin-when-cross-origin
+  }
+
+  # Backend API & SSE Realtime Stream
+  handle /api/* {
+    reverse_proxy api:3001 {
+      flush_interval -1
+    }
+  }
+
+  # Offline-First POS PWA at /pos
+  handle_path /pos* {
+    reverse_proxy pos:80
+  }
+
+  # Public Landing (P1), Digital Receipt (P2 /r/:token), and Admin Panel (/admin)
+  handle {
+    reverse_proxy web:80
+  }
+}

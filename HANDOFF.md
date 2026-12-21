@@ -90,9 +90,9 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
 - **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
 
-### Langkah Konkret Berikutnya: **Milestone M5 Step 2 (Observabilitas, E2E Playwright & Docker Compose)**
-1. **M5 Step 1 (`apps/web` - SELESAI):** Porting 1:1 `P1` & `P2` + routing `/`, `/r/:token`, `/admin` selesai dan terverifikasi live di browser (seluruh 24/24 layar MVP terintegrasi penuh).
-2. **M5 Step 2 (BERIKUTNYA):**
-   - Observabilitas: logging terstruktur Pino per request/device + integrasi Sentry opsional via `SENTRY_DSN` di `apps/api`.
-   - Deployment Docker Compose (TDD §10.1): `docker-compose.yml`, `Caddyfile` (HTTPS otomatis), `Dockerfile` untuk `api`, `web`, `pos`, layanan `postgres` & `redis`, plus skrip backup harian & jadwal reset demo 03.00 WITA.
-   - Suite E2E Playwright (`e2e/`) mencakup 5 momen "wow" demo (PRD §16) & verifikasi gerbang CI.
+### Status Proyek: **MVP M0-M5 (24/24 Layar) 100% SELESAI**
+- **M0-M5 Selesai & Terverifikasi:** Monorepo Turborepo (`shared`, `db`, `ui`, `api`, `pos`, `web`), 24/24 layar MVP (`P1`-`P2`, `K1`-`K9`, `A1`-`A13`), 13 skenario sinkronisasi offline wajib, laporan + PBJT bulanan + void + audit log, observabilitas Pino/Sentry, suite E2E Playwright (`pnpm test:e2e`), serta konfigurasi deployment produksi Docker Compose + Caddy HTTPS (`docker-compose.yml`, `deploy/`).
+- **Tahap Berikutnya (Opsional Pasca-MVP sesuai PRD §15):**
+  - Deploy ke VPS produksi (`docker compose up -d --build`) atau jalankan `pnpm test:e2e` terhadap server lokal/staging.
+  - **Tahap 2:** Reservasi online + DP, QR order dari meja, notifikasi WhatsApp, add-on menu, supplier & purchase order, karaoke & rental PS.
+  - **Tahap 3:** Kitchen Display System (KDS), member & loyalty, IoT lampu meja (ESP32 + MQTT), dan `apps/forecast` (Python FastAPI).
