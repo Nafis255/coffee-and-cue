@@ -1,5 +1,13 @@
 import { signActorProofBrowser } from './crypto.js';
-import { getMeta, posDb, setMeta, type LocalUser, type OutboxMutation } from './db.js';
+import {
+  getMeta,
+  posDb,
+  setMeta,
+  type LocalPlayTable,
+  type LocalRatePlan,
+  type LocalUser,
+  type OutboxMutation,
+} from './db.js';
 
 export function formatRp(amount: number): string {
   const neg = amount < 0;
@@ -31,6 +39,7 @@ export interface SyncRunSummary {
 export async function enqueueMutation(params: {
   type: string;
   actor: LocalUser;
+  approver?: LocalUser;
   payload: Record<string, unknown>;
   retryOf?: string;
 }): Promise<OutboxMutation> {
@@ -49,6 +58,18 @@ export async function enqueueMutation(params: {
     actorUserId: params.actor.id,
   });
 
+  let approverUserId: string | undefined;
+  let approverProof: string | undefined;
+  if (params.approver) {
+    approverUserId = params.approver.id;
+    approverProof = await signActorProofBrowser(params.approver.pinProofKey, {
+      mutationId,
+      seq,
+      type: params.type,
+      actorUserId: params.approver.id,
+    });
+  }
+
   const entry: OutboxMutation = {
     mutationId,
     seq,
@@ -56,6 +77,8 @@ export async function enqueueMutation(params: {
     actorUserId: params.actor.id,
     actorName: params.actor.name,
     actorProof,
+    ...(approverUserId ? { approverUserId } : {}),
+    ...(approverProof ? { approverProof } : {}),
     occurredAt,
     skewAtCreationMs,
     ...(params.retryOf ? { retryOf: params.retryOf } : {}),
@@ -106,6 +129,8 @@ export async function flushOutbox(): Promise<SyncRunSummary> {
           type: m.type,
           actorUserId: m.actorUserId,
           actorProof: m.actorProof,
+          ...(m.approverUserId ? { approverUserId: m.approverUserId } : {}),
+          ...(m.approverProof ? { approverProof: m.approverProof } : {}),
           occurredAt: m.occurredAt,
           skewAtCreationMs: m.skewAtCreationMs,
           ...(m.retryOf ? { retryOf: m.retryOf } : {}),
@@ -208,12 +233,70 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
           price: number;
           taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
           active: boolean;
+          deletedAt?: string | null;
+        }>;
+        playTables?: Array<{
+          id: string;
+          code: string;
+          type: 'regular' | 'vip';
+          taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+          active: boolean;
+          deletedAt?: string | null;
+        }>;
+        ratePlans?: Array<{
+          id: string;
+          name: string;
+          tableType: 'regular' | 'vip';
+          dayType: 'weekday' | 'weekend' | 'all';
+          startTime: string;
+          endTime: string;
+          pricePerHour: number;
+          deletedAt?: string | null;
         }>;
       };
     };
 
     if (data.changes.menuItems.length > 0) {
-      await posDb.menuItems.bulkPut(data.changes.menuItems);
+      const existingById = new Map((await posDb.menuItems.toArray()).map((m) => [m.id, m]));
+      await posDb.menuItems.bulkPut(
+        data.changes.menuItems.map((m) => ({
+          id: m.id,
+          category: m.category,
+          name: m.name,
+          price: m.price,
+          taxCategory: m.taxCategory,
+          active: m.deletedAt ? false : m.active,
+          image: existingById.get(m.id)?.image,
+        }))
+      );
+    }
+    if (data.changes.playTables && data.changes.playTables.length > 0) {
+      const tableRows: LocalPlayTable[] = data.changes.playTables.map((t) => ({
+        id: t.id,
+        code: t.code,
+        type: t.type,
+        taxCategory: t.taxCategory,
+        active: t.deletedAt ? false : t.active,
+      }));
+      await posDb.playTables.bulkPut(tableRows);
+    }
+    if (data.changes.ratePlans && data.changes.ratePlans.length > 0) {
+      for (const rp of data.changes.ratePlans) {
+        if (rp.deletedAt) {
+          await posDb.ratePlans.delete(rp.id);
+        } else {
+          const row: LocalRatePlan = {
+            id: rp.id,
+            name: rp.name,
+            tableType: rp.tableType,
+            dayType: rp.dayType,
+            startTime: rp.startTime,
+            endTime: rp.endTime,
+            pricePerHour: rp.pricePerHour,
+          };
+          await posDb.ratePlans.put(row);
+        }
+      }
     }
     await setMeta('pullCursor', data.nextCursor);
     return { updatedMenus: data.changes.menuItems.length };

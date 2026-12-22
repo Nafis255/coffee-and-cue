@@ -86,6 +86,7 @@ export function App() {
   }, []);
 
   const handleLogout = () => {
+    void api.logout().catch(() => {});
     clearSession();
     setUser(null);
     setMenus([]);

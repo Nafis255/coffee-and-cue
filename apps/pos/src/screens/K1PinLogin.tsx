@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Delete, KeyRound, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, Delete, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { posAsset } from '../lib/assets.js';
-import type { LocalUser } from '../lib/db.js';
+import { checkPinLockout, recordPinAttempt, type LocalUser } from '../lib/db.js';
 
 interface K1PinLoginProps {
   users: LocalUser[];
@@ -13,23 +13,60 @@ export function K1PinLogin({ users, theme, onLoginSuccess }: K1PinLoginProps) {
   const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id ?? '');
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [lockRemainingSec, setLockRemainingSec] = useState<number>(0);
 
   const isNight = theme === 'night';
   const activeUsers = users.filter((u) => u.active);
   const selectedUser = activeUsers.find((u) => u.id === selectedUserId) ?? activeUsers[0];
+  const targetPinLen = Math.min(6, Math.max(4, selectedUser?.pin.length ?? 4));
+
+  useEffect(() => {
+    let active = true;
+    const syncLock = async () => {
+      if (!selectedUser) return;
+      const status = await checkPinLockout(selectedUser.id);
+      if (active) setLockRemainingSec(status.locked ? status.remainingSeconds : 0);
+    };
+    void syncLock();
+    const timer = window.setInterval(() => void syncLock(), 1000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [selectedUser]);
+
+  const verifyPin = async (candidate: string) => {
+    if (!selectedUser) return;
+    const lock = await checkPinLockout(selectedUser.id);
+    if (lock.locked) {
+      setLockRemainingSec(lock.remainingSeconds);
+      setError(`Akun dikunci sementara. Coba lagi dalam ${lock.remainingSeconds} detik.`);
+      setPin('');
+      return;
+    }
+    if (candidate === selectedUser.pin) {
+      await recordPinAttempt(selectedUser.id, true);
+      onLoginSuccess(selectedUser);
+    } else {
+      const res = await recordPinAttempt(selectedUser.id, false);
+      setPin('');
+      if (res.locked) {
+        setLockRemainingSec(res.remainingSeconds);
+        setError('5 kali salah PIN. Akun dikunci selama 5 menit (POS-01).');
+      } else {
+        setError(`PIN tidak sesuai (${res.fails}/5 percobaan).`);
+      }
+    }
+  };
 
   const handleDigit = (digit: string) => {
+    if (lockRemainingSec > 0) return;
     setError(null);
     if (pin.length >= 6) return;
     const next = pin + digit;
     setPin(next);
-    if (next.length === 6 && selectedUser) {
-      if (next === selectedUser.pin) {
-        onLoginSuccess(selectedUser);
-      } else {
-        setError('PIN tidak sesuai. Coba lagi.');
-        setPin('');
-      }
+    if (selectedUser && next.length === targetPinLen) {
+      void verifyPin(next);
     }
   };
 
@@ -128,12 +165,12 @@ export function K1PinLogin({ users, theme, onLoginSuccess }: K1PinLoginProps) {
               <span>K1 · Masuk PIN Kasir</span>
             </div>
             <h2 className="font-display text-2xl font-semibold mt-3">
-              {selectedUser ? `Halo, ${selectedUser.name}` : 'Masukkan PIN 6 Digit'}
+              {selectedUser ? `Halo, ${selectedUser.name}` : 'Masukkan PIN 4-6 Digit'}
             </h2>
 
-            {/* PIN Dots */}
+            {/* PIN Dots (supports 4-6 digits) */}
             <div className="mt-5 flex items-center justify-center gap-3">
-              {Array.from({ length: 6 }).map((_, idx) => (
+              {Array.from({ length: targetPinLen }).map((_, idx) => (
                 <div
                   key={idx}
                   className={`h-4 w-4 rounded-full transition-all ${
@@ -146,6 +183,13 @@ export function K1PinLogin({ users, theme, onLoginSuccess }: K1PinLoginProps) {
                 />
               ))}
             </div>
+
+            {lockRemainingSec > 0 && (
+              <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3 py-1 text-xs font-semibold text-rose-400 tabular-nums">
+                <Lock className="h-3.5 w-3.5" />
+                <span>Terkunci {Math.floor(lockRemainingSec / 60)}m {lockRemainingSec % 60}d</span>
+              </p>
+            )}
 
             {error && (
               <p className="mt-3 text-xs font-medium text-red-400" role="alert">
@@ -200,6 +244,16 @@ export function K1PinLogin({ users, theme, onLoginSuccess }: K1PinLoginProps) {
               <Delete className="h-5 w-5" />
             </button>
           </div>
+          {pin.length >= 4 && lockRemainingSec === 0 && (
+            <button
+              type="button"
+              onClick={() => void verifyPin(pin)}
+              className="mt-3 w-full h-11 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <span>Masuk Kasir</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
     </div>

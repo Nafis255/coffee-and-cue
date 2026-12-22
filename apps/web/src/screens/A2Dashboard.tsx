@@ -688,7 +688,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                 </div>
               ))}
             </div>
-            <div className="text-[10.5px] text-center text-[#8a786b]">vs hari sebelumnya</div>
+            <div className="text-[10.5px] text-center text-[#8a786b]">vs hari sama minggu lalu</div>
           </motion.section>
 
           {/* Statistik Pendapatan + 44 Ticks */}

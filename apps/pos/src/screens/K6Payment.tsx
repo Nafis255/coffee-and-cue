@@ -14,12 +14,13 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { PaymentMethod } from '@coffee-and-cue/shared';
-import type { LocalOrder, LocalPayment } from '../lib/db.js';
+import type { LocalOrder, LocalPayment, LocalUser } from '../lib/db.js';
 import { formatRp, newUuid } from '../lib/sync.js';
 import { printThermalReceipt } from '../lib/receipt.js';
 
 interface K6PaymentProps {
   order: LocalOrder;
+  activeUser: LocalUser;
   theme: 'night' | 'day';
   isOffline?: boolean;
   onBack: () => void;
@@ -46,6 +47,7 @@ const NUMPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'B
 
 export function K6Payment({
   order,
+  activeUser,
   theme,
   isOffline = false,
   onBack,
@@ -162,7 +164,7 @@ export function K6Payment({
           <div className="mt-6 flex flex-wrap justify-center gap-2.5">
             <button
               type="button"
-              onClick={() => printThermalReceipt(paidOrder, '80mm')}
+              onClick={() => void printThermalReceipt(paidOrder, '80mm', { cashier: activeUser, isOffline })}
               className="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] px-5 py-2.5 text-xs font-bold text-[#1A100A] cursor-pointer"
             >
               <Printer className="h-4 w-4" />
@@ -170,11 +172,25 @@ export function K6Payment({
             </button>
             <button
               type="button"
-              onClick={() => printThermalReceipt(paidOrder, '58mm')}
+              onClick={() => void printThermalReceipt(paidOrder, '58mm', { cashier: activeUser, isOffline })}
               className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
             >
               <Printer className="h-4 w-4" />
               <span>58mm</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void printThermalReceipt(paidOrder, '80mm', {
+                  cashier: activeUser,
+                  isOffline,
+                  isReprint: true,
+                })
+              }
+              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
+            >
+              <Printer className="h-4 w-4" />
+              <span>Cetak Ulang</span>
             </button>
           </div>
 
@@ -215,7 +231,11 @@ export function K6Payment({
                   Tagihan #{order.receiptToken.slice(0, 6)}
                 </h1>
                 <p className={`text-xs mt-1 ${subtleText}`}>
-                  {order.type === 'dine_in' ? `Dine-In · Meja ${order.dineInTable ?? '-'}` : 'Takeaway'}
+                  {order.type === 'dine_in'
+                    ? `Dine-In · Meja ${order.dineInTable ?? '-'}`
+                    : order.type === 'table_play'
+                      ? 'Main Meja Biliar + F&B'
+                      : 'Takeaway'}
                 </p>
               </div>
               <span
@@ -223,11 +243,30 @@ export function K6Payment({
                   isDark ? 'bg-caramel-400/20 text-caramel-300' : 'bg-caramel-500/20 text-roast-700'
                 }`}
               >
-                {order.items.filter((l) => l.status === 'active').length} Item Aktif
+                {order.items.filter((l) => l.status === 'active').length + (order.sessions?.length ?? 0)} Baris
               </span>
             </div>
 
             <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
+              {(order.sessions ?? []).map((ses) => (
+                <div key={ses.id} className="space-y-1 text-xs">
+                  <div className="flex justify-between font-bold text-caramel-400">
+                    <span>
+                      Sesi Meja {ses.tableCode}
+                      {ses.billedMinutes ? ` (${ses.billedMinutes} mnt)` : ''}
+                    </span>
+                    <span className="tabular-nums">{formatRp(ses.amount)}</span>
+                  </div>
+                  {ses.rateBreakdown.map((rb, idx) => (
+                    <div key={idx} className={`flex justify-between text-[11px] pl-2.5 ${subtleText}`}>
+                      <span>
+                        • {rb.label} ({rb.minutes} mnt)
+                      </span>
+                      <span className="tabular-nums">{formatRp(rb.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
               {order.items
                 .filter((l) => l.status === 'active')
                 .map((line) => (

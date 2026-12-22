@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   calculateOrderTotals,
   calculateRecipeHpp,
@@ -18,6 +19,10 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
 }
 
 function detUuid(prefix: number, seq: number): string {
@@ -83,20 +88,65 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
     kitchen: detUuid(1, 5),
   };
   await db.insert(schema.users).values([
-    { id: userIds.owner, name: 'Andi Pratama', role: 'owner', email: 'andi@coffeecue.id', active: true },
-    { id: userIds.manager, name: 'Rina Kusuma', role: 'manager', email: 'rina@coffeecue.id', active: true },
-    { id: userIds.cashier1, name: 'Sari Dewi', role: 'cashier', email: null, active: true },
-    { id: userIds.cashier2, name: 'Fikri Nugroho', role: 'cashier', email: null, active: true },
-    { id: userIds.kitchen, name: 'Bagas Arya', role: 'kitchen', email: null, active: true },
+    {
+      id: userIds.owner,
+      name: 'Andi Pratama',
+      role: 'owner',
+      email: 'andi@coffeecue.id',
+      pinProofSalt: 'cc-salt-owner',
+      pinVerifier: sha256Hex('cc-salt-owner:1122'),
+      pinProofKey: 'demo-owner-proof-key',
+      active: true,
+    },
+    {
+      id: userIds.manager,
+      name: 'Rina Kusuma',
+      role: 'manager',
+      email: 'rina@coffeecue.id',
+      pinProofSalt: 'cc-salt-manager',
+      pinVerifier: sha256Hex('cc-salt-manager:2233'),
+      pinProofKey: 'demo-manajer-proof-key',
+      active: true,
+    },
+    {
+      id: userIds.cashier1,
+      name: 'Sari Dewi',
+      role: 'cashier',
+      email: null,
+      pinProofSalt: 'cc-salt-cashier1',
+      pinVerifier: sha256Hex('cc-salt-cashier1:3344'),
+      pinProofKey: 'demo-kasir-proof-key',
+      active: true,
+    },
+    {
+      id: userIds.cashier2,
+      name: 'Fikri Nugroho',
+      role: 'cashier',
+      email: null,
+      pinProofSalt: 'cc-salt-cashier2',
+      pinVerifier: sha256Hex('cc-salt-cashier2:4455'),
+      pinProofKey: 'demo-kasir2-proof-key',
+      active: true,
+    },
+    {
+      id: userIds.kitchen,
+      name: 'Bagas Arya',
+      role: 'kitchen',
+      email: null,
+      pinProofSalt: 'cc-salt-kitchen',
+      pinVerifier: sha256Hex('cc-salt-kitchen:5566'),
+      pinProofKey: 'demo-kitchen-proof-key',
+      active: true,
+    },
   ]);
 
-  // 3. Devices
+  // 3. Devices (tokenHash matches raw token 'cc-demo-device-token-01')
   const deviceId = detUuid(2, 1);
   await db.insert(schema.devices).values([
     {
       id: deviceId,
       name: 'Tab Kasir #01',
-      tokenHash: 'demo-device-token-hash-01',
+      tokenHash: sha256Hex('cc-demo-device-token-01'),
       lastSeq: 0,
       createdBy: userIds.owner,
     },

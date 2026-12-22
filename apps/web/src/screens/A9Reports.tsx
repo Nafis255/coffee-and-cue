@@ -49,6 +49,9 @@ export const A9Reports: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<ApiReportSummary | null>(null);
   const [trend, setTrend] = useState<ApiSalesTrendPoint[]>([]);
+  const [orderHeatmap, setOrderHeatmap] = useState<
+    Array<{ dayOfWeek: number; hour: number; orderCount: number; revenue: number }>
+  >([]);
   const [menuRows, setMenuRows] = useState<ApiMenuReportRow[]>([]);
   const [menuTotals, setMenuTotals] = useState({ qty: 0, revenue: 0, hpp: 0, profit: 0, marginPct: 0 });
   const [tableRows, setTableRows] = useState<ApiTableReportRow[]>([]);
@@ -84,6 +87,7 @@ export const A9Reports: React.FC = () => {
         setDidAutoSnap(true);
         setSummary(sRes);
         setTrend(tRes.series);
+        setOrderHeatmap(tRes.orderHeatmap ?? []);
       } else if (tab === 'menu') {
         const mRes = await api.getReportMenu(from, to);
         setMenuRows(mRes.items);
@@ -161,6 +165,16 @@ export const A9Reports: React.FC = () => {
     }
     return { map, maxVal };
   }, [heatmap]);
+
+  const orderHeatmapLookup = useMemo(() => {
+    const map = new Map<string, number>();
+    let maxVal = 1;
+    for (const c of orderHeatmap) {
+      map.set(`${c.dayOfWeek}-${c.hour}`, c.orderCount);
+      if (c.orderCount > maxVal) maxVal = c.orderCount;
+    }
+    return { map, maxVal };
+  }, [orderHeatmap]);
 
   const maxTrendVal = Math.max(1, ...trend.map((t) => t.revenue));
 
@@ -340,6 +354,49 @@ export const A9Reports: React.FC = () => {
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* RPT-06: Busy Hours Order Heatmap */}
+          <div className="admin-card p-5 space-y-3">
+            <h2 className="text-base font-semibold text-[#2a1d15]">
+              Jam Ramai Pesanan — Heatmap Jam × Hari (WITA)
+            </h2>
+            <div className="overflow-x-auto">
+              <div className="min-w-[640px] space-y-1.5">
+                <div className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-[10px] text-[#8a786b] tabular-nums">
+                  <span />
+                  {HEATMAP_HOURS.map((h) => (
+                    <span key={h} className="text-center">
+                      {String(h).padStart(2, '0')}
+                    </span>
+                  ))}
+                </div>
+                {DAY_LABELS.map((dayLabel, dayIdx) => (
+                  <div
+                    key={dayLabel}
+                    className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 items-center"
+                  >
+                    <span className="text-[11px] font-semibold text-[#6a5546]">{dayLabel}</span>
+                    {HEATMAP_HOURS.map((h) => {
+                      const cnt = orderHeatmapLookup.map.get(`${dayIdx}-${h}`) ?? 0;
+                      const intensity = cnt / orderHeatmapLookup.maxVal;
+                      const bg =
+                        cnt === 0
+                          ? 'rgba(42,29,21,0.06)'
+                          : `rgba(22, 59, 40, ${Math.max(0.22, Math.min(0.95, intensity))})`;
+                      return (
+                        <div
+                          key={h}
+                          title={`${dayLabel} ${String(h).padStart(2, '0')}:00 WITA · ${cnt} pesanan`}
+                          className="h-6 rounded-md transition-colors"
+                          style={{ backgroundColor: bg }}
+                        />
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

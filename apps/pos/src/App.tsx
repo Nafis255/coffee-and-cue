@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { calculateOrderTotals, type OrderType } from '@coffee-and-cue/shared';
+import { calculateOrderTotals, calculateSessionCharge, type OrderType } from '@coffee-and-cue/shared';
 import {
   ensureLocalSeed,
   getMeta,
@@ -8,7 +8,10 @@ import {
   type LocalMenuItem,
   type LocalOrder,
   type LocalPayment,
+  type LocalPlayTable,
+  type LocalRatePlan,
   type LocalShift,
+  type LocalTableSession,
   type LocalUser,
   type OutboxMutation,
 } from './lib/db.js';
@@ -31,13 +34,43 @@ import { K9SyncStatus } from './screens/K9SyncStatus.js';
 
 const TAX_CONFIG = {
   serviceChargeBps: 500,
-  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 1000 },
+  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 4000 },
 };
+
+function recomputeLocalOrderTotals(
+  items: LocalOrder['items'],
+  sessions: LocalTableSession[],
+  discount: number
+) {
+  const fnbLines = items
+    .filter((it) => it.status === 'active')
+    .map((it) => ({
+      id: it.id,
+      qty: it.qty,
+      unitPrice: it.unitPrice,
+      taxCategory: it.taxCategory,
+      status: 'active' as const,
+    }));
+  const sessionLines = sessions
+    .filter((s) => s.amount > 0)
+    .map((s) => ({
+      id: s.id,
+      qty: 1,
+      unitPrice: s.amount,
+      taxCategory: s.taxCategory,
+      status: 'active' as const,
+    }));
+  const allLines = [...sessionLines, ...fnbLines];
+  const rawSub = allLines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
+  return calculateOrderTotals(allLines, Math.min(discount, rawSub), TAX_CONFIG);
+}
 
 export function App() {
   const [ready, setReady] = useState(false);
   const [users, setUsers] = useState<LocalUser[]>([]);
   const [menus, setMenus] = useState<LocalMenuItem[]>([]);
+  const [playTables, setPlayTables] = useState<LocalPlayTable[]>([]);
+  const [ratePlans, setRatePlans] = useState<LocalRatePlan[]>([]);
   const [orders, setOrders] = useState<LocalOrder[]>([]);
   const [outbox, setOutbox] = useState<OutboxMutation[]>([]);
   const [activeUser, setActiveUser] = useState<LocalUser | null>(null);
@@ -52,18 +85,23 @@ export function App() {
   const [runningTablesCount, setRunningTablesCount] = useState(0);
 
   const refreshState = useCallback(async () => {
-    const [u, m, o, ob, openShift, savedTheme, savedOffline, savedToken] = await Promise.all([
-      posDb.users.toArray(),
-      posDb.menuItems.toArray(),
-      posDb.orders.toArray(),
-      posDb.outbox.toArray(),
-      posDb.shifts.filter((s) => s.closedAt === null).first(),
-      getMeta<'night' | 'day'>('theme', 'night'),
-      getMeta<boolean>('simulateOffline', false),
-      getMeta<string>('deviceToken', ''),
-    ]);
+    const [u, m, pt, rp, o, ob, openShift, savedTheme, savedOffline, savedToken] =
+      await Promise.all([
+        posDb.users.toArray(),
+        posDb.menuItems.toArray(),
+        posDb.playTables.toArray(),
+        posDb.ratePlans.toArray(),
+        posDb.orders.toArray(),
+        posDb.outbox.toArray(),
+        posDb.shifts.filter((s) => s.closedAt === null).first(),
+        getMeta<'night' | 'day'>('theme', 'night'),
+        getMeta<boolean>('simulateOffline', false),
+        getMeta<string>('deviceToken', ''),
+      ]);
     setUsers(u);
     setMenus(m);
+    setPlayTables(pt);
+    setRatePlans(rp);
     setOrders(o);
     setOutbox(ob);
     setActiveShift(openShift ?? null);
@@ -150,11 +188,17 @@ export function App() {
     discount: number;
     discountReason: string;
     proceedToPay: boolean;
+    approver?: LocalUser;
   }) => {
     if (!activeUser || !activeShift) return;
 
+    const prevItems = editingOrder?.items ?? [];
+    const prevByMenuId = new Map(
+      prevItems.filter((i) => i.status === 'active').map((i) => [i.menuItemId, i])
+    );
+
     const orderItems = data.lines.map((l) => ({
-      id: newUuid(),
+      id: prevByMenuId.get(l.menuItem.id)?.id ?? newUuid(),
       menuItemId: l.menuItem.id,
       name: l.menuItem.name,
       qty: l.qty,
@@ -163,17 +207,26 @@ export function App() {
       status: 'active' as const,
     }));
 
-    const totals = calculateOrderTotals(
-      orderItems.map((it) => ({
-        id: it.id,
-        qty: it.qty,
-        unitPrice: it.unitPrice,
-        taxCategory: it.taxCategory,
-        status: 'active',
-      })),
-      data.discount,
-      TAX_CONFIG
-    );
+    // Compute delta items for order.addItems when editing an existing order (e.g. adding F&B to billiard table)
+    const addedDeltaItems = editingOrder
+      ? data.lines
+          .map((l) => {
+            const prevQty = prevByMenuId.get(l.menuItem.id)?.qty ?? 0;
+            const diff = l.qty - prevQty;
+            return diff > 0
+              ? {
+                  id: newUuid(),
+                  menuItemId: l.menuItem.id,
+                  qty: diff,
+                  unitPrice: l.menuItem.price,
+                }
+              : null;
+          })
+          .filter((x): x is NonNullable<typeof x> => x !== null)
+      : [];
+
+    const existingSessions = editingOrder?.sessions ?? [];
+    const totals = recomputeLocalOrderTotals(orderItems, existingSessions, data.discount);
 
     const nowIso = new Date().toISOString();
     const orderId = editingOrder ? editingOrder.id : newUuid();
@@ -182,11 +235,12 @@ export function App() {
 
     const savedOrder: LocalOrder = {
       id: orderId,
-      shiftId: activeShift.id,
-      type: data.orderType,
+      shiftId: editingOrder?.shiftId ?? activeShift.id,
+      type: existingSessions.length > 0 ? 'table_play' : data.orderType,
       dineInTable: data.dineInTable || null,
       status: 'open',
       items: orderItems,
+      ...(existingSessions.length > 0 ? { sessions: existingSessions } : {}),
       subtotal: totals.subtotal,
       discount: totals.discount,
       discountReason: data.discountReason || null,
@@ -221,26 +275,22 @@ export function App() {
           })),
         },
       });
-    } else {
+    } else if (addedDeltaItems.length > 0) {
       await enqueueMutation({
         type: 'order.addItems',
         actor: activeUser,
         payload: {
           orderId,
-          items: orderItems.map((it) => ({
-            id: it.id,
-            menuItemId: it.menuItemId,
-            qty: it.qty,
-            unitPrice: it.unitPrice,
-          })),
+          items: addedDeltaItems,
         },
       });
     }
 
-    if (totals.discount > 0) {
+    if (totals.discount !== (editingOrder?.discount ?? 0) && totals.discount > 0) {
       await enqueueMutation({
         type: 'order.applyDiscount',
         actor: activeUser,
+        approver: data.approver,
         payload: {
           orderId,
           discount: totals.discount,
@@ -299,12 +349,211 @@ export function App() {
     return updated;
   };
 
-  const handleVoidOrder = async (orderId: string, reason: string) => {
+  const handleStartTable = async (table: LocalPlayTable) => {
+    if (!activeUser || !activeShift) throw new Error('Shift belum dibuka');
+    const busy = orders.some(
+      (o) => o.status === 'open' && (o.sessions ?? []).some((s) => s.tableId === table.id && s.endedAt === null)
+    );
+    if (busy) throw new Error(`Meja ${table.code} sedang digunakan`);
+
+    const orderId = newUuid();
+    const sessionId = newUuid();
+    const nowIso = new Date().toISOString();
+    const receiptToken = newUuid().replace(/-/g, '').slice(0, 12).toUpperCase();
+
+    const session: LocalTableSession = {
+      id: sessionId,
+      tableId: table.id,
+      tableCode: table.code,
+      taxCategory: table.taxCategory,
+      startedAt: nowIso,
+      endedAt: null,
+      amount: 0,
+      rateBreakdown: [],
+    };
+
+    const newOrder: LocalOrder = {
+      id: orderId,
+      shiftId: activeShift.id,
+      type: 'table_play',
+      dineInTable: table.code,
+      status: 'open',
+      items: [],
+      sessions: [session],
+      subtotal: 0,
+      discount: 0,
+      discountReason: null,
+      service: 0,
+      tax: 0,
+      total: 0,
+      taxBreakdown: [],
+      payments: [],
+      receiptToken,
+      createdAt: nowIso,
+      paidAt: null,
+      voidReason: null,
+    };
+
+    await posDb.orders.put(newOrder);
+    await enqueueMutation({
+      type: 'table.start',
+      actor: activeUser,
+      payload: {
+        sessionId,
+        tableId: table.id,
+        orderId,
+        shiftId: activeShift.id,
+        receiptToken,
+      },
+    });
+    await refreshState();
+    void runSync();
+  };
+
+  const handleMoveTable = async (fromTable: LocalPlayTable, toTable: LocalPlayTable) => {
+    if (!activeUser) throw new Error('Kasir belum aktif');
+    const ord = orders.find(
+      (o) => o.status === 'open' && (o.sessions ?? []).some((s) => s.tableId === fromTable.id && s.endedAt === null)
+    );
+    if (!ord || !ord.sessions) throw new Error('Sesi meja asal tidak ditemukan');
+    const running = ord.sessions.find((s) => s.tableId === fromTable.id && s.endedAt === null);
+    if (!running) throw new Error('Sesi meja sudah berakhir');
+
+    const now = new Date();
+    const startedAt = new Date(running.startedAt);
+    const safeEnd = now > startedAt ? now : new Date(startedAt.getTime() + 60_000);
+    const charge = calculateSessionCharge({
+      tableType: fromTable.type,
+      startedAt,
+      endedAt: safeEnd,
+      ratePlans,
+      openTime: '10:00',
+      closeTime: '02:00',
+      roundUpMinutes: 15,
+      minimumMinutes: 60,
+    });
+
+    const toSessionId = newUuid();
+    const updatedSessions: LocalTableSession[] = [
+      ...ord.sessions.map((s) =>
+        s.id === running.id
+          ? {
+              ...s,
+              endedAt: now.toISOString(),
+              billedMinutes: charge.billedMinutes,
+              amount: charge.totalAmount,
+              rateBreakdown: charge.rows.map((r) => ({
+                label: r.planName,
+                minutes: r.minutes,
+                amount: r.amount,
+              })),
+            }
+          : s
+      ),
+      {
+        id: toSessionId,
+        tableId: toTable.id,
+        tableCode: toTable.code,
+        taxCategory: toTable.taxCategory,
+        startedAt: now.toISOString(),
+        endedAt: null,
+        amount: 0,
+        rateBreakdown: [],
+      },
+    ];
+
+    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount);
+    const updatedOrder: LocalOrder = {
+      ...ord,
+      dineInTable: toTable.code,
+      sessions: updatedSessions,
+      ...totals,
+    };
+
+    await posDb.orders.put(updatedOrder);
+    await enqueueMutation({
+      type: 'table.move',
+      actor: activeUser,
+      payload: {
+        fromSessionId: running.id,
+        toSessionId,
+        toTableId: toTable.id,
+      },
+    });
+    await refreshState();
+    void runSync();
+  };
+
+  const handleEndTable = async (table: LocalPlayTable) => {
+    if (!activeUser) throw new Error('Kasir belum aktif');
+    const ord = orders.find(
+      (o) => o.status === 'open' && (o.sessions ?? []).some((s) => s.tableId === table.id && s.endedAt === null)
+    );
+    if (!ord || !ord.sessions) throw new Error('Sesi meja tidak ditemukan');
+    const running = ord.sessions.find((s) => s.tableId === table.id && s.endedAt === null);
+    if (!running) throw new Error('Sesi meja sudah berakhir');
+
+    const now = new Date();
+    const startedAt = new Date(running.startedAt);
+    const safeEnd = now > startedAt ? now : new Date(startedAt.getTime() + 60_000);
+    const charge = calculateSessionCharge({
+      tableType: table.type,
+      startedAt,
+      endedAt: safeEnd,
+      ratePlans,
+      openTime: '10:00',
+      closeTime: '02:00',
+      roundUpMinutes: 15,
+      minimumMinutes: 60,
+    });
+
+    const updatedSessions: LocalTableSession[] = ord.sessions.map((s) =>
+      s.id === running.id
+        ? {
+            ...s,
+            endedAt: now.toISOString(),
+            billedMinutes: charge.billedMinutes,
+            amount: charge.totalAmount,
+            rateBreakdown: charge.rows.map((r) => ({
+              label: r.planName,
+              minutes: r.minutes,
+              amount: r.amount,
+            })),
+          }
+        : s
+    );
+
+    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount);
+    const updatedOrder: LocalOrder = {
+      ...ord,
+      sessions: updatedSessions,
+      ...totals,
+    };
+
+    await posDb.orders.put(updatedOrder);
+    await enqueueMutation({
+      type: 'table.end',
+      actor: activeUser,
+      payload: {
+        sessionId: running.id,
+      },
+    });
+    await refreshState();
+    void runSync();
+    return {
+      order: updatedOrder,
+      billedMinutes: charge.billedMinutes,
+      amount: charge.totalAmount,
+    };
+  };
+
+  const handleVoidOrder = async (orderId: string, reason: string, approver?: LocalUser) => {
     if (!activeUser) return;
     await posDb.orders.update(orderId, { status: 'void', voidReason: reason });
     await enqueueMutation({
       type: 'order.void',
       actor: activeUser,
+      approver,
       payload: { orderId, reason },
     });
     await refreshState();
@@ -380,9 +629,7 @@ export function App() {
     );
   }
 
-  const openOrdersCount = orders.filter(
-    (o) => o.shiftId === activeShift.id && o.status === 'open'
-  ).length;
+  const openOrdersCount = orders.filter((o) => o.status === 'open').length;
   const pendingSyncCount = outbox.filter((m) => m.status === 'pending').length;
   const rejectedSyncCount = outbox.filter((m) => m.status === 'rejected').length;
 
@@ -416,6 +663,8 @@ export function App() {
           <K3PosHome
             key={editingOrder?.id ?? 'new'}
             menus={menus}
+            users={users}
+            activeUser={activeUser}
             theme={theme}
             editingOrder={editingOrder}
             onCancelEdit={() => setEditingOrder(null)}
@@ -424,12 +673,32 @@ export function App() {
         )}
 
         {screen === 'K4' && (
-          <K4TableMap theme={theme} onRunningCountChange={setRunningTablesCount} />
+          <K4TableMap
+            tables={playTables}
+            ratePlans={ratePlans}
+            orders={orders}
+            isOffline={simulateOffline}
+            theme={theme}
+            onRunningCountChange={setRunningTablesCount}
+            onStartTable={handleStartTable}
+            onMoveTable={handleMoveTable}
+            onEndTable={handleEndTable}
+            onAddFnbToOrder={(order) => {
+              setEditingOrder(order);
+              setScreen('K3');
+            }}
+            onPayOrder={(order) => {
+              setPayingOrder(order);
+              setScreen('K6');
+            }}
+            onRefreshSync={runSync}
+          />
         )}
 
         {screen === 'K6' && payingOrder && (
           <K6Payment
             order={payingOrder}
+            activeUser={activeUser}
             theme={theme}
             isOffline={simulateOffline}
             onBack={() => {
@@ -442,7 +711,10 @@ export function App() {
 
         {screen === 'K7' && (
           <K7OpenOrders
-            orders={orders.filter((o) => o.shiftId === activeShift.id)}
+            orders={orders.filter((o) => o.status === 'open' || o.shiftId === activeShift.id)}
+            activeUser={activeUser}
+            users={users}
+            isOffline={simulateOffline}
             theme={theme}
             onEditOrder={(order) => {
               setEditingOrder(order);

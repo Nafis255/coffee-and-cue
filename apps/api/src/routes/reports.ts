@@ -202,10 +202,16 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   app.get('/api/v1/reports/summary', async (c) => {
     await requirePerm(c.req.header('Authorization'), 'admin:reports');
     const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 1);
-    const prevTo = addDaysToKey(range.from, -1);
-    const prevFrom = addDaysToKey(prevTo, -(range.spanDays - 1));
+    // PRD RPT-01: Single operational day compares against same day last week (H-7);
+    // multi-day range compares against immediately preceding window of equal length.
+    const prevFrom =
+      range.spanDays === 1
+        ? addDaysToKey(range.from, -7)
+        : addDaysToKey(range.from, -range.spanDays);
+    const prevTo =
+      range.spanDays === 1 ? prevFrom : addDaysToKey(range.from, -1);
     const prevStart = operationalDayStart(prevFrom);
-    const prevEnd = range.startDate;
+    const prevEnd = operationalDayStart(addDaysToKey(prevTo, 1));
 
     const aggregateWindow = async (start: Date, end: Date) => {
       const windowOrders = await db
@@ -415,8 +421,20 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       }
     }
 
+    const orderHeatmapMap = new Map<
+      string,
+      { dayOfWeek: number; hour: number; orderCount: number; revenue: number }
+    >();
+
     for (const o of paidOrders) {
       const opDay = getOperationalDayKey(o.createdAt);
+      const { dayOfWeek, hour } = getWitaParts(o.createdAt);
+      const hmKey = `${dayOfWeek}-${hour}`;
+      const hmCell = orderHeatmapMap.get(hmKey) ?? { dayOfWeek, hour, orderCount: 0, revenue: 0 };
+      hmCell.orderCount += 1;
+      hmCell.revenue += o.total;
+      orderHeatmapMap.set(hmKey, hmCell);
+
       const bucketKey =
         granularity === 'day'
           ? opDay
@@ -455,10 +473,15 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       });
     }
 
+    const orderHeatmap = Array.from(orderHeatmapMap.values()).sort(
+      (a, b) => a.dayOfWeek - b.dayOfWeek || a.hour - b.hour
+    );
+
     return c.json({
       period: { from: range.from, to: range.to },
       granularity,
       series,
+      orderHeatmap,
     });
   });
 

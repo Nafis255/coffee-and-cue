@@ -1,6 +1,13 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { OrderType, PaymentMethod, TaxCategory, UserRole } from '@coffee-and-cue/shared';
-import type { TaxCategoryBreakdown } from '@coffee-and-cue/shared';
+import type {
+  DayType,
+  OrderType,
+  PaymentMethod,
+  TableType,
+  TaxCategory,
+  TaxCategoryBreakdown,
+  UserRole,
+} from '@coffee-and-cue/shared';
 
 export interface LocalMeta {
   key: string;
@@ -24,6 +31,36 @@ export interface LocalMenuItem {
   taxCategory: TaxCategory;
   active: boolean;
   image?: string;
+}
+
+export interface LocalPlayTable {
+  id: string;
+  code: string;
+  type: TableType;
+  taxCategory: TaxCategory;
+  active: boolean;
+}
+
+export interface LocalRatePlan {
+  id: string;
+  name: string;
+  tableType: TableType;
+  dayType: DayType;
+  startTime: string;
+  endTime: string;
+  pricePerHour: number;
+}
+
+export interface LocalTableSession {
+  id: string;
+  tableId: string;
+  tableCode: string;
+  taxCategory: TaxCategory;
+  startedAt: string;
+  endedAt: string | null;
+  billedMinutes?: number;
+  amount: number;
+  rateBreakdown: Array<{ label: string; minutes: number; amount: number }>;
 }
 
 export interface LocalShift {
@@ -64,6 +101,7 @@ export interface LocalOrder {
   dineInTable: string | null;
   status: 'open' | 'paid' | 'void';
   items: LocalOrderItem[];
+  sessions?: LocalTableSession[];
   subtotal: number;
   discount: number;
   discountReason: string | null;
@@ -87,6 +125,8 @@ export interface OutboxMutation {
   actorUserId: string;
   actorName: string;
   actorProof: string;
+  approverUserId?: string;
+  approverProof?: string;
   occurredAt: string;
   skewAtCreationMs: number;
   retryOf?: string;
@@ -101,16 +141,20 @@ class PosDatabase extends Dexie {
   meta!: EntityTable<LocalMeta, 'key'>;
   users!: EntityTable<LocalUser, 'id'>;
   menuItems!: EntityTable<LocalMenuItem, 'id'>;
+  playTables!: EntityTable<LocalPlayTable, 'id'>;
+  ratePlans!: EntityTable<LocalRatePlan, 'id'>;
   shifts!: EntityTable<LocalShift, 'id'>;
   orders!: EntityTable<LocalOrder, 'id'>;
   outbox!: EntityTable<OutboxMutation, 'mutationId'>;
 
   constructor() {
     super('CoffeeAndCuePOS');
-    this.version(1).stores({
+    this.version(2).stores({
       meta: 'key',
       users: 'id, role, active',
       menuItems: 'id, category, active',
+      playTables: 'id, code, active',
+      ratePlans: 'id, tableType, dayType',
       shifts: 'id, userId, openedAt, closedAt',
       orders: 'id, shiftId, status, createdAt',
       outbox: 'mutationId, seq, status, type, createdAt',
@@ -120,46 +164,81 @@ class PosDatabase extends Dexie {
 
 export const posDb = new PosDatabase();
 
+// Deterministic UUIDs aligned 1:1 with packages/db/src/seed.ts so offline POS syncs out-of-the-box
 const DEFAULT_USERS: LocalUser[] = [
   {
-    id: '11111111-1111-4111-8111-111111111101',
-    name: 'Rina Kasir',
+    id: '00000001-0000-4000-8000-000000000003',
+    name: 'Sari Dewi',
     role: 'cashier',
-    pin: '123456',
+    pin: '3344',
     pinProofKey: 'demo-kasir-proof-key',
     active: true,
   },
   {
-    id: '11111111-1111-4111-8111-111111111102',
-    name: 'Dimas Manajer',
+    id: '00000001-0000-4000-8000-000000000004',
+    name: 'Fikri Nugroho',
+    role: 'cashier',
+    pin: '4455',
+    pinProofKey: 'demo-kasir2-proof-key',
+    active: true,
+  },
+  {
+    id: '00000001-0000-4000-8000-000000000002',
+    name: 'Rina Kusuma',
     role: 'manager',
-    pin: '222222',
+    pin: '2233',
     pinProofKey: 'demo-manajer-proof-key',
     active: true,
   },
   {
-    id: '11111111-1111-4111-8111-111111111103',
-    name: 'Nafis Owner',
+    id: '00000001-0000-4000-8000-000000000001',
+    name: 'Andi Pratama',
     role: 'owner',
-    pin: '111111',
+    pin: '1122',
     pinProofKey: 'demo-owner-proof-key',
     active: true,
   },
 ];
 
 const DEFAULT_MENUS: LocalMenuItem[] = [
-  { id: '22222222-2222-4222-8222-222222222201', category: 'Kopi Signature', name: 'Velvet Palm Espresso Latte', price: 28000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-iced-palm-latte.jpg' },
-  { id: '22222222-2222-4222-8222-222222222202', category: 'Kopi Signature', name: 'Artisan Caffè Latte', price: 32000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-hot-rosetta-latte.jpg' },
-  { id: '22222222-2222-4222-8222-222222222203', category: 'Kopi Signature', name: 'Cold Brew Citrus Tonic', price: 34000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
-  { id: '22222222-2222-4222-8222-222222222204', category: 'Kopi Signature', name: 'Iced Toraja Americano', price: 24000, taxCategory: 'fnb', active: true, image: '/images/espresso-extraction.jpg' },
-  { id: '22222222-2222-4222-8222-222222222205', category: 'Non-Kopi', name: 'Ceremonial Matcha Oat', price: 36000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-matcha-cloud.jpg' },
-  { id: '22222222-2222-4222-8222-222222222206', category: 'Non-Kopi', name: 'Spiced Lychee Jasmine', price: 26000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
-  { id: '22222222-2222-4222-8222-222222222207', category: 'Non-Kopi', name: 'Belgian Dark Hazelnut', price: 32000, taxCategory: 'fnb', active: true, image: '/images/drink-velvet-latte.jpg' },
-  { id: '22222222-2222-4222-8222-222222222208', category: 'Makanan', name: 'Nasi Goreng Cue Spesial', price: 42000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
-  { id: '22222222-2222-4222-8222-222222222209', category: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 46000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
-  { id: '22222222-2222-4222-8222-222222222210', category: 'Cemilan', name: 'Classic Espresso Tiramisu', price: 38000, taxCategory: 'fnb', active: true, image: '/images/food-tiramisu.jpg' },
-  { id: '22222222-2222-4222-8222-222222222211', category: 'Cemilan', name: 'Truffle Parmesan Fries', price: 28000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
-  { id: '22222222-2222-4222-8222-222222222212', category: 'Cemilan', name: 'Lounge Billiard Platter', price: 54000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '00000004-0000-4000-8000-000000000001', category: 'Kopi Signature', name: 'Velvet Palm Espresso Latte', price: 28000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-iced-palm-latte.jpg' },
+  { id: '00000004-0000-4000-8000-000000000002', category: 'Kopi Signature', name: 'Artisan Rosetta Caffe Latte', price: 30000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-hot-rosetta-latte.jpg' },
+  { id: '00000004-0000-4000-8000-000000000003', category: 'Kopi Signature', name: 'Cold Brew Citrus Tonic', price: 32000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
+  { id: '00000004-0000-4000-8000-000000000004', category: 'Kopi Signature', name: 'Double Espresso Toraja', price: 22000, taxCategory: 'fnb', active: true, image: '/images/espresso-extraction.jpg' },
+  { id: '00000004-0000-4000-8000-000000000005', category: 'Non-Kopi', name: 'Ceremonial Uji Matcha Oat', price: 37000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-matcha-cloud.jpg' },
+  { id: '00000004-0000-4000-8000-000000000006', category: 'Non-Kopi', name: 'Dark Signature Chocolate', price: 34000, taxCategory: 'fnb', active: true, image: '/images/drink-velvet-latte.jpg' },
+  { id: '00000004-0000-4000-8000-000000000007', category: 'Non-Kopi', name: 'Iced Earl Grey Citrus', price: 26000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
+  { id: '00000004-0000-4000-8000-000000000008', category: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 48000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '00000004-0000-4000-8000-000000000009', category: 'Makanan', name: 'Truffle Brioche Toast', price: 42000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '00000004-0000-4000-8000-00000000000a', category: 'Cemilan', name: 'Classic Espresso Tiramisu', price: 38000, taxCategory: 'fnb', active: true, image: '/images/food-tiramisu.jpg' },
+  { id: '00000004-0000-4000-8000-00000000000b', category: 'Cemilan', name: 'Truffle Parmesan Fries', price: 28000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '00000004-0000-4000-8000-00000000000c', category: 'Cemilan', name: 'Lounge Billiard Platter', price: 54000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+];
+
+const DEFAULT_TABLES: LocalPlayTable[] = [
+  ...['B1', 'B2', 'B3', 'B4', 'B5', 'B6'].map((code, i) => ({
+    id: `00000006-0000-4000-8000-00000000000${i + 1}`,
+    code,
+    type: 'regular' as const,
+    taxCategory: 'hiburan' as const,
+    active: true,
+  })),
+  ...['VIP-1', 'VIP-2'].map((code, i) => ({
+    id: `00000006-0000-4000-8000-00000000000${7 + i}`,
+    code,
+    type: 'vip' as const,
+    taxCategory: 'hiburan' as const,
+    active: true,
+  })),
+];
+
+const DEFAULT_RATE_PLANS: LocalRatePlan[] = [
+  { id: '00000007-0000-4000-8000-000000000001', name: 'Reguler Siang Hari Kerja', tableType: 'regular', dayType: 'weekday', startTime: '10:00', endTime: '18:00', pricePerHour: 45000 },
+  { id: '00000007-0000-4000-8000-000000000002', name: 'Reguler Malam Hari Kerja', tableType: 'regular', dayType: 'weekday', startTime: '18:00', endTime: '02:00', pricePerHour: 60000 },
+  { id: '00000007-0000-4000-8000-000000000003', name: 'Reguler Siang Akhir Pekan', tableType: 'regular', dayType: 'weekend', startTime: '10:00', endTime: '18:00', pricePerHour: 55000 },
+  { id: '00000007-0000-4000-8000-000000000004', name: 'Reguler Malam Akhir Pekan', tableType: 'regular', dayType: 'weekend', startTime: '18:00', endTime: '02:00', pricePerHour: 65000 },
+  { id: '00000007-0000-4000-8000-000000000005', name: 'VIP Hari Kerja', tableType: 'vip', dayType: 'weekday', startTime: '10:00', endTime: '02:00', pricePerHour: 85000 },
+  { id: '00000007-0000-4000-8000-000000000006', name: 'VIP Akhir Pekan', tableType: 'vip', dayType: 'weekend', startTime: '10:00', endTime: '02:00', pricePerHour: 95000 },
 ];
 
 export async function getMeta<T>(key: string, fallback: T): Promise<T> {
@@ -171,14 +250,70 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
   await posDb.meta.put({ key, value });
 }
 
+// PRD POS-01 & TDD §6.3: 5 failed PIN attempts -> 5-minute offline lockout per user on device
+const PIN_MAX_FAILS = 5;
+const PIN_LOCK_MS = 5 * 60 * 1000;
+
+interface PinLockState {
+  fails: number;
+  lockedUntilMs: number;
+}
+
+export async function checkPinLockout(
+  userId: string,
+  nowMs = Date.now()
+): Promise<{ locked: boolean; remainingSeconds: number; fails: number }> {
+  const rec = await getMeta<PinLockState>(`pinLock:${userId}`, { fails: 0, lockedUntilMs: 0 });
+  if (rec.lockedUntilMs > nowMs) {
+    return {
+      locked: true,
+      remainingSeconds: Math.ceil((rec.lockedUntilMs - nowMs) / 1000),
+      fails: rec.fails,
+    };
+  }
+  return { locked: false, remainingSeconds: 0, fails: rec.fails };
+}
+
+export async function recordPinAttempt(
+  userId: string,
+  success: boolean,
+  nowMs = Date.now()
+): Promise<{ locked: boolean; remainingSeconds: number; fails: number }> {
+  const key = `pinLock:${userId}`;
+  if (success) {
+    await setMeta(key, { fails: 0, lockedUntilMs: 0 });
+    return { locked: false, remainingSeconds: 0, fails: 0 };
+  }
+  const prev = await getMeta<PinLockState>(key, { fails: 0, lockedUntilMs: 0 });
+  const baseFails = prev.lockedUntilMs > 0 && prev.lockedUntilMs <= nowMs ? 0 : prev.fails;
+  const fails = baseFails + 1;
+  const lockedUntilMs = fails >= PIN_MAX_FAILS ? nowMs + PIN_LOCK_MS : 0;
+  await setMeta(key, { fails, lockedUntilMs });
+  return {
+    locked: lockedUntilMs > nowMs,
+    remainingSeconds: lockedUntilMs > nowMs ? Math.ceil((lockedUntilMs - nowMs) / 1000) : 0,
+    fails,
+  };
+}
+
 export async function ensureLocalSeed(): Promise<void> {
-  const userCount = await posDb.users.count();
-  if (userCount === 0) {
+  const existingUsers = await posDb.users.toArray();
+  const hasLegacyIds = existingUsers.some((u) => u.id.startsWith('11111111-'));
+  if (existingUsers.length === 0 || hasLegacyIds) {
+    if (hasLegacyIds) await posDb.users.clear();
     await posDb.users.bulkPut(DEFAULT_USERS);
   }
   const existingMenus = await posDb.menuItems.toArray();
-  if (existingMenus.length === 0 || existingMenus.some((m) => !m.image)) {
+  const hasLegacyMenus = existingMenus.some((m) => m.id.startsWith('22222222-'));
+  if (existingMenus.length === 0 || hasLegacyMenus || existingMenus.some((m) => !m.image)) {
+    if (hasLegacyMenus) await posDb.menuItems.clear();
     await posDb.menuItems.bulkPut(DEFAULT_MENUS);
+  }
+  if ((await posDb.playTables.count()) === 0) {
+    await posDb.playTables.bulkPut(DEFAULT_TABLES);
+  }
+  if ((await posDb.ratePlans.count()) === 0) {
+    await posDb.ratePlans.bulkPut(DEFAULT_RATE_PLANS);
   }
   const existingSeq = await posDb.meta.get('lastSeq');
   if (!existingSeq) {
@@ -186,9 +321,15 @@ export async function ensureLocalSeed(): Promise<void> {
       { key: 'lastSeq', value: 0 },
       { key: 'pullCursor', value: 0 },
       { key: 'skewMs', value: 0 },
-      { key: 'deviceName', value: 'POS Kasir Utama (Pettarani)' },
+      { key: 'deviceToken', value: 'cc-demo-device-token-01' },
+      { key: 'deviceName', value: 'Tab Kasir #01' },
       { key: 'theme', value: 'night' },
       { key: 'simulateOffline', value: false },
     ]);
+  } else {
+    const curToken = await getMeta<string>('deviceToken', '');
+    if (!curToken) {
+      await setMeta('deviceToken', 'cc-demo-device-token-01');
+    }
   }
 }

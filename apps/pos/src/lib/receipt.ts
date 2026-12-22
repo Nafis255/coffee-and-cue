@@ -1,85 +1,150 @@
-import type { LocalOrder } from './db.js';
-import { formatRp } from './sync.js';
+import {
+  formatOrderCode,
+  NetworkPrinter,
+  QzTrayPrinter,
+  renderReceiptEscPos,
+  renderReceiptHtml,
+  type ReceiptModel,
+  type ReceiptPaperWidth,
+  type ThermalPrinterAdapter,
+} from '@coffee-and-cue/shared';
+import { posDb, type LocalOrder, type LocalUser } from './db.js';
+import { enqueueMutation, flushOutbox } from './sync.js';
 
-export function printThermalReceipt(order: LocalOrder, width: '80mm' | '58mm' = '80mm'): void {
-  const win = window.open('', '_blank', 'width=420,height=720');
-  if (!win) return;
+function resolvePublicWebOrigin(): string {
+  const envUrl = (import.meta.env.VITE_PUBLIC_WEB_URL as string | undefined)?.trim();
+  if (envUrl) return envUrl.replace(/\/$/, '');
+  if (typeof window === 'undefined') return 'https://coffeecue.id';
+  if (window.location.port === '5176') {
+    return `${window.location.protocol}//${window.location.hostname}:5177`;
+  }
+  return window.location.origin;
+}
 
-  const activeItems = order.items.filter((i) => i.status === 'active');
-  const receiptUrl = `${window.location.origin}/r/${order.receiptToken}`;
-  const paidDate = new Date(order.paidAt ?? order.createdAt).toLocaleString('id-ID', {
-    dateStyle: 'medium',
-    timeStyle: 'short',
+export async function buildPosReceiptModel(
+  order: LocalOrder,
+  opts?: {
+    cashierName?: string;
+    forceOfflineBadge?: boolean;
+    isReprint?: boolean;
+  }
+): Promise<ReceiptModel> {
+  const pendingMutations = await posDb.outbox
+    .where('status')
+    .equals('pending')
+    .toArray()
+    .catch(() => []);
+
+  const hasUnsyncedForOrder = pendingMutations.some(
+    (m) => (m.payload as { orderId?: string })?.orderId === order.id
+  );
+  const isOfflineUnsynced =
+    Boolean(opts?.forceOfflineBadge) ||
+    hasUnsyncedForOrder ||
+    (typeof navigator !== 'undefined' && !navigator.onLine);
+
+  const cashTendered = order.payments
+    .filter((p) => p.method === 'cash')
+    .reduce((s, p) => s + (p.tendered ?? p.amount), 0);
+  const cashApplied = order.payments
+    .filter((p) => p.method === 'cash')
+    .reduce((s, p) => s + p.amount, 0);
+
+  return {
+    storeName: 'Coffee & Cue Makassar',
+    storeAddress: 'Jl. Penghibur No. 48, Losari, Makassar',
+    orderId: order.id,
+    orderCode: formatOrderCode(order.id),
+    receiptToken: order.receiptToken,
+    receiptUrl: `${resolvePublicWebOrigin()}/r/${encodeURIComponent(order.receiptToken)}`,
+    orderType: order.type,
+    dineInTable: order.dineInTable,
+    cashierName: opts?.cashierName,
+    timestampIso: order.paidAt ?? order.createdAt,
+    sessions: (order.sessions ?? []).map((s) => ({
+      tableCode: s.tableCode,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      billedMinutes: s.billedMinutes,
+      amount: s.amount,
+      rateBreakdown: s.rateBreakdown,
+    })),
+    items: order.items.map((it) => ({
+      name: it.name,
+      qty: it.qty,
+      unitPrice: it.unitPrice,
+      lineTotal: it.qty * it.unitPrice,
+      status: it.status,
+      voidReason: it.voidReason,
+    })),
+    subtotal: order.subtotal,
+    discount: order.discount,
+    discountReason: order.discountReason,
+    service: order.service,
+    tax: order.tax,
+    total: order.total,
+    taxBreakdown: order.taxBreakdown,
+    payments: order.payments.map((pm) => ({
+      method: pm.method,
+      amount: pm.amount,
+      tendered: pm.tendered,
+      reference: pm.reference,
+    })),
+    changeAmount: Math.max(0, cashTendered - cashApplied),
+    isOfflineUnsynced,
+    isReprint: opts?.isReprint,
+  };
+}
+
+export class ScreenPreviewPrinter implements ThermalPrinterAdapter {
+  readonly name = 'ScreenPreview' as const;
+
+  async print(model: ReceiptModel, width: ReceiptPaperWidth = '80mm'): Promise<void> {
+    if (typeof window === 'undefined') return;
+    const win = window.open('', '_blank', 'width=430,height=740');
+    if (!win) return;
+    const html = renderReceiptHtml(model, width).replace(
+      '</body>',
+      '<script>window.onload = () => { window.print(); };</script></body>'
+    );
+    win.document.write(html);
+    win.document.close();
+  }
+}
+
+export { QzTrayPrinter, NetworkPrinter, renderReceiptEscPos, renderReceiptHtml };
+
+export async function printThermalReceipt(
+  order: LocalOrder,
+  width: ReceiptPaperWidth = '80mm',
+  opts?: {
+    cashier?: LocalUser | null;
+    isOffline?: boolean;
+    isReprint?: boolean;
+    adapter?: ThermalPrinterAdapter;
+  }
+): Promise<ReceiptModel> {
+  const model = await buildPosReceiptModel(order, {
+    cashierName: opts?.cashier?.name,
+    forceOfflineBadge: opts?.isOffline,
+    isReprint: opts?.isReprint,
   });
 
-  const rowsHtml = activeItems
-    .map(
-      (it) => `
-      <div class="row">
-        <div class="name">${it.name}</div>
-        <div class="meta"><span>${it.qty} x ${formatRp(it.unitPrice)}</span><span>${formatRp(it.qty * it.unitPrice)}</span></div>
-      </div>`
-    )
-    .join('');
+  const adapter = opts?.adapter ?? new ScreenPreviewPrinter();
+  await adapter.print(model, width);
 
-  const paymentsHtml = order.payments
-    .map(
-      (pm) =>
-        `<div class="line"><span>Bayar (${pm.method.toUpperCase()})</span><span>${formatRp(pm.amount)}</span></div>`
-    )
-    .join('');
+  if (opts?.isReprint && opts?.cashier) {
+    await enqueueMutation({
+      type: 'receipt.reprint',
+      actor: opts.cashier,
+      payload: {
+        orderId: order.id,
+        width,
+        reason: 'Cetak ulang struk kasir',
+      },
+    });
+    void flushOutbox();
+  }
 
-  win.document.write(`<!doctype html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8" />
-  <title>Struk ${order.receiptToken}</title>
-  <style>
-    @page { size: ${width} auto; margin: 4mm; }
-    body {
-      width: ${width};
-      margin: 0 auto;
-      padding: 8px;
-      font-family: 'Courier New', monospace;
-      font-size: ${width === '58mm' ? '11px' : '12px'};
-      color: #111;
-    }
-    .center { text-align: center; }
-    .bold { font-weight: 700; }
-    .hr { border-top: 1px dashed #333; margin: 8px 0; }
-    .row { margin-bottom: 5px; }
-    .meta, .line { display: flex; justify-content: space-between; gap: 8px; }
-    .total { font-size: 14px; font-weight: 700; margin-top: 4px; }
-    .small { font-size: 10px; color: #444; word-break: break-all; }
-  </style>
-</head>
-<body>
-  <div class="center">
-    <div class="bold" style="font-size:15px;">COFFEE &amp; CUE MAKASSAR</div>
-    <div>Jl. Pettarani No. 88, Makassar</div>
-    <div>${paidDate}</div>
-    <div>Token: ${order.receiptToken}</div>
-  </div>
-  <div class="hr"></div>
-  <div>Tipe: ${order.type === 'dine_in' ? `Dine-In${order.dineInTable ? ` (${order.dineInTable})` : ''}` : 'Takeaway'}</div>
-  <div class="hr"></div>
-  ${rowsHtml}
-  <div class="hr"></div>
-  <div class="line"><span>Subtotal</span><span>${formatRp(order.subtotal)}</span></div>
-  ${order.discount > 0 ? `<div class="line"><span>Diskon</span><span>-${formatRp(order.discount)}</span></div>` : ''}
-  <div class="line"><span>Service (5%)</span><span>${formatRp(order.service)}</span></div>
-  <div class="line"><span>PBJT (10%)</span><span>${formatRp(order.tax)}</span></div>
-  <div class="line total"><span>TOTAL</span><span>${formatRp(order.total)}</span></div>
-  <div class="hr"></div>
-  ${paymentsHtml}
-  <div class="hr"></div>
-  <div class="center small">
-    <div>Struk Digital:</div>
-    <div>${receiptUrl}</div>
-    <div style="margin-top:6px;">Terima kasih telah berkunjung!</div>
-  </div>
-  <script>window.onload = () => { window.print(); };</script>
-</body>
-</html>`);
-  win.document.close();
+  return model;
 }

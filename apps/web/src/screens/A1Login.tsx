@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ArrowRight, ShieldCheck, UserCog } from 'lucide-react';
+import React, { useState } from 'react';
+import { ArrowRight, KeyRound, Mail, ShieldCheck, UserCog } from 'lucide-react';
 import { api, saveSession, type AuthUser } from '../lib/api.js';
 
 interface A1LoginProps {
@@ -7,8 +7,26 @@ interface A1LoginProps {
 }
 
 export function A1Login({ onLoginSuccess }: A1LoginProps) {
+  const [email, setEmail] = useState('andi@coffeecue.id');
+  const [password, setPassword] = useState('CoffeeCue2026!');
+  const [submittingForm, setSubmittingForm] = useState(false);
   const [loadingRole, setLoadingRole] = useState<'owner' | 'manager' | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmittingForm(true);
+    try {
+      const res = await api.passwordLogin(email.trim(), password);
+      saveSession(res.token, res.user);
+      onLoginSuccess(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal masuk dengan email dan kata sandi');
+    } finally {
+      setSubmittingForm(false);
+    }
+  };
 
   const handleDemoLogin = async (role: 'owner' | 'manager') => {
     setError(null);
@@ -23,6 +41,8 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
       setLoadingRole(null);
     }
   };
+
+  const isBusy = submittingForm || loadingRole !== null;
 
   return (
     <div className="admin-stage min-h-screen flex items-center justify-center p-4 sm:p-8">
@@ -53,23 +73,24 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
               outlet Anda
             </h1>
             <p className="mt-3 text-xs text-[#faecdc]/70 leading-relaxed">
-              Terhubung langsung ke API Coffee &amp; Cue (`apps/api`) dengan otorisasi berbasis peran
-              (RBAC) dan sinkronisasi otomatis ke perangkat kasir POS.
+              Masuk menggunakan email dan kata sandi (sesi aman 12 jam, cookie HttpOnly + HMAC) atau
+              gunakan pintasan peran demo di bawah.
             </p>
           </div>
 
           <div className="relative z-10 mt-6 flex items-center gap-2 text-[11px] text-[#e3bd8f]/80">
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>Sesi aman bertanda tangan HMAC-SHA256</span>
+            <span>Kunci otomatis 5 menit setelah 5x salah kata sandi</span>
           </div>
         </div>
 
-        {/* Right Role Selector */}
+        {/* Right Form + Quick Demo Selector */}
         <div className="md:col-span-7 flex flex-col justify-center space-y-4">
           <div>
             <h2 className="font-display text-3xl font-semibold text-[#2a1d15]">Masuk Pengelola</h2>
             <p className="text-xs text-[#8a786b] mt-1">
-              Pilih peran untuk masuk ke workspace produksi (`apps/api` + database PGlite/PostgreSQL).
+              Akun bawaan: <span className="font-mono text-[#2a1d15]">andi@coffeecue.id</span> atau{' '}
+              <span className="font-mono text-[#2a1d15]">rina@coffeecue.id</span>
             </p>
           </div>
 
@@ -79,49 +100,90 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
             </div>
           )}
 
-          <div className="space-y-3">
+          <form onSubmit={handlePasswordSubmit} className="admin-card p-4 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label className="block text-xs font-semibold text-[#2a1d15]">
+                Email
+                <div className="relative mt-1">
+                  <Mail className="w-3.5 h-3.5 text-[#8a786b] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="andi@coffeecue.id"
+                    className="w-full rounded-xl bg-white border border-[#2a1d15]/15 pl-8 pr-3 py-2 text-xs font-normal text-[#2a1d15]"
+                  />
+                </div>
+              </label>
+              <label className="block text-xs font-semibold text-[#2a1d15]">
+                Kata Sandi
+                <div className="relative mt-1">
+                  <KeyRound className="w-3.5 h-3.5 text-[#8a786b] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full rounded-xl bg-white border border-[#2a1d15]/15 pl-8 pr-3 py-2 text-xs font-normal text-[#2a1d15]"
+                  />
+                </div>
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={isBusy}
+              className="w-full min-h-[40px] rounded-full text-xs font-semibold text-[#fbf1e6] bg-[#2e1f17] hover:bg-[#432d21] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <span>{submittingForm ? 'Memverifikasi...' : 'Masuk dengan Email & Kata Sandi'}</span>
+              <ArrowRight className="w-3.5 h-3.5 text-[#e3bd8f]" />
+            </button>
+          </form>
+
+          <div className="text-[11px] uppercase tracking-[0.12em] text-[#8a786b] font-semibold pt-1">
+            Pintasan Demo Satu Klik
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
-              disabled={loadingRole !== null}
-              onClick={() => handleDemoLogin('owner')}
-              className="admin-card admin-card-hov w-full p-5 text-left flex items-center justify-between gap-4 disabled:opacity-50 cursor-pointer"
+              disabled={isBusy}
+              onClick={() => void handleDemoLogin('owner')}
+              className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
             >
-              <div className="flex items-start gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#3a2619] text-[#f0cfa6] grid place-items-center shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#3a2619] text-[#f0cfa6] grid place-items-center shrink-0">
+                  <ShieldCheck className="w-4 h-4" />
                 </div>
-                <div>
-                  <div className="font-semibold text-sm text-[#2a1d15]">
-                    Masuk sebagai Pemilik (Owner)
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs text-[#2a1d15] truncate">
+                    Pemilik (Owner)
                   </div>
-                  <div className="text-xs text-[#8a786b] mt-0.5">
-                    Akses penuh: Menu, Resep &amp; HPP, Stok, Pembelian, Opname, Pengguna &amp; Pengaturan, Perangkat Kasir.
-                  </div>
+                  <div className="text-[11px] text-[#8a786b] truncate">Andi Pratama</div>
                 </div>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#a0673f] shrink-0" />
+              <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
             </button>
 
             <button
               type="button"
-              disabled={loadingRole !== null}
-              onClick={() => handleDemoLogin('manager')}
-              className="admin-card admin-card-hov w-full p-5 text-left flex items-center justify-between gap-4 disabled:opacity-50 cursor-pointer"
+              disabled={isBusy}
+              onClick={() => void handleDemoLogin('manager')}
+              className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
             >
-              <div className="flex items-start gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-[#D9A66C]/25 text-[#7a4a2b] grid place-items-center shrink-0">
-                  <UserCog className="w-5 h-5" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#D9A66C]/25 text-[#7a4a2b] grid place-items-center shrink-0">
+                  <UserCog className="w-4 h-4" />
                 </div>
-                <div>
-                  <div className="font-semibold text-sm text-[#2a1d15]">
-                    Masuk sebagai Manajer Outlet
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs text-[#2a1d15] truncate">
+                    Manajer Outlet
                   </div>
-                  <div className="text-xs text-[#8a786b] mt-0.5">
-                    Kelola Menu, Resep &amp; HPP, Stok, Pembelian, Opname, dan Perangkat Kasir (tanpa ubah Pengguna/Pengaturan).
-                  </div>
+                  <div className="text-[11px] text-[#8a786b] truncate">Rina Kusuma</div>
                 </div>
               </div>
-              <ArrowRight className="w-4 h-4 text-[#a0673f] shrink-0" />
+              <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
             </button>
           </div>
         </div>

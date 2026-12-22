@@ -4,6 +4,7 @@ import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
 import {
+  activityLogs,
   devices,
   orderItems,
   orders,
@@ -15,7 +16,7 @@ import {
 } from '@coffee-and-cue/db';
 import { can } from '@coffee-and-cue/shared';
 import { ApiError, formatErrorBody } from './errors.js';
-import { hashToken, signSessionToken, verifySessionToken } from './crypto.js';
+import { hashToken, signSessionToken, verifyActorProof, verifySessionToken } from './crypto.js';
 import {
   handleSyncPull,
   handleSyncPush,
@@ -67,8 +68,35 @@ const demoAuthSchema = z.object({
 
 const pinAuthSchema = z.object({
   userId: z.string().uuid(),
-  pin: z.string().min(4).max(8),
+  pin: z.string().regex(/^\d{4,6}$/, 'PIN harus 4 sampai 6 digit angka'),
 });
+
+const loginAuthSchema = z.object({
+  email: z.string().trim().email(),
+  password: z.string().min(6).max(128),
+});
+
+const discardDeviceSchema = z.object({
+  discardedCount: z.number().int().min(0),
+  approverUserId: z.string().uuid(),
+  approverProof: z.string().min(1),
+});
+
+const MAX_AUTH_FAILS = 5;
+const LOCKOUT_MS = 5 * 60 * 1000;
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_ADMIN_PASS_HASH = hashToken('cc-admin-pass:CoffeeCue2026!');
+
+function extractSessionCookie(cookieHeader: string | undefined): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const [rawName, ...rest] = part.trim().split('=');
+    if (rawName === 'cc_session' && rest.length > 0) {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return undefined;
+}
 
 export function createApp(options: CreateAppOptions) {
   const db = options.db;
@@ -80,9 +108,47 @@ export function createApp(options: CreateAppOptions) {
 
   const app = new Hono();
 
+  const authAttempts = new Map<string, { fails: number; lockedUntilMs: number }>();
+
+  function assertNotLocked(lockKey: string, nowMs: number) {
+    const rec = authAttempts.get(lockKey);
+    if (rec && rec.lockedUntilMs > nowMs) {
+      const retryAfterSeconds = Math.ceil((rec.lockedUntilMs - nowMs) / 1000);
+      throw new ApiError(
+        'RATE_LIMITED',
+        429,
+        `Terlalu banyak percobaan gagal. Coba lagi dalam ${Math.ceil(retryAfterSeconds / 60)} menit.`,
+        { retryAfterSeconds }
+      );
+    }
+  }
+
+  function recordAuthFailure(lockKey: string, nowMs: number) {
+    const prev = authAttempts.get(lockKey);
+    const activeFails = prev && prev.lockedUntilMs <= nowMs && prev.fails >= MAX_AUTH_FAILS ? 0 : (prev?.fails ?? 0);
+    const fails = activeFails + 1;
+    const lockedUntilMs = fails >= MAX_AUTH_FAILS ? nowMs + LOCKOUT_MS : 0;
+    authAttempts.set(lockKey, { fails, lockedUntilMs });
+    if (lockedUntilMs > nowMs) {
+      throw new ApiError(
+        'RATE_LIMITED',
+        429,
+        '5 kali percobaan gagal. Akun dikunci selama 5 menit.',
+        { retryAfterSeconds: LOCKOUT_MS / 1000 }
+      );
+    }
+  }
+
+  function clearAuthFailures(lockKey: string) {
+    authAttempts.delete(lockKey);
+  }
+
+  let currentRequestCookie: string | undefined;
+
   app.use('*', cors());
 
   app.use('*', async (c, next) => {
+    currentRequestCookie = c.req.header('Cookie');
     const requestId = c.req.header('X-Request-Id') ?? randomUUID();
     const started = Date.now();
     await next();
@@ -122,10 +188,13 @@ export function createApp(options: CreateAppOptions) {
   });
 
   async function requireAdminAuth(authHeader: string | undefined) {
-    if (!authHeader?.startsWith('Bearer ')) {
+    const cookieToken = extractSessionCookie(currentRequestCookie);
+    const token = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : cookieToken;
+    if (!token) {
       throw new ApiError('UNAUTHENTICATED', 401, 'Token autentikasi diperlukan');
     }
-    const token = authHeader.slice('Bearer '.length).trim();
     const session = verifySessionToken(sessionSecret, token, getNow().getTime());
     if (!session) {
       throw new ApiError('UNAUTHENTICATED', 401, 'Sesi tidak valid atau kedaluwarsa');
@@ -187,12 +256,16 @@ export function createApp(options: CreateAppOptions) {
     if (!user) {
       throw new ApiError('NOT_FOUND', 404, `Pengguna demo untuk peran ${body.role} tidak ditemukan`);
     }
-    const exp = getNow().getTime() + 24 * 60 * 60 * 1000;
+    const exp = getNow().getTime() + SESSION_TTL_MS;
     const token = signSessionToken(sessionSecret, {
       userId: user.id,
       role: user.role,
       exp,
     });
+    c.header(
+      'Set-Cookie',
+      `cc_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`
+    );
     return c.json({
       token,
       expiresAt: new Date(exp).toISOString(),
@@ -205,10 +278,78 @@ export function createApp(options: CreateAppOptions) {
     });
   });
 
+  app.post('/api/v1/auth/login', async (c) => {
+    const body = loginAuthSchema.parse(await c.req.json());
+    const emailNorm = body.email.toLowerCase();
+    const nowMs = getNow().getTime();
+    const lockKey = `login:${emailNorm}`;
+    assertNotLocked(lockKey, nowMs);
+
+    const allUsers = await db.select().from(users);
+    const user = allUsers.find((u) => u.email?.toLowerCase() === emailNorm);
+    if (!user) {
+      recordAuthFailure(lockKey, nowMs);
+      throw new ApiError('UNAUTHENTICATED', 401, 'Email atau kata sandi tidak valid');
+    }
+    if (!user.active) {
+      throw new ApiError('USER_INACTIVE', 403, 'Akun pengguna tidak aktif');
+    }
+    if (!can(user.role, 'admin:dashboard')) {
+      throw new ApiError('FORBIDDEN', 403, 'Peran ini tidak memiliki akses ke panel pengelola');
+    }
+
+    const [pwSetting] = await db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, 'user_password_hashes'))
+      .limit(1);
+    const pwMap = (pwSetting?.value ?? {}) as Record<string, string>;
+    const expectedHash = pwMap[user.id] ?? DEFAULT_ADMIN_PASS_HASH;
+    const givenHash = hashToken(`cc-admin-pass:${body.password}`);
+
+    if (givenHash !== expectedHash) {
+      recordAuthFailure(lockKey, nowMs);
+      throw new ApiError('UNAUTHENTICATED', 401, 'Email atau kata sandi tidak valid');
+    }
+
+    clearAuthFailures(lockKey);
+    const exp = nowMs + SESSION_TTL_MS;
+    const token = signSessionToken(sessionSecret, {
+      userId: user.id,
+      role: user.role,
+      exp,
+    });
+    c.header(
+      'Set-Cookie',
+      `cc_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`
+    );
+    return c.json({
+      token,
+      expiresAt: new Date(exp).toISOString(),
+      user: {
+        id: user.id,
+        name: user.name,
+        role: user.role,
+        email: user.email,
+      },
+    });
+  });
+
+  app.post('/api/v1/auth/logout', (c) => {
+    c.header('Set-Cookie', 'cc_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+    return c.body(null, 204);
+  });
+
   app.post('/api/v1/auth/pin', async (c) => {
     const body = pinAuthSchema.parse(await c.req.json());
+    const clientScope = c.req.header('X-Device-Token') ?? 'anonymous';
+    const lockKey = `pin:${body.userId}:${hashToken(clientScope).slice(0, 12)}`;
+    const nowMs = getNow().getTime();
+    assertNotLocked(lockKey, nowMs);
+
     const [user] = await db.select().from(users).where(eq(users.id, body.userId)).limit(1);
     if (!user) {
+      recordAuthFailure(lockKey, nowMs);
       throw new ApiError('UNAUTHENTICATED', 401, 'Pengguna atau PIN tidak valid');
     }
     if (!user.active) {
@@ -216,9 +357,11 @@ export function createApp(options: CreateAppOptions) {
     }
     const hashedPin = hashToken(`${user.pinProofSalt ?? ''}:${body.pin}`);
     if (user.pinVerifier && user.pinVerifier !== hashedPin && user.pinVerifier !== body.pin) {
+      recordAuthFailure(lockKey, nowMs);
       throw new ApiError('UNAUTHENTICATED', 401, 'PIN tidak valid');
     }
-    const exp = getNow().getTime() + 12 * 60 * 60 * 1000;
+    clearAuthFailures(lockKey);
+    const exp = nowMs + SESSION_TTL_MS;
     const token = signSessionToken(sessionSecret, {
       userId: user.id,
       role: user.role,
@@ -226,6 +369,7 @@ export function createApp(options: CreateAppOptions) {
     });
     return c.json({
       token,
+      expiresAt: new Date(exp).toISOString(),
       user: {
         id: user.id,
         name: user.name,
@@ -278,7 +422,63 @@ export function createApp(options: CreateAppOptions) {
     }
     const revokedAt = getNow();
     await db.update(devices).set({ revokedAt }).where(eq(devices.id, deviceId));
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'device.revoke',
+      entity: 'device',
+      entityId: deviceId,
+      payload: { name: existing.name },
+      createdAt: revokedAt,
+    });
     return c.json({ id: deviceId, revokedAt: revokedAt.toISOString() });
+  });
+
+  app.post('/api/v1/auth/devices/:id/discard', async (c) => {
+    const device = await requireDeviceAuth(c.req.header('X-Device-Token'));
+    const deviceId = c.req.param('id');
+    if (device.id !== deviceId) {
+      throw new ApiError('FORBIDDEN', 403, 'Token perangkat tidak cocok dengan ID perangkat');
+    }
+    const body = discardDeviceSchema.parse(await c.req.json());
+    const [approver] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, body.approverUserId))
+      .limit(1);
+
+    if (
+      !approver ||
+      !approver.active ||
+      !can(approver.role, 'admin:devices') ||
+      !verifyActorProof(approver.pinProofKey, body.approverProof, {
+        mutationId: device.id,
+        seq: body.discardedCount,
+        type: 'device.discard',
+        actorUserId: approver.id,
+      })
+    ) {
+      throw new ApiError('FORBIDDEN', 403, 'Persetujuan manajer/pemilik untuk paksa keluar tidak valid');
+    }
+
+    const revokedAt = getNow();
+    await db.update(devices).set({ revokedAt, pendingCount: 0 }).where(eq(devices.id, device.id));
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: approver.id,
+      approverUserId: approver.id,
+      action: 'device.discard',
+      entity: 'device',
+      entityId: device.id,
+      payload: { deviceName: device.name, discardedCount: body.discardedCount },
+      createdAt: revokedAt,
+    });
+
+    return c.json({
+      id: device.id,
+      discardedCount: body.discardedCount,
+      revokedAt: revokedAt.toISOString(),
+    });
   });
 
   app.post('/api/v1/sync/push', async (c) => {

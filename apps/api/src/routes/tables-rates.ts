@@ -42,7 +42,9 @@ const createTableSchema = z.object({
   active: z.boolean().default(true),
 });
 
-const updateTableSchema = createTableSchema.partial();
+const updateTableSchema = createTableSchema.partial().extend({
+  version: z.number().int().positive().optional(),
+});
 
 const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -55,7 +57,9 @@ const createRatePlanSchema = z.object({
   pricePerHour: z.number().int().min(0),
 });
 
-const updateRatePlanSchema = createRatePlanSchema.partial();
+const updateRatePlanSchema = createRatePlanSchema.partial().extend({
+  version: z.number().int().positive().optional(),
+});
 
 const moveTableSchema = z.object({
   toTableId: z.string().uuid(),
@@ -244,11 +248,15 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     if (!existing || existing.deletedAt) {
       throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
     }
+    if (body.version !== undefined && body.version !== existing.version) {
+      throw new ApiError('VERSION_CONFLICT', 409, 'Data meja telah diubah sesi lain.');
+    }
 
+    const { version: _clientVersion, ...fields } = body;
     const version = await nextMasterVersion(db);
     const [updated] = await db
       .update(playTables)
-      .set({ ...body, version })
+      .set({ ...fields, version })
       .where(eq(playTables.id, id))
       .returning();
 
@@ -599,6 +607,9 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     const target = existingPlans.find((p) => p.id === id);
     if (!target) {
       throw new ApiError('NOT_FOUND', 404, 'Paket tarif tidak ditemukan');
+    }
+    if (body.version !== undefined && body.version !== target.version) {
+      throw new ApiError('VERSION_CONFLICT', 409, 'Paket tarif telah diubah sesi lain.');
     }
 
     const merged = {

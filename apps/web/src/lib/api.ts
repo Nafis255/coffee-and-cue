@@ -330,7 +330,10 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     headers.Authorization = `Bearer ${session.token}`;
   }
 
-  const res = await fetch(path, { ...init, headers });
+  const res = await fetch(path, { ...init, headers, credentials: 'include' });
+  if (res.status === 204) {
+    return undefined as T;
+  }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const msg = data?.error?.message ?? `Permintaan gagal (HTTP ${res.status})`;
@@ -345,6 +348,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ role }),
     }),
+  passwordLogin: (email: string, password: string) =>
+    apiFetch<{ token: string; expiresAt: string; user: AuthUser }>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  logout: () => apiFetch<void>('/api/v1/auth/logout', { method: 'POST' }),
 
   getMenuItems: () => apiFetch<{ menuItems: ApiMenuItem[] }>('/api/v1/menu-items'),
   createMenuItem: (body: {
@@ -490,9 +499,12 @@ export const api = {
     const qs = new URLSearchParams({ granularity });
     if (from) qs.set('from', from);
     if (to) qs.set('to', to);
-    return apiFetch<{ period: { from: string; to: string }; granularity: string; series: ApiSalesTrendPoint[] }>(
-      `/api/v1/reports/sales-trend?${qs}`
-    );
+    return apiFetch<{
+      period: { from: string; to: string };
+      granularity: string;
+      series: ApiSalesTrendPoint[];
+      orderHeatmap?: Array<{ dayOfWeek: number; hour: number; orderCount: number; revenue: number }>;
+    }>(`/api/v1/reports/sales-trend?${qs}`);
   },
   getReportMenu: (from?: string, to?: string) => {
     const qs = new URLSearchParams();

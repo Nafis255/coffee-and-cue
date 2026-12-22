@@ -37,7 +37,9 @@ const createMenuSchema = z.object({
   active: z.boolean().default(true),
 });
 
-const updateMenuSchema = createMenuSchema.partial();
+const updateMenuSchema = createMenuSchema.partial().extend({
+  version: z.number().int().positive().optional(),
+});
 
 const recipePutSchema = z.object({
   lines: z.array(
@@ -74,11 +76,25 @@ const stockWasteSchema = z.object({
   note: z.string().trim().min(1, 'Alasan waste wajib diisi').max(240),
 });
 
-const stockOpnameSchema = z.object({
+const stockOpnameSingleSchema = z.object({
   ingredientId: z.string().uuid(),
   countedQty: z.number().min(0),
   note: z.string().trim().max(240).optional(),
 });
+
+const stockOpnameBatchSchema = z.object({
+  counts: z
+    .array(
+      z.object({
+        ingredientId: z.string().uuid(),
+        physicalQty: z.number().min(0),
+      })
+    )
+    .min(1),
+  note: z.string().trim().max(240).optional(),
+});
+
+const stockOpnameSchema = z.union([stockOpnameSingleSchema, stockOpnameBatchSchema]);
 
 const createUserSchema = z.object({
   name: z.string().trim().min(2).max(80),
@@ -91,7 +107,8 @@ const updateUserSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   role: z.enum(['owner', 'manager', 'cashier', 'kitchen']).optional(),
   active: z.boolean().optional(),
-  pin: z.string().regex(/^\d{4,8}$/).optional(),
+  pin: z.string().regex(/^\d{4,6}$/).optional(),
+  version: z.number().int().positive().optional(),
 });
 
 const putSettingsSchema = z.object({
@@ -215,11 +232,15 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     if (!existing || existing.deletedAt) {
       throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
     }
+    if (body.version !== undefined && body.version !== existing.version) {
+      throw new ApiError('VERSION_CONFLICT', 409, 'Menu telah diubah oleh sesi lain. Muat ulang terlebih dahulu.');
+    }
 
+    const { version: _clientVersion, ...fields } = body;
     const version = await nextMasterVersion(db);
     const [updated] = await db
       .update(menuItems)
-      .set({ ...body, version })
+      .set({ ...fields, version })
       .where(eq(menuItems.id, id))
       .returning();
 
@@ -434,6 +455,21 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     const [existing] = await db.select().from(ingredients).where(eq(ingredients.id, id)).limit(1);
     if (!existing || existing.deletedAt) {
       throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+    }
+
+    if (body.baseUnit && body.baseUnit !== existing.baseUnit) {
+      const [hasMovement] = await db
+        .select({ id: stockMovements.id })
+        .from(stockMovements)
+        .where(eq(stockMovements.ingredientId, id))
+        .limit(1);
+      if (hasMovement) {
+        throw new ApiError(
+          'INVALID_TRANSITION',
+          422,
+          'Satuan dasar tidak dapat diubah setelah bahan memiliki pergerakan stok'
+        );
+      }
     }
 
     const [updated] = await db
@@ -660,54 +696,76 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   app.post('/api/v1/stock/opname', async (c) => {
     const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
     const body = stockOpnameSchema.parse(await c.req.json());
+    const entries =
+      'counts' in body
+        ? body.counts.map((item) => ({ ingredientId: item.ingredientId, countedQty: item.physicalQty }))
+        : [{ ingredientId: body.ingredientId, countedQty: body.countedQty }];
 
-    const [ing] = await db
-      .select()
-      .from(ingredients)
-      .where(eq(ingredients.id, body.ingredientId))
-      .limit(1);
-    if (!ing || ing.deletedAt) {
-      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
-    }
-
-    const currentBalance = await getIngredientBalance(db, ing.id);
-    const delta = body.countedQty - currentBalance;
     const now = getNow();
-    const movementId = randomUUID();
+    const results: Array<{
+      movementId: string;
+      ingredientId: string;
+      previousBalance: number;
+      countedQty: number;
+      delta: number;
+    }> = [];
 
-    await db.transaction(async (tx) => {
-      await tx.insert(stockMovements).values({
-        id: movementId,
-        ingredientId: ing.id,
-        userId: actor.id,
-        type: 'adjustment',
-        qty: delta,
-        unitCostPer1000: ing.avgCostPer1000,
-        note: body.note ?? 'Stok opname fisik',
-        createdAt: now,
+    for (const entry of entries) {
+      const [ing] = await db
+        .select()
+        .from(ingredients)
+        .where(eq(ingredients.id, entry.ingredientId))
+        .limit(1);
+      if (!ing || ing.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+      }
+      const currentBalance = await getIngredientBalance(db, ing.id);
+      const delta = entry.countedQty - currentBalance;
+      const movementId = randomUUID();
+
+      await db.transaction(async (tx) => {
+        if (delta !== 0 || !('counts' in body)) {
+          await tx.insert(stockMovements).values({
+            id: movementId,
+            ingredientId: ing.id,
+            userId: actor.id,
+            type: 'adjustment',
+            qty: delta,
+            unitCostPer1000: ing.avgCostPer1000,
+            note: body.note ?? 'Stok opname fisik',
+            createdAt: now,
+          });
+        }
+
+        await tx.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'stock.opname',
+          entity: 'ingredient',
+          entityId: ing.id,
+          payload: {
+            movementId,
+            previousBalance: currentBalance,
+            countedQty: entry.countedQty,
+            delta,
+          },
+          createdAt: now,
+        });
       });
 
-      await tx.insert(activityLogs).values({
-        id: randomUUID(),
-        userId: actor.id,
-        action: 'stock.opname',
-        entity: 'ingredient',
-        entityId: ing.id,
-        payload: { movementId, previousBalance: currentBalance, countedQty: body.countedQty, delta },
-        createdAt: now,
-      });
-    });
-
-    return c.json(
-      {
+      results.push({
         movementId,
         ingredientId: ing.id,
         previousBalance: currentBalance,
-        countedQty: body.countedQty,
+        countedQty: entry.countedQty,
         delta,
-      },
-      201
-    );
+      });
+    }
+
+    if ('counts' in body) {
+      return c.json({ adjustments: results }, 201);
+    }
+    return c.json(results[0]!, 201);
   });
 
   // ==================== USERS, SETTINGS & DEVICES ====================
@@ -781,6 +839,9 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
     if (!existing) {
       throw new ApiError('NOT_FOUND', 404, 'Pengguna tidak ditemukan');
+    }
+    if (body.version !== undefined && body.version !== existing.version) {
+      throw new ApiError('VERSION_CONFLICT', 409, 'Data pengguna telah diubah sesi lain.');
     }
 
     if (body.active === false && existing.id === actor.id) {

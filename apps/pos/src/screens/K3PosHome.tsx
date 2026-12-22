@@ -12,10 +12,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { calculateOrderTotals, type OrderType } from '@coffee-and-cue/shared';
-import type { LocalMenuItem, LocalOrder } from '../lib/db.js';
+import { calculateOrderTotals, can, type OrderType } from '@coffee-and-cue/shared';
+import type { LocalMenuItem, LocalOrder, LocalUser } from '../lib/db.js';
 import { posAsset } from '../lib/assets.js';
 import { formatRp } from '../lib/sync.js';
+import { ManagerPinModal } from '../components/ManagerPinModal.js';
 
 export interface CartLine {
   menuItem: LocalMenuItem;
@@ -24,6 +25,8 @@ export interface CartLine {
 
 interface K3PosHomeProps {
   menus: LocalMenuItem[];
+  users: LocalUser[];
+  activeUser: LocalUser;
   theme: 'night' | 'day';
   editingOrder: LocalOrder | null;
   onCancelEdit: () => void;
@@ -34,12 +37,13 @@ interface K3PosHomeProps {
     discount: number;
     discountReason: string;
     proceedToPay: boolean;
+    approver?: LocalUser;
   }) => Promise<void>;
 }
 
 const TAX_CONFIG = {
   serviceChargeBps: 500,
-  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 1000 },
+  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 4000 },
 };
 
 const TAX_LABELS: Record<string, string> = {
@@ -50,6 +54,8 @@ const TAX_LABELS: Record<string, string> = {
 
 export function K3PosHome({
   menus,
+  users,
+  activeUser,
   theme,
   editingOrder,
   onCancelEdit,
@@ -87,6 +93,8 @@ export function K3PosHome({
   });
   const [discountText, setDiscountText] = useState(editingOrder ? String(editingOrder.discount) : '0');
   const [discountReason, setDiscountReason] = useState(editingOrder?.discountReason ?? '');
+  const [discountError, setDiscountError] = useState<string | null>(null);
+  const [pendingProceedToPay, setPendingProceedToPay] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmClearCart, setConfirmClearCart] = useState(false);
   const [undoCartSnapshot, setUndoCartSnapshot] = useState<CartLine[] | null>(null);
@@ -123,19 +131,31 @@ export function K3PosHome({
   }, [activeMenus, search, selectedCategory]);
 
   const rawDiscount = Math.max(0, Number.parseInt(discountText.replace(/\D/g, '') || '0', 10));
+  const attachedSessions = editingOrder?.sessions ?? [];
+  const hasBillableSession = attachedSessions.length > 0;
 
   const totals = useMemo(() => {
-    const lines = cart.map((c) => ({
+    const fnbLines = cart.map((c) => ({
       id: c.menuItem.id,
       qty: c.qty,
       unitPrice: c.menuItem.price,
       taxCategory: c.menuItem.taxCategory,
       status: 'active' as const,
     }));
+    const sessionLines = attachedSessions
+      .filter((s) => s.amount > 0)
+      .map((s) => ({
+        id: s.id,
+        qty: 1,
+        unitPrice: s.amount,
+        taxCategory: s.taxCategory,
+        status: 'active' as const,
+      }));
+    const lines = [...sessionLines, ...fnbLines];
     const rawSub = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
     const safeDiscount = Math.min(rawDiscount, rawSub);
     return calculateOrderTotals(lines, safeDiscount, TAX_CONFIG);
-  }, [cart, rawDiscount]);
+  }, [cart, rawDiscount, attachedSessions]);
 
   const addItem = (menuItem: LocalMenuItem) => {
     setCart((prev) => {
@@ -155,17 +175,18 @@ export function K3PosHome({
     );
   };
 
-  const handleAction = async (proceedToPay: boolean) => {
-    if (cart.length === 0) return;
+  const submitOrder = async (proceedToPay: boolean, approver?: LocalUser) => {
     setSaving(true);
+    setDiscountError(null);
     try {
       await onSaveOpenOrder({
-        orderType,
-        dineInTable: orderType === 'dine_in' ? dineInTable : '',
+        orderType: hasBillableSession ? 'table_play' : orderType,
+        dineInTable: orderType === 'dine_in' ? dineInTable : editingOrder?.dineInTable ?? '',
         lines: cart,
         discount: totals.discount,
-        discountReason,
+        discountReason: discountReason.trim(),
         proceedToPay,
+        approver,
       });
       setCart([]);
       setDiscountText('0');
@@ -173,6 +194,22 @@ export function K3PosHome({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleAction = async (proceedToPay: boolean) => {
+    if (cart.length === 0 && !hasBillableSession) return;
+    if (totals.discount > 0 && !discountReason.trim()) {
+      setDiscountError('Alasan diskon wajib diisi (POS-06).');
+      return;
+    }
+    const overLimit =
+      totals.subtotal > 0 && totals.discount > Math.floor(totals.subtotal * 0.1);
+    if (overLimit && !can(activeUser.role, 'pos:discount_over_limit')) {
+      setDiscountError(null);
+      setPendingProceedToPay(proceedToPay);
+      return;
+    }
+    await submitOrder(proceedToPay);
   };
 
   const panelCls = isDark ? 'glass-dark text-ink-primary' : 'pos-day-card text-ink-parchment';
@@ -379,7 +416,11 @@ export function K3PosHome({
               </span>
             </div>
             <div className={`text-xs mt-1 ${subtleTextCls}`}>
-              {orderType === 'dine_in' ? `Dine-In · ${dineInTable || 'Belum isi meja'}` : 'Takeaway · Bungkus'}
+              {orderType === 'table_play'
+                ? `Main Meja Biliar · ${dineInTable || 'Meja Aktif'}`
+                : orderType === 'dine_in'
+                  ? `Dine-In · ${dineInTable || 'Belum isi meja'}`
+                  : 'Takeaway · Bungkus'}
             </div>
           </div>
 
@@ -543,11 +584,17 @@ export function K3PosHome({
           </div>
         </div>
 
+        {discountError && (
+          <div className="mt-2 rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs font-semibold text-rose-400">
+            {discountError}
+          </div>
+        )}
+
         <div className="mt-4 grid grid-cols-2 gap-2.5">
           <button
             type="button"
-            disabled={cart.length === 0 || saving}
-            onClick={() => handleAction(false)}
+            disabled={(cart.length === 0 && !hasBillableSession) || saving}
+            onClick={() => void handleAction(false)}
             className={`min-h-[48px] px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border transition-colors disabled:opacity-40 cursor-pointer ${subBarCls}`}
           >
             <Save className="w-4 h-4" />
@@ -556,14 +603,29 @@ export function K3PosHome({
 
           <button
             type="button"
-            disabled={cart.length === 0 || saving}
-            onClick={() => handleAction(true)}
+            disabled={(cart.length === 0 && !hasBillableSession) || saving}
+            onClick={() => void handleAction(true)}
             className="min-h-[48px] px-4 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-colors disabled:opacity-40 cursor-pointer"
           >
             <span>Bayar Sekarang</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
+
+        <ManagerPinModal
+          open={pendingProceedToPay !== null}
+          title="Persetujuan Diskon > 10%"
+          description={`Diskon ${formatRp(totals.discount)} melampaui batas 10% kasir. Masukkan PIN Manajer atau Pemilik.`}
+          requiredPermission="pos:discount_over_limit"
+          users={users}
+          theme={theme}
+          onCancel={() => setPendingProceedToPay(null)}
+          onApprove={(approver) => {
+            const nextPay = pendingProceedToPay ?? false;
+            setPendingProceedToPay(null);
+            void submitOrder(nextPay, approver);
+          }}
+        />
       </aside>
     </div>
   );
