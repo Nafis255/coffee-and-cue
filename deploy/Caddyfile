@@ -18,8 +18,9 @@
     }
   }
 
-  # Offline-First POS PWA at /pos
-  handle_path /pos* {
+  # Offline-First POS PWA at /pos/ (preserves /pos/ prefix so /pos/assets/* & /pos/sw.js never collide with web)
+  redir /pos /pos/ 308
+  handle /pos/* {
     reverse_proxy pos:80
   }
 

@@ -1,13 +1,13 @@
 {
   "name": "Coffee & Cue Makassar POS",
   "short_name": "Coffee & Cue POS",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#120C09",
   "theme_color": "#120C09",
   "icons": [
     {
-      "src": "/images/logo-mark-white.png",
+      "src": "./images/logo-mark-white.png",
       "sizes": "512x512",
       "type": "image/png"
     }

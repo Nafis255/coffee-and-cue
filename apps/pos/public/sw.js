@@ -1,5 +1,5 @@
-const CACHE_NAME = 'coffee-cue-pos-v1';
-const SHELL_ASSETS = ['/', '/manifest.webmanifest', '/images/logo-mark-white.png', '/images/logo-mark-black.png'];
+const CACHE_NAME = 'coffee-cue-pos-v2';
+const SHELL_ASSETS = ['./', './manifest.webmanifest', './images/logo-mark-white.png', './images/logo-mark-black.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

@@ -1,0 +1,62 @@
+import { z } from 'zod';
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    DATABASE_URL: z.string().trim().min(1).optional(),
+    REDIS_URL: z.string().trim().min(1).optional(),
+    SESSION_SECRET: z.string().min(12).default('dev-coffee-cue-secret'),
+    JWT_SECRET: z.string().min(12).optional(),
+    APP_URL: z.string().url().default('http://localhost:5177'),
+    SENTRY_DSN: z
+      .string()
+      .trim()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : undefined)),
+    DEMO_MODE: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((val) => val === 'true'),
+    DEMO_SEED_DAYS: z.coerce.number().int().min(1).max(365).default(14),
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.NODE_ENV === 'production') {
+      if (!val.DATABASE_URL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['DATABASE_URL'],
+          message: 'DATABASE_URL wajib diisi di lingkungan production (TDD §10.2)',
+        });
+      }
+      if (
+        val.SESSION_SECRET === 'dev-coffee-cue-secret' ||
+        val.SESSION_SECRET === 'change-me-in-production' ||
+        val.SESSION_SECRET.length < 16
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['SESSION_SECRET'],
+          message: 'SESSION_SECRET produksi harus minimal 16 karakter acak yang aman',
+        });
+      }
+    }
+  });
+
+export type AppEnv = z.infer<typeof envSchema>;
+
+/**
+ * Validates environment variables using Zod on startup (TDD §10.2).
+ * Throws a descriptive error listing every invalid/missing variable.
+ */
+export function parseAppEnv(rawEnv: NodeJS.ProcessEnv = process.env): AppEnv {
+  const parsed = envSchema.safeParse(rawEnv);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || 'env'}: ${issue.message}`)
+      .join('\n');
+    throw new Error(`Konfigurasi variabel lingkungan tidak valid:\n${details}`);
+  }
+  return parsed.data;
+}

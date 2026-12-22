@@ -28,12 +28,15 @@ import { registerTablesRatesRoutes } from './routes/tables-rates.js';
 import { registerReportsRoutes } from './routes/reports.js';
 import { RealtimeEventBus } from './realtime.js';
 import { APP_VERSION, logger, reportError } from './observability.js';
+import type { JobQueueController } from './jobs.js';
 
 export interface CreateAppOptions {
   db: AppDb;
   sessionSecret?: string;
   now?: () => Date;
   realtimeBus?: RealtimeEventBus;
+  jobQueue?: JobQueueController;
+  demoMode?: boolean;
 }
 
 const syncCommandSchema = z.object({
@@ -72,6 +75,8 @@ export function createApp(options: CreateAppOptions) {
   const sessionSecret = options.sessionSecret ?? process.env.SESSION_SECRET ?? 'dev-coffee-cue-secret';
   const getNow = options.now ?? (() => new Date());
   const realtimeBus = options.realtimeBus ?? new RealtimeEventBus();
+  const jobQueue = options.jobQueue;
+  const demoMode = options.demoMode ?? process.env.DEMO_MODE !== 'false';
 
   const app = new Hono();
 
@@ -163,13 +168,16 @@ export function createApp(options: CreateAppOptions) {
       service: 'coffee-and-cue-api',
       version: APP_VERSION,
       database,
-      redis: process.env.REDIS_URL ? 'configured' : 'local_fallback',
-      demoMode: process.env.DEMO_MODE !== 'false',
+      redis: jobQueue ? jobQueue.status() : process.env.REDIS_URL ? 'configured' : 'local_fallback',
+      demoMode,
       serverTime: getNow().toISOString(),
     });
   });
 
   app.post('/api/v1/auth/demo', async (c) => {
+    if (!demoMode) {
+      throw new ApiError('FORBIDDEN', 403, 'Login akun demo dinonaktifkan di lingkungan produksi');
+    }
     const body = demoAuthSchema.parse(await c.req.json());
     const [user] = await db
       .select()
@@ -296,8 +304,14 @@ export function createApp(options: CreateAppOptions) {
     if (applied > 0) {
       const hasTableCmd = parsed.commands.some((cmd) => cmd.type.startsWith('table.'));
       const hasOrderCmd = parsed.commands.some((cmd) => cmd.type.startsWith('order.'));
+      const hasStockCmd = parsed.commands.some(
+        (cmd) => cmd.type === 'order.pay' || cmd.type === 'order.void'
+      );
       if (hasTableCmd) realtimeBus.publish('table.updated', { deviceId: device.id, applied });
       if (hasOrderCmd) realtimeBus.publish('order.updated', { deviceId: device.id, applied });
+      if (hasStockCmd && jobQueue) {
+        void jobQueue.enqueue('stock.lowStockCheck', { deviceId: device.id });
+      }
     }
     realtimeBus.publish('sync.status', { deviceId: device.id, applied, rejected });
     return c.json(out);

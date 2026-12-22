@@ -5,11 +5,12 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json turbo.js
 COPY packages ./packages
 COPY apps/pos ./apps/pos
 RUN pnpm install --frozen-lockfile
+ENV VITE_BASE_PATH=/pos/
 RUN pnpm --filter @coffee-and-cue/shared build \
   && pnpm --filter @coffee-and-cue/ui build \
   && pnpm --filter @coffee-and-cue/pos build
 
 FROM caddy:2-alpine
-COPY --from=builder /app/apps/pos/dist /srv
-RUN printf ':80 {\n  root * /srv\n  try_files {path} /index.html\n  file_server\n}\n' > /etc/caddy/Caddyfile
+COPY --from=builder /app/apps/pos/dist /srv/pos
+RUN printf ':80 {\n  root * /srv\n  redir /pos /pos/ 308\n  try_files {path} /pos/index.html\n  file_server\n}\n' > /etc/caddy/Caddyfile
 EXPOSE 80

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Delete, KeyRound, ShieldCheck } from 'lucide-react';
+import { posAsset } from '../lib/assets.js';
 import type { LocalUser } from '../lib/db.js';
 
 interface K1PinLoginProps {
@@ -54,7 +55,7 @@ export function K1PinLogin({ users, theme, onLoginSuccess }: K1PinLoginProps) {
           <div>
             <div className="flex items-center gap-3 mb-6">
               <img
-                src={isNight ? '/images/logo-mark-white.png' : '/images/logo-mark-black.png'}
+                src={posAsset(isNight ? '/images/logo-mark-white.png' : '/images/logo-mark-black.png')}
                 alt="Coffee & Cue"
                 className="h-11 w-auto object-contain"
               />

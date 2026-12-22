@@ -5,6 +5,5 @@
 
 set -eu
 echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] Starting Coffee & Cue demo database reset..."
-docker compose exec -T api node -e "console.log('Resetting demo dataset...')"
-docker compose restart api
+docker compose exec -T api node apps/api/dist/reset-demo.js
 echo "[$(date -u +"%Y-%m-%dT%H:%M:%SZ")] Demo reset complete."

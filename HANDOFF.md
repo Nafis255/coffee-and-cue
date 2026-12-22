@@ -90,9 +90,11 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
 - **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
 
-### Status Proyek: **MVP M0-M5 (24/24 Layar) 100% SELESAI**
-- **M0-M5 Selesai & Terverifikasi:** Monorepo Turborepo (`shared`, `db`, `ui`, `api`, `pos`, `web`), 24/24 layar MVP (`P1`-`P2`, `K1`-`K9`, `A1`-`A13`), 13 skenario sinkronisasi offline wajib, laporan + PBJT bulanan + void + audit log, observabilitas Pino/Sentry, suite E2E Playwright (`pnpm test:e2e`), serta konfigurasi deployment produksi Docker Compose + Caddy HTTPS (`docker-compose.yml`, `deploy/`).
-- **Tahap Berikutnya (Opsional Pasca-MVP sesuai PRD §15):**
-  - Deploy ke VPS produksi (`docker compose up -d --build`) atau jalankan `pnpm test:e2e` terhadap server lokal/staging.
-  - **Tahap 2:** Reservasi online + DP, QR order dari meja, notifikasi WhatsApp, add-on menu, supplier & purchase order, karaoke & rental PS.
-  - **Tahap 3:** Kitchen Display System (KDS), member & loyalty, IoT lampu meja (ESP32 + MQTT), dan `apps/forecast` (Python FastAPI).
+### Status Proyek: **Audit Pasca-M5 Berjalan (P0 Selesai -> Lanjut P1 & P2)**
+- **P0 (Selesai):** Koneksi PostgreSQL 16 (`DATABASE_URL`) + auto-migrate + `resetDemoDatabase`, validasi env Zod startup, BullMQ + Redis worker non-blocking (`report.dailyDigest`, `export.generate`, `stock.lowStockCheck`, `demo.reset`), proteksi `DEMO_MODE=false`, dan base path `/pos/` PWA Kasir + Caddy selesai (25/25 tes `@coffee-and-cue/api` lulus).
+- **Berikutnya — Perbaikan Audit P1 (`P1-1` s/d `P1-5`):**
+  - `P1-1`: Meja Biliar Kasir (`K4`/`K5`) lewat jalur offline-first `/sync/push` (`table.start`, `table.move`, `table.end`) tersambung ke keranjang `K3` & bayar `K6` + perbaikan `hiburan_khusus: 4000`.
+  - `P1-2`: Modal Persetujuan PIN Manajer di POS (`K3` diskon > 10% & `K7` void pesanan lunas) dengan tanda tangan `approverProof`.
+  - `P1-3`: PIN 4-6 digit + lockout 5 menit setelah 5x salah (`POS-01` di klien & server) + login email/password Admin (`POST /api/v1/auth/login`, `/auth/logout`, `/auth/devices/:id/discard`).
+  - `P1-4`: `ReceiptModel` bersama di `packages/shared` (HTML + ESC/POS + rincian sesi meja + multi-PBJT + badge offline + adaptor printer + log cetak ulang) & 3 antarmuka tiruan TDD §8.4.
+  - `P1-5`: Pembanding `H-7` (hari sama minggu lalu) di `/reports/summary` (`RPT-01`), heatmap pesanan jam × hari (`RPT-06`), optimistic concurrency `409 VERSION_CONFLICT`, kunci `baseUnit` bahan, & batch `POST /stock/opname`.

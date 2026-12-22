@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { calculateOrderTotals, type OrderType } from '@coffee-and-cue/shared';
 import type { LocalMenuItem, LocalOrder } from '../lib/db.js';
+import { posAsset } from '../lib/assets.js';
 import { formatRp } from '../lib/sync.js';
 
 export interface CartLine {
@@ -308,7 +309,7 @@ export function K3PosHome({
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface-elevated">
                     <img
-                      src={item.image ?? '/images/v2/hero-iced-palm-latte.jpg'}
+                      src={posAsset(item.image ?? '/images/v2/hero-iced-palm-latte.jpg')}
                       alt={item.name}
                       width={320}
                       height={240}

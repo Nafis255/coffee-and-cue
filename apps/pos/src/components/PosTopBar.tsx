@@ -13,6 +13,7 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { posAsset } from '../lib/assets.js';
 import type { LocalShift, LocalUser } from '../lib/db.js';
 
 export type PosScreen = 'K3' | 'K4' | 'K6' | 'K7' | 'K8' | 'K9';
@@ -89,7 +90,7 @@ export function PosTopBar({
             className="min-h-[44px] flex items-center gap-3 pr-1 shrink-0 cursor-pointer group"
           >
             <img
-              src="/images/v2/logo-mark-white.png"
+              src={posAsset('/images/v2/logo-mark-white.png')}
               alt="Logo Coffee & Cue"
               width={48}
               height={40}
