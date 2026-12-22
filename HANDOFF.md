@@ -90,14 +90,11 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
 - **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
 
-### Status Proyek: **Audit Pasca-M5 Berjalan (P0 & P1 Selesai -> Lanjut P2)**
-- **P0 (Selesai — `4def065`):** Koneksi PostgreSQL 16 (`DATABASE_URL`) + auto-migrate + `resetDemoDatabase`, validasi env Zod startup, BullMQ + Redis worker non-blocking (`report.dailyDigest`, `export.generate`, `stock.lowStockCheck`, `demo.reset`), proteksi `DEMO_MODE=false`, dan base path `/pos/` PWA Kasir + Caddy selesai.
-- **P1 (Selesai):**
-  - `P1-1`: Meja Biliar Kasir (`K4`/`K5`) lewat jalur offline-first `/sync/push` (`table.start`, `table.move`, `table.end`) tersambung ke keranjang `K3` & bayar `K6` + perbaikan `hiburan_khusus: 4000`.
-  - `P1-2`: `ManagerPinModal` di POS (`K3` diskon > 10% & `K7` void pesanan lunas) dengan tanda tangan HMAC `approverProof` + carry-over pesanan terbuka lintas shift (`POS-10`).
-  - `P1-3`: PIN 4-6 digit + lockout 5 menit setelah 5x salah (`POS-01` di klien & server) + login email/password Admin (`POST /api/v1/auth/login`, `/auth/logout`, `/auth/devices/:id/discard`) + cookie `HttpOnly`.
-  - `P1-4`: `ReceiptModel` bersama di `packages/shared` (HTML + ESC/POS 58mm/80mm + rincian sesi meja + multi-PBJT + badge offline/reprint + adaptor printer) & 3 antarmuka tiruan TDD §8.4 (`receipt.test.ts` 4/4 lulus).
-  - `P1-5`: Pembanding `H-7` (hari sama minggu lalu) di `/reports/summary` (`RPT-01`), heatmap pesanan jam x hari (`RPT-06`), optimistic concurrency `409 VERSION_CONFLICT`, kunci `baseUnit` bahan, & batch `POST /stock/opname` (`p1-audit.test.ts` 5/5 lulus).
-- **Berikutnya — Perbaikan Audit P2 (`P2-1` & `P2-2`):**
-  - `P2-1`: Konfigurasi `webServer` (`api:3001`, `pos:5176`, `web:5177`) di `playwright.config.ts`, uji E2E live alur offline POS -> online sync -> tampil di Admin + 5 alur publik/admin, eksekusi `pnpm test:e2e` sampai 100% hijau, serta penambahan step Playwright E2E di `.github/workflows/ci.yml`.
-  - `P2-2`: Dokumentasi `README.md` komprehensif, `docs/adr/ADR-01..ADR-15.md` (TDD §11), dan pembersihan file gambar mentah serta folder backup lama di root repo.
+### Status Proyek: **MVP M0-M5 & Audit Penuh (P0, P1, P2) 100% Selesai**
+- **P0 (Selesai — `4def065`):** Koneksi PostgreSQL 16 (`DATABASE_URL`) + auto-migrate + `resetDemoDatabase`, validasi env Zod startup, BullMQ + Redis worker non-blocking (`report.dailyDigest`, `export.generate`, `stock.lowStockCheck`, `demo.reset`), proteksi `DEMO_MODE=false`, dan base path `/pos/` PWA Kasir + Caddy.
+- **P1 (Selesai — `e78dda8`):** Meja biliar offline-first `K4` -> `K3`/`K6` (`hiburan_khusus: 4000`), `ManagerPinModal` HMAC `approverProof` + carry-over lintas shift (`POS-10`), email+password + cookie `HttpOnly` + lockout 5x -> 5 menit + `devices/:id/discard`, `ReceiptModel` ESC/POS 58mm/80mm + 3 mock TDD §8.4, serta `H-7` (`RPT-01`), heatmap `RPT-06`, `409 VERSION_CONFLICT`, kunci `baseUnit`, dan batch `POST /stock/opname`.
+- **P2 (Selesai):**
+  - `P2-1`: `webServer` otomatis di `playwright.config.ts`, 5/5 tes E2E Playwright (termasuk offline POS -> online sync -> struk QR live `P2`, lulus 2 putaran beruntun), dan step Playwright E2E di `.github/workflows/ci.yml`.
+  - `P2-2`: `README.md` komprehensif, `docs/adr/README.md` + `ADR-01..ADR-15.md`, dan pembersihan file gambar mentah serta `ui-prototype-backup-2026-12-05/` di root repo.
+- **Langkah Selanjutnya (Opsional saat user siap):**
+  - Backlog opsional **P3** (paket durasi tetap meja biliar + peringatan 10 menit `TBL-09`, tautan `/pos` di halaman depan `P1`, Mode Tur terpandu), atau langsung masuk ke pengembangan **Tahap 2** (PRD §15: reservasi + DP, QR order dari meja, notifikasi WhatsApp, add-on menu, supplier & PO, karaoke/rental PS).

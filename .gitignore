@@ -31,7 +31,9 @@ desktop.ini
 !.vscode/extensions.json
 .idea/
 
-# Local backups & agent workspace metadata
+# Local backups, Playwright artifacts & agent workspace metadata
+playwright-report/
+test-results/
 ui-prototype-backup-*/
 .agent/
 .agents/
