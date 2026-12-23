@@ -152,6 +152,11 @@ export function A4RecipeEditor({
       await onRefresh();
       setToast(`Resep & harga jual ${currentMenu.name} tersimpan ke database server.`);
       window.setTimeout(() => setToast(null), 2800);
+    } catch (err) {
+      setToast(
+        err instanceof Error ? `Gagal menyimpan: ${err.message}` : 'Gagal menyimpan resep ke server.'
+      );
+      window.setTimeout(() => setToast(null), 4000);
     } finally {
       setSaving(false);
     }
@@ -254,10 +259,22 @@ export function A4RecipeEditor({
             <span className="text-[11px] font-semibold text-[#a0673f]">Atur cepat</span>
           </div>
           <div className="flex items-center justify-between gap-2 my-2">
-            <span className="text-2xl font-semibold tracking-tight text-[#2a1d15] tabular-nums">
-              {formatRp(draftPrice)}
-            </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-baseline gap-1 min-w-0">
+              <span className="text-sm font-semibold text-[#8a786b]">Rp</span>
+              <input
+                type="number"
+                min={0}
+                step={500}
+                aria-label="Harga jual langsung"
+                value={draftPrice}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.round(Number(e.target.value) || 0));
+                  setDraftPrice(v);
+                }}
+                className="w-28 bg-transparent text-2xl font-semibold tracking-tight text-[#2a1d15] tabular-nums outline-none border-b border-transparent focus:border-[#a0673f]"
+              />
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 aria-label="Kurangi harga Rp1.000"

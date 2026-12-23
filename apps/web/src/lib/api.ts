@@ -43,6 +43,7 @@ export interface ApiStockMovement {
   baseUnit: string;
   orderId: string | null;
   userId: string;
+  userName?: string | null;
   type: 'purchase' | 'sale' | 'void_return' | 'waste' | 'adjustment';
   qty: number;
   unitCostPer1000: number | null;
@@ -67,6 +68,7 @@ export interface ApiDeviceRow {
   lastSeq: number;
   lastSeenAt: string | null;
   pendingCount: number;
+  rejected24h?: number;
   revokedAt: string | null;
 }
 
@@ -74,6 +76,8 @@ export interface ApiPlayTable {
   id: string;
   code: string;
   type: 'regular' | 'vip';
+  taxCategory?: 'hiburan' | 'hiburan_khusus';
+  relayId?: string | null;
   active: boolean;
   status: 'available' | 'occupied';
 }
@@ -369,7 +373,13 @@ export const api = {
     }),
   updateMenuItem: (
     id: string,
-    body: Partial<{ category: string; name: string; price: number; active: boolean }>
+    body: Partial<{
+      category: string;
+      name: string;
+      price: number;
+      taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+      active: boolean;
+    }>
   ) =>
     apiFetch<{ menuItem: ApiMenuItem }>(`/api/v1/menu-items/${id}`, {
       method: 'PATCH',
@@ -399,6 +409,18 @@ export const api = {
     apiFetch<{ ingredient: ApiIngredient }>('/api/v1/ingredients', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  updateIngredient: (
+    id: string,
+    body: Partial<{ name: string; baseUnit: string; minStock: number; avgCostPer1000: number }>
+  ) =>
+    apiFetch<{ ingredient: ApiIngredient }>(`/api/v1/ingredients/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteIngredient: (id: string) =>
+    apiFetch<{ id: string; deletedAt: string }>(`/api/v1/ingredients/${id}`, {
+      method: 'DELETE',
     }),
 
   getStockMovements: (ingredientId?: string, limit = 50) => {
@@ -434,6 +456,22 @@ export const api = {
         body: JSON.stringify(body),
       }
     ),
+  createBatchOpname: (body: {
+    counts: Array<{ ingredientId: string; physicalQty: number }>;
+    note?: string;
+  }) =>
+    apiFetch<{
+      adjustments: Array<{
+        movementId: string;
+        ingredientId: string;
+        previousBalance: number;
+        countedQty: number;
+        delta: number;
+      }>;
+    }>('/api/v1/stock/opname', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   getUsers: () => apiFetch<{ users: ApiUserRow[] }>('/api/v1/users'),
   createUser: (body: { name: string; role: 'owner' | 'manager' | 'cashier' | 'kitchen'; email?: string; pin?: string }) =>
@@ -441,7 +479,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  updateUser: (id: string, body: Partial<{ name: string; role: string; active: boolean; pin: string }>) =>
+  updateUser: (
+    id: string,
+    body: Partial<{ name: string; role: string; email: string | null; active: boolean; pin: string }>
+  ) =>
     apiFetch<{ user: ApiUserRow }>(`/api/v1/users/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -466,9 +507,29 @@ export const api = {
     }),
 
   getLiveTables: () => apiFetch<{ tables: ApiPlayTable[] }>('/api/v1/tables/live'),
-  createTable: (body: { code: string; type: 'regular' | 'vip' }) =>
+  createTable: (body: {
+    code: string;
+    type: 'regular' | 'vip';
+    taxCategory?: 'hiburan' | 'hiburan_khusus';
+    relayId?: string | null;
+    active?: boolean;
+  }) =>
     apiFetch<{ table: ApiPlayTable }>('/api/v1/tables', {
       method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateTable: (
+    id: string,
+    body: Partial<{
+      code: string;
+      type: 'regular' | 'vip';
+      taxCategory: 'hiburan' | 'hiburan_khusus';
+      relayId: string | null;
+      active: boolean;
+    }>
+  ) =>
+    apiFetch<{ table: ApiPlayTable }>(`/api/v1/tables/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(body),
     }),
   deleteTable: (id: string) => apiFetch<{ id: string }>(`/api/v1/tables/${id}`, { method: 'DELETE' }),
@@ -484,6 +545,21 @@ export const api = {
   }) =>
     apiFetch<{ ratePlan: ApiRatePlan }>('/api/v1/rate-plans', {
       method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateRatePlan: (
+    id: string,
+    body: Partial<{
+      name: string;
+      tableType: 'regular' | 'vip';
+      dayType: 'weekday' | 'weekend' | 'all';
+      startTime: string;
+      endTime: string;
+      pricePerHour: number;
+    }>
+  ) =>
+    apiFetch<{ ratePlan: ApiRatePlan }>(`/api/v1/rate-plans/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(body),
     }),
   deleteRatePlan: (id: string) =>
@@ -583,6 +659,7 @@ export const api = {
   downloadCsv: async (pathWithQuery: string, filename: string) => {
     const session = getStoredSession();
     const res = await fetch(pathWithQuery, {
+      credentials: 'include',
       headers: session?.token ? { Authorization: `Bearer ${session.token}` } : {},
     });
     if (!res.ok) {

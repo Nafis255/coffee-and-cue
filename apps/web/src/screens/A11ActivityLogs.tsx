@@ -5,11 +5,15 @@ import { api, type ApiActivityLog } from '../lib/api.js';
 const ACTION_FILTERS: Array<{ value: string; label: string }> = [
   { value: '', label: 'Semua Aksi' },
   { value: 'order.void', label: 'Void Pesanan' },
+  { value: 'order.item_void', label: 'Batal Item' },
+  { value: 'discount', label: 'Diskon' },
+  { value: 'receipt.reprint', label: 'Cetak Ulang' },
   { value: 'stock.', label: 'Stok & HPP' },
   { value: 'table.', label: 'Meja Biliar' },
   { value: 'rate_plan.', label: 'Tarif Meja' },
   { value: 'menu.', label: 'Menu & Resep' },
   { value: 'shift.', label: 'Shift Kasir' },
+  { value: 'settings.', label: 'Pengaturan' },
   { value: 'user.', label: 'Pengguna' },
   { value: 'device.', label: 'Perangkat' },
 ];
@@ -18,10 +22,21 @@ export const A11ActivityLogs: React.FC = () => {
   const [logs, setLogs] = useState<ApiActivityLog[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [actionFilter, setActionFilter] = useState('');
+  const [userFilter, setUserFilter] = useState('');
+  const [userOptions, setUserOptions] = useState<Array<{ id: string; name: string }>>([]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .getUsers()
+      .then((res) => setUserOptions(res.users.map((u) => ({ id: u.id, name: u.name }))))
+      .catch(() => {
+        // Manager role cannot call /users directly; fallback actors are collected from logs below
+      });
+  }, []);
 
   const loadLogs = useCallback(
     async (appendCursor?: string) => {
@@ -29,6 +44,7 @@ export const A11ActivityLogs: React.FC = () => {
       setError(null);
       try {
         const res = await api.getActivityLogs({
+          userId: userFilter || undefined,
           action: actionFilter || undefined,
           from: from || undefined,
           to: to || undefined,
@@ -43,6 +59,15 @@ export const A11ActivityLogs: React.FC = () => {
         } else {
           setLogs(res.logs);
         }
+        setUserOptions((prev) => {
+          const map = new Map(prev.map((u) => [u.id, u.name]));
+          for (const l of res.logs) {
+            if (l.userId && l.userName && !map.has(l.userId)) {
+              map.set(l.userId, l.userName);
+            }
+          }
+          return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+        });
         setNextCursor(res.nextCursor);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Gagal memuat log aktivitas');
@@ -50,7 +75,7 @@ export const A11ActivityLogs: React.FC = () => {
         setLoading(false);
       }
     },
-    [actionFilter, from, to]
+    [userFilter, actionFilter, from, to]
   );
 
   useEffect(() => {
@@ -59,6 +84,7 @@ export const A11ActivityLogs: React.FC = () => {
 
   const handleExportCsv = async () => {
     const qs = new URLSearchParams({ format: 'csv' });
+    if (userFilter) qs.set('userId', userFilter);
     if (actionFilter) qs.set('action', actionFilter);
     if (from) qs.set('from', from);
     if (to) qs.set('to', to);
@@ -120,7 +146,20 @@ export const A11ActivityLogs: React.FC = () => {
           ))}
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <select
+            aria-label="Filter pengguna"
+            value={userFilter}
+            onChange={(e) => setUserFilter(e.target.value)}
+            className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15]"
+          >
+            <option value="">Semua Pengguna</option>
+            {userOptions.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.name}
+              </option>
+            ))}
+          </select>
           <input
             type="date"
             value={from}

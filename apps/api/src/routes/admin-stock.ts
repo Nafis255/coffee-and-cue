@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import {
   activityLogs,
   devices,
@@ -10,6 +10,7 @@ import {
   recipeLines,
   settings,
   stockMovements,
+  syncMutations,
   users,
 } from '@coffee-and-cue/db';
 import {
@@ -106,6 +107,7 @@ const createUserSchema = z.object({
 const updateUserSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   role: z.enum(['owner', 'manager', 'cashier', 'kitchen']).optional(),
+  email: z.string().email().nullable().optional(),
   active: z.boolean().optional(),
   pin: z.string().regex(/^\d{4,6}$/).optional(),
   version: z.number().int().positive().optional(),
@@ -551,6 +553,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         baseUnit: ingredients.baseUnit,
         orderId: stockMovements.orderId,
         userId: stockMovements.userId,
+        userName: users.name,
         type: stockMovements.type,
         qty: stockMovements.qty,
         unitCostPer1000: stockMovements.unitCostPer1000,
@@ -558,7 +561,8 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         createdAt: stockMovements.createdAt,
       })
       .from(stockMovements)
-      .innerJoin(ingredients, eq(stockMovements.ingredientId, ingredients.id));
+      .innerJoin(ingredients, eq(stockMovements.ingredientId, ingredients.id))
+      .leftJoin(users, eq(stockMovements.userId, users.id));
 
     const rows = ingredientId
       ? await baseQuery
@@ -866,6 +870,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     const updates: Record<string, unknown> = { version };
     if (body.name !== undefined) updates.name = body.name;
     if (body.role !== undefined) updates.role = body.role;
+    if (body.email !== undefined) updates.email = body.email;
     if (body.active !== undefined) {
       updates.active = body.active;
       updates.deactivatedAt = body.active ? null : getNow();
@@ -935,16 +940,33 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
 
   app.get('/api/v1/devices', async (c) => {
     await requirePermission(c.req.header('Authorization'), 'admin:devices');
-    const rows = await db
-      .select({
-        id: devices.id,
-        name: devices.name,
-        lastSeq: devices.lastSeq,
-        lastSeenAt: devices.lastSeenAt,
-        pendingCount: devices.pendingCount,
-        revokedAt: devices.revokedAt,
-      })
-      .from(devices);
-    return c.json({ devices: rows });
+    const since24h = new Date(getNow().getTime() - 24 * 60 * 60 * 1000);
+    const [rows, rejectedRows] = await Promise.all([
+      db
+        .select({
+          id: devices.id,
+          name: devices.name,
+          lastSeq: devices.lastSeq,
+          lastSeenAt: devices.lastSeenAt,
+          pendingCount: devices.pendingCount,
+          revokedAt: devices.revokedAt,
+        })
+        .from(devices),
+      db
+        .select({
+          deviceId: syncMutations.deviceId,
+          count: sql<number>`COUNT(*)::int`,
+        })
+        .from(syncMutations)
+        .where(and(eq(syncMutations.status, 'rejected'), gte(syncMutations.occurredAt, since24h)))
+        .groupBy(syncMutations.deviceId),
+    ]);
+    const rejectedMap = new Map(rejectedRows.map((r) => [r.deviceId, Number(r.count ?? 0)]));
+    return c.json({
+      devices: rows.map((d) => ({
+        ...d,
+        rejected24h: rejectedMap.get(d.id) ?? 0,
+      })),
+    });
   });
 }

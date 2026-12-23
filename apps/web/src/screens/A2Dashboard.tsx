@@ -199,16 +199,21 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
   const [trendSeries, setTrendSeries] = useState<ApiSalesTrendPoint[]>([]);
   const [tables, setTables] = useState<ApiPlayTable[]>([]);
   const [logs, setLogs] = useState<ApiActivityLog[]>([]);
+  const [topMenus, setTopMenus] = useState<
+    Array<{ menuItemId: string; name: string; qty: number; revenue: number; marginPct: number }>
+  >([]);
+  const [menuCarouselMode, setMenuCarouselMode] = useState<'bestseller' | 'margin'>('bestseller');
   const didAutoSnapRef = useRef(false);
 
   const loadDashboard = useCallback(async () => {
     const trendFrom = addDaysKey(selectedDateKey, trendRange === '7d' ? -6 : -13);
     try {
-      const [sumRes, trendRes, tblRes, logRes] = await Promise.all([
+      const [sumRes, trendRes, tblRes, logRes, menuReportRes] = await Promise.all([
         api.getReportSummary(selectedDateKey, selectedDateKey),
         api.getReportSalesTrend(trendFrom, selectedDateKey, 'day'),
         api.getLiveTables(),
         api.getActivityLogs({ limit: 25 }),
+        api.getReportMenu(selectedDateKey, selectedDateKey),
       ]);
       // If today has 0 orders on initial load (e.g. demo seeded up to latest date), snap to latest order date
       if (!didAutoSnapRef.current && sumRes.orderCount === 0) {
@@ -229,6 +234,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
       setTrendSeries(trendRes.series);
       setTables(tblRes.tables);
       setLogs(logRes.logs);
+      setTopMenus(menuReportRes.items.slice(0, 6));
     } catch {
       // Errors surface gracefully via existing state
     }
@@ -378,7 +384,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
   const pillBars =
     impactMode === 'omzet'
       ? [
-          { label: 'Kemarin', h: Math.max(18, Math.round((prevTotal / pillMax) * 100)), highlight: false },
+          { label: 'Minggu Lalu', h: Math.max(18, Math.round((prevTotal / pillMax) * 100)), highlight: false },
           {
             label: 'Hari Ini',
             h: Math.max(24, Math.round((todayTotal / pillMax) * 100)),
@@ -388,7 +394,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
           { label: 'Target', h: Math.max(20, Math.round((DAILY_TARGET / pillMax) * 100)), highlight: false },
         ]
       : [
-          { label: 'Kemarin', h: Math.max(18, Math.round((prevOrders / pillMax) * 100)), highlight: false },
+          { label: 'Minggu Lalu', h: Math.max(18, Math.round((prevOrders / pillMax) * 100)), highlight: false },
           {
             label: 'Hari Ini',
             h: Math.max(24, Math.round((todayOrders / pillMax) * 100)),
@@ -1030,8 +1036,31 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
             transition={{ duration: 0.55, delay: 0.24, ease: EASE_RISE }}
             className="admin-card p-3.5 pb-2.5"
           >
-            <div className="flex items-center justify-between mb-2.5 px-0.5">
-              <h2 className="text-[16px] font-semibold text-[#2a1d15]">Margin Menu</h2>
+            <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMenuCarouselMode('bestseller')}
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                    menuCarouselMode === 'bestseller'
+                      ? 'bg-[#2e1f17] text-[#fbf1e6]'
+                      : 'text-[#6a5546] hover:bg-[#2a1d15]/8'
+                  }`}
+                >
+                  Menu Terlaris
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMenuCarouselMode('margin')}
+                  className={`rounded-full px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                    menuCarouselMode === 'margin'
+                      ? 'bg-[#2e1f17] text-[#fbf1e6]'
+                      : 'text-[#6a5546] hover:bg-[#2a1d15]/8'
+                  }`}
+                >
+                  Margin Menu
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => onEditRecipe(lowestMarginMenu?.id ?? menus[0]?.id ?? '')}
@@ -1042,46 +1071,90 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
             </div>
 
             <div className="flex gap-2.5 overflow-x-auto pb-2 snap-x">
-              {menuAnalytics.slice(0, 6).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onEditRecipe(item.id)}
-                  className="snap-start flex-none w-[144px] text-left bg-white rounded-[18px] p-1.5 border border-[#2a1d15]/6 shadow-sm hover:-translate-y-1 transition-transform cursor-pointer"
-                >
-                  <div className="relative h-[84px] rounded-[13px] overflow-hidden bg-[#ede6df]">
-                    <img
-                      src={getMenuPhoto(item)}
-                      alt={item.name}
-                      width={160}
-                      height={100}
-                      loading="lazy"
-                      className="w-full h-full object-cover object-[center_26%]"
-                    />
-                    <span
-                      className={`absolute right-1.5 bottom-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full tabular-nums ${
-                        item.marginPercent < 55
-                          ? 'bg-rose-700 text-white'
-                          : 'bg-[#2e1f17] text-[#fbf1e6]'
-                      }`}
+              {menuCarouselMode === 'bestseller' && topMenus.length > 0
+                ? topMenus.map((tm, idx) => {
+                    const matched = menus.find((m) => m.id === tm.menuItemId);
+                    return (
+                      <button
+                        key={tm.menuItemId}
+                        type="button"
+                        onClick={() => onEditRecipe(tm.menuItemId)}
+                        className="snap-start flex-none w-[148px] text-left bg-white rounded-[18px] p-1.5 border border-[#2a1d15]/6 shadow-sm hover:-translate-y-1 transition-transform cursor-pointer"
+                      >
+                        <div className="relative h-[84px] rounded-[13px] overflow-hidden bg-[#ede6df]">
+                          <img
+                            src={
+                              matched
+                                ? getMenuPhoto(matched)
+                                : '/images/v2/palm-latte-cutout.png'
+                            }
+                            alt={tm.name}
+                            width={160}
+                            height={100}
+                            loading="lazy"
+                            className="w-full h-full object-cover object-[center_26%]"
+                          />
+                          <span className="absolute left-1.5 top-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#3a2619]/90 text-[#f0cfa6] tabular-nums">
+                            #{idx + 1}
+                          </span>
+                          <span className="absolute right-1.5 bottom-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#163B28] text-[#F5ECE2] tabular-nums">
+                            {tm.qty} terjual
+                          </span>
+                        </div>
+                        <div className="px-1 pt-2 pb-1">
+                          <div className="font-display font-semibold text-[15px] leading-tight text-[#2a1d15] line-clamp-2 min-h-[36px]">
+                            {tm.name}
+                          </div>
+                          <div className="flex items-center justify-between text-[10.5px] text-[#8a786b] mt-1 tabular-nums">
+                            <span>Margin {tm.marginPct.toFixed(0)}%</span>
+                            <span className="font-semibold text-[#7a4a2b]">
+                              {formatRp(tm.revenue)}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                : menuAnalytics.slice(0, 6).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onEditRecipe(item.id)}
+                      className="snap-start flex-none w-[144px] text-left bg-white rounded-[18px] p-1.5 border border-[#2a1d15]/6 shadow-sm hover:-translate-y-1 transition-transform cursor-pointer"
                     >
-                      {item.marginPercent.toFixed(0)}%
-                    </span>
-                  </div>
-                  <div className="px-1 pt-2 pb-1">
-                    <div className="font-display font-semibold text-[15px] leading-tight text-[#2a1d15] line-clamp-2 min-h-[36px]">
-                      {item.name}
-                    </div>
-                    <div className="flex items-center justify-between text-[10.5px] text-[#8a786b] mt-1 tabular-nums">
-                      <span className="inline-flex items-center gap-0.5">
-                        <Calendar className="w-2.5 h-2.5" aria-hidden="true" />
-                        HPP {formatRp(item.hpp)}
-                      </span>
-                      <span className="font-semibold text-[#7a4a2b]">{formatRp(item.price)}</span>
-                    </div>
-                  </div>
-                </button>
-              ))}
+                      <div className="relative h-[84px] rounded-[13px] overflow-hidden bg-[#ede6df]">
+                        <img
+                          src={getMenuPhoto(item)}
+                          alt={item.name}
+                          width={160}
+                          height={100}
+                          loading="lazy"
+                          className="w-full h-full object-cover object-[center_26%]"
+                        />
+                        <span
+                          className={`absolute right-1.5 bottom-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full tabular-nums ${
+                            item.marginPercent < 55
+                              ? 'bg-rose-700 text-white'
+                              : 'bg-[#2e1f17] text-[#fbf1e6]'
+                          }`}
+                        >
+                          {item.marginPercent.toFixed(0)}%
+                        </span>
+                      </div>
+                      <div className="px-1 pt-2 pb-1">
+                        <div className="font-display font-semibold text-[15px] leading-tight text-[#2a1d15] line-clamp-2 min-h-[36px]">
+                          {item.name}
+                        </div>
+                        <div className="flex items-center justify-between text-[10.5px] text-[#8a786b] mt-1 tabular-nums">
+                          <span className="inline-flex items-center gap-0.5">
+                            <Calendar className="w-2.5 h-2.5" aria-hidden="true" />
+                            HPP {formatRp(item.hpp)}
+                          </span>
+                          <span className="font-semibold text-[#7a4a2b]">{formatRp(item.price)}</span>
+                        </div>
+                      </div>
+                    </button>
+                  ))}
             </div>
           </motion.section>
 

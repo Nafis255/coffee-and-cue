@@ -30,6 +30,7 @@ export function App() {
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
+  const [playAdminIntro, setPlayAdminIntro] = useState(false);
   const [screen, setScreen] = useState<AdminScreenId>('A2');
   const [selectedRecipeMenuId, setSelectedRecipeMenuId] = useState<string | undefined>(undefined);
   const [menus, setMenus] = useState<ApiMenuItem[]>([]);
@@ -88,6 +89,7 @@ export function App() {
   const handleLogout = () => {
     void api.logout().catch(() => {});
     clearSession();
+    setPlayAdminIntro(false);
     setUser(null);
     setMenus([]);
     setIngredients([]);
@@ -113,6 +115,7 @@ export function App() {
     return (
       <A1Login
         onLoginSuccess={(loggedInUser) => {
+          setPlayAdminIntro(true);
           setUser(loggedInUser);
           setScreen('A2');
         }}
@@ -126,6 +129,8 @@ export function App() {
       onNavigate={handleNavigate}
       user={user}
       onLogout={handleLogout}
+      playIntroOnMount={playAdminIntro}
+      onIntroComplete={() => setPlayAdminIntro(false)}
     >
       {loadError && (
         <div className="mb-4 rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800 flex items-center justify-between gap-2">

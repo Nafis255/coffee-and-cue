@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { ArrowRight, KeyRound, Mail, ShieldCheck, UserCog } from 'lucide-react';
 import { api, saveSession, type AuthUser } from '../lib/api.js';
 
@@ -11,7 +12,31 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
   const [password, setPassword] = useState('CoffeeCue2026!');
   const [submittingForm, setSubmittingForm] = useState(false);
   const [loadingRole, setLoadingRole] = useState<'owner' | 'manager' | null>(null);
+  const [transitioningToIntro, setTransitioningToIntro] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const transitionTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerIntroTransition = (loggedInUser: AuthUser) => {
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      onLoginSuccess(loggedInUser);
+      return;
+    }
+    setTransitioningToIntro(true);
+    transitionTimerRef.current = window.setTimeout(() => {
+      onLoginSuccess(loggedInUser);
+    }, 360);
+  };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -20,10 +45,9 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
     try {
       const res = await api.passwordLogin(email.trim(), password);
       saveSession(res.token, res.user);
-      onLoginSuccess(res.user);
+      triggerIntroTransition(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk dengan email dan kata sandi');
-    } finally {
       setSubmittingForm(false);
     }
   };
@@ -34,19 +58,38 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
     try {
       const res = await api.demoLogin(role);
       saveSession(res.token, res.user);
-      onLoginSuccess(res.user);
+      triggerIntroTransition(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk ke server API');
-    } finally {
       setLoadingRole(null);
     }
   };
 
-  const isBusy = submittingForm || loadingRole !== null;
+  const isBusy = submittingForm || loadingRole !== null || transitioningToIntro;
 
   return (
-    <div className="admin-stage min-h-screen flex items-center justify-center p-4 sm:p-8">
-      <div className="admin-shell w-full max-w-4xl rounded-[30px] p-5 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-stretch">
+    <div className="admin-stage relative min-h-screen flex items-center justify-center p-4 sm:p-8 overflow-hidden">
+      <motion.div
+        aria-hidden="true"
+        initial={false}
+        animate={{ opacity: transitioningToIntro ? 1 : 0 }}
+        transition={{ duration: 0.36, ease: [0.4, 0, 0.2, 1] }}
+        className="fixed inset-0 z-30 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(60% 55% at 50% 50%, #5a3a26 0%, #2b1b12 45%, #140b06 100%)',
+        }}
+      />
+      <motion.div
+        initial={false}
+        animate={
+          transitioningToIntro
+            ? { opacity: 0, scale: 0.96, y: -6 }
+            : { opacity: 1, scale: 1, y: 0 }
+        }
+        transition={{ duration: 0.34, ease: [0.4, 0, 0.2, 1] }}
+        className="admin-shell relative z-10 w-full max-w-4xl rounded-[30px] p-5 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-stretch"
+      >
         {/* Left Espresso Hero Card */}
         <div className="md:col-span-5 admin-hero p-6 sm:p-7 flex flex-col justify-between relative overflow-hidden">
           <div
@@ -187,7 +230,7 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
             </button>
           </div>
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }

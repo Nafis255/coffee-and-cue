@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, Plus, Radio, Trash2 } from 'lucide-react';
+import { Clock, Pencil, Plus, Radio, Trash2 } from 'lucide-react';
 import { parseTimeToOpMinutes } from '@coffee-and-cue/shared';
 import {
   api,
@@ -24,6 +24,16 @@ export function A8TablesRates() {
   // Add Table state
   const [newCode, setNewCode] = useState('');
   const [newType, setNewType] = useState<'regular' | 'vip'>('regular');
+  const [newTaxCategory, setNewTaxCategory] = useState<'hiburan' | 'hiburan_khusus'>('hiburan');
+  const [newRelayId, setNewRelayId] = useState('');
+
+  // Edit Table state
+  const [editingTableId, setEditingTableId] = useState<string | null>(null);
+  const [editTableCode, setEditTableCode] = useState('');
+  const [editTableType, setEditTableType] = useState<'regular' | 'vip'>('regular');
+  const [editTableTax, setEditTableTax] = useState<'hiburan' | 'hiburan_khusus'>('hiburan');
+  const [editTableRelay, setEditTableRelay] = useState('');
+  const [editTableActive, setEditTableActive] = useState(true);
 
   // Add Rate Plan state
   const [rpName, setRpName] = useState('');
@@ -32,6 +42,15 @@ export function A8TablesRates() {
   const [rpStart, setRpStart] = useState('10:00');
   const [rpEnd, setRpEnd] = useState('18:00');
   const [rpPriceText, setRpPriceText] = useState('45000');
+
+  // Edit Rate Plan state
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [editRpName, setEditRpName] = useState('');
+  const [editRpTableType, setEditRpTableType] = useState<'regular' | 'vip'>('regular');
+  const [editRpDayType, setEditRpDayType] = useState<'weekday' | 'weekend' | 'all'>('weekday');
+  const [editRpStart, setEditRpStart] = useState('10:00');
+  const [editRpEnd, setEditRpEnd] = useState('18:00');
+  const [editRpPriceText, setEditRpPriceText] = useState('45000');
 
   const [confirmDelTableId, setConfirmDelTableId] = useState<string | null>(null);
   const [confirmDelPlanId, setConfirmDelPlanId] = useState<string | null>(null);
@@ -76,12 +95,85 @@ export function A8TablesRates() {
     setError(null);
     setNotice(null);
     try {
-      await api.createTable({ code: newCode.trim().toUpperCase(), type: newType });
+      await api.createTable({
+        code: newCode.trim().toUpperCase(),
+        type: newType,
+        taxCategory: newTaxCategory,
+        relayId: newRelayId.trim() || null,
+        active: true,
+      });
       setNewCode('');
+      setNewRelayId('');
       setNotice('Meja baru ditambahkan dan disiarkan ke POS.');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menambah meja');
+    }
+  };
+
+  const startEditTable = (t: ApiPlayTable) => {
+    setEditingTableId(t.id);
+    setEditTableCode(t.code);
+    setEditTableType(t.type);
+    setEditTableTax(t.taxCategory ?? 'hiburan');
+    setEditTableRelay(t.relayId ?? '');
+    setEditTableActive(t.active);
+    setError(null);
+  };
+
+  const handleSaveTableEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTableId || !editTableCode.trim()) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await api.updateTable(editingTableId, {
+        code: editTableCode.trim().toUpperCase(),
+        type: editTableType,
+        taxCategory: editTableTax,
+        relayId: editTableRelay.trim() || null,
+        active: editTableActive,
+      });
+      setEditingTableId(null);
+      setNotice('Konfigurasi meja diperbarui.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memperbarui meja');
+    }
+  };
+
+  const startEditPlan = (p: ApiRatePlan) => {
+    setEditingPlanId(p.id);
+    setEditRpName(p.name);
+    setEditRpTableType(p.tableType);
+    setEditRpDayType(p.dayType);
+    setEditRpStart(p.startTime);
+    setEditRpEnd(p.endTime);
+    setEditRpPriceText(String(p.pricePerHour));
+    setError(null);
+  };
+
+  const handleSavePlanEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPlanId) return;
+    const pricePerHour = Number.parseInt(editRpPriceText.replace(/\D/g, '') || '0', 10);
+    if (!editRpName.trim() || pricePerHour <= 0) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await api.updateRatePlan(editingPlanId, {
+        name: editRpName.trim(),
+        tableType: editRpTableType,
+        dayType: editRpDayType,
+        startTime: editRpStart,
+        endTime: editRpEnd,
+        pricePerHour,
+      });
+      setEditingPlanId(null);
+      setNotice('Paket tarif diperbarui & tervalidasi tanpa tumpang tindih.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memperbarui paket tarif');
     }
   };
 
@@ -158,7 +250,7 @@ export function A8TablesRates() {
           </h1>
           <p className="mt-1 text-xs text-[#faecdc]/65">
             Setiap perubahan langsung divalidasi oleh mesin anti-overlap dan disiarkan realtime ke
-            denah meja kasir (`K4`).
+            denah meja kasir (K4).
           </p>
         </div>
 
@@ -324,6 +416,73 @@ export function A8TablesRates() {
             </button>
           </form>
 
+          {editingPlanId && (
+            <form
+              onSubmit={handleSavePlanEdit}
+              className="rounded-2xl bg-[#fbf5ec] border border-[#a0673f]/30 p-3.5 grid grid-cols-6 gap-2"
+            >
+              <div className="col-span-6 flex items-center justify-between text-xs font-bold text-[#2a1d15]">
+                <span>Ubah Paket Tarif</span>
+                <button
+                  type="button"
+                  onClick={() => setEditingPlanId(null)}
+                  className="text-[11px] font-semibold text-[#8a786b] cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+              <input
+                type="text"
+                required
+                value={editRpName}
+                onChange={(e) => setEditRpName(e.target.value)}
+                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+              />
+              <select
+                value={editRpTableType}
+                onChange={(e) => setEditRpTableType(e.target.value as 'regular' | 'vip')}
+                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+              >
+                <option value="regular">Reguler</option>
+                <option value="vip">VIP</option>
+              </select>
+              <select
+                value={editRpDayType}
+                onChange={(e) => setEditRpDayType(e.target.value as 'weekday' | 'weekend' | 'all')}
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs outline-none"
+              >
+                <option value="weekday">Weekday</option>
+                <option value="weekend">Weekend</option>
+                <option value="all">Semua Hari</option>
+              </select>
+              <input
+                type="time"
+                value={editRpStart}
+                onChange={(e) => setEditRpStart(e.target.value)}
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs tabular-nums outline-none"
+              />
+              <input
+                type="time"
+                value={editRpEnd}
+                onChange={(e) => setEditRpEnd(e.target.value)}
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs tabular-nums outline-none"
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={editRpPriceText}
+                onChange={(e) => setEditRpPriceText(e.target.value.replace(/\D/g, ''))}
+                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
+              />
+              <button
+                type="submit"
+                className="col-span-3 rounded-xl bg-[#3a2619] text-[#f0cfa6] text-xs font-bold py-1.5 cursor-pointer"
+              >
+                Simpan Tarif
+              </button>
+            </form>
+          )}
+
           <div className="divide-y divide-[#2a1d15]/8 text-xs">
             {ratePlans.map((p) => (
               <div key={p.id} className="py-3 flex items-center justify-between gap-2">
@@ -333,10 +492,18 @@ export function A8TablesRates() {
                     {p.tableType.toUpperCase()} · {p.dayType} · {p.startTime}–{p.endTime}
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
                   <span className="font-bold tabular-nums text-[#2a1d15]">
                     {formatRp(p.pricePerHour)}/jam
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => startEditPlan(p)}
+                    aria-label={`Ubah tarif ${p.name}`}
+                    className="p-1.5 rounded-full bg-[#2a1d15]/8 hover:bg-[#2a1d15]/15 text-[#2a1d15] cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleDeletePlan(p)}
@@ -361,14 +528,14 @@ export function A8TablesRates() {
             Daftar Meja ({tables.length})
           </h2>
 
-          <form onSubmit={handleAddTable} className="flex gap-2">
+          <form onSubmit={handleAddTable} className="grid grid-cols-2 gap-2">
             <input
               type="text"
               required
               value={newCode}
               onChange={(e) => setNewCode(e.target.value)}
               placeholder="Kode (M09 / V03)"
-              className="flex-1 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold outline-none"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold outline-none"
             />
             <select
               value={newType}
@@ -378,14 +545,91 @@ export function A8TablesRates() {
               <option value="regular">Reguler</option>
               <option value="vip">VIP</option>
             </select>
+            <select
+              value={newTaxCategory}
+              onChange={(e) => setNewTaxCategory(e.target.value as 'hiburan' | 'hiburan_khusus')}
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+            >
+              <option value="hiburan">PBJT Hiburan</option>
+              <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
+            </select>
+            <input
+              type="text"
+              value={newRelayId}
+              onChange={(e) => setNewRelayId(e.target.value)}
+              placeholder="Relay IoT (opsional)"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-mono outline-none"
+            />
             <button
               type="submit"
-              className="rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="col-span-2 rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3.5 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah</span>
+              <span>Tambah Meja Baru</span>
             </button>
           </form>
+
+          {editingTableId && (
+            <form
+              onSubmit={handleSaveTableEdit}
+              className="rounded-2xl bg-[#fbf5ec] border border-[#a0673f]/30 p-3.5 grid grid-cols-2 gap-2"
+            >
+              <div className="col-span-2 flex items-center justify-between text-xs font-bold text-[#2a1d15]">
+                <span>Ubah Meja</span>
+                <button
+                  type="button"
+                  onClick={() => setEditingTableId(null)}
+                  className="text-[11px] font-semibold text-[#8a786b] cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+              <input
+                type="text"
+                required
+                value={editTableCode}
+                onChange={(e) => setEditTableCode(e.target.value)}
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-semibold outline-none"
+              />
+              <select
+                value={editTableType}
+                onChange={(e) => setEditTableType(e.target.value as 'regular' | 'vip')}
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+              >
+                <option value="regular">Reguler</option>
+                <option value="vip">VIP</option>
+              </select>
+              <select
+                value={editTableTax}
+                onChange={(e) => setEditTableTax(e.target.value as 'hiburan' | 'hiburan_khusus')}
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+              >
+                <option value="hiburan">PBJT Hiburan</option>
+                <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
+              </select>
+              <input
+                type="text"
+                value={editTableRelay}
+                onChange={(e) => setEditTableRelay(e.target.value)}
+                placeholder="Relay IoT (opsional)"
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-mono outline-none"
+              />
+              <label className="col-span-2 inline-flex items-center gap-2 text-xs font-semibold text-[#2a1d15]">
+                <input
+                  type="checkbox"
+                  checked={editTableActive}
+                  onChange={(e) => setEditTableActive(e.target.checked)}
+                />
+                <span>Meja Aktif untuk Disewa</span>
+              </label>
+              <button
+                type="submit"
+                className="col-span-2 rounded-xl bg-[#3a2619] text-[#f0cfa6] py-1.5 text-xs font-bold cursor-pointer"
+              >
+                Simpan Perubahan Meja
+              </button>
+            </form>
+          )}
 
           <div className="divide-y divide-[#2a1d15]/8 text-xs">
             {tables.map((t) => (
@@ -399,9 +643,11 @@ export function A8TablesRates() {
                   </div>
                   <div className="text-[11px] text-[#8a786b]">
                     {t.status === 'occupied' ? 'Sedang bermain (live)' : 'Tersedia'}
+                    {t.taxCategory ? ` · ${t.taxCategory}` : ''}
+                    {t.relayId ? ` · Relay: ${t.relayId}` : ''}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                       t.status === 'occupied'
@@ -411,6 +657,14 @@ export function A8TablesRates() {
                   >
                     {t.status === 'occupied' ? 'Aktif' : 'Kosong'}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => startEditTable(t)}
+                    aria-label={`Ubah meja ${t.code}`}
+                    className="p-1.5 rounded-full bg-[#2a1d15]/8 hover:bg-[#2a1d15]/15 text-[#2a1d15] cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteTable(t)}

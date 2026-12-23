@@ -42,6 +42,8 @@ export const A10OrderHistory: React.FC = () => {
   // 2-step void confirmation state with 4s auto-reset
   const [voidReason, setVoidReason] = useState('');
   const [confirmVoidArmed, setConfirmVoidArmed] = useState(false);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [voiding, setVoiding] = useState(false);
 
   const loadOrders = useCallback(async () => {
@@ -52,6 +54,8 @@ export const A10OrderHistory: React.FC = () => {
         status: statusFilter || undefined,
         type: typeFilter || undefined,
         search: search.trim() || undefined,
+        from: fromDate || undefined,
+        to: toDate || undefined,
         limit: 80,
       });
       setOrders(res.orders);
@@ -63,7 +67,7 @@ export const A10OrderHistory: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, typeFilter, search, selectedId]);
+  }, [statusFilter, typeFilter, search, fromDate, toDate, selectedId]);
 
   useEffect(() => {
     void loadOrders();
@@ -196,6 +200,23 @@ export const A10OrderHistory: React.FC = () => {
           <option value="takeaway">Takeaway</option>
           <option value="table_play">Meja Biliar</option>
         </select>
+        <div className="flex items-center gap-1.5 text-xs">
+          <input
+            type="date"
+            aria-label="Tanggal mulai"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
+          />
+          <span className="text-[#8a786b]">s/d</span>
+          <input
+            type="date"
+            aria-label="Tanggal akhir"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
+          />
+        </div>
       </div>
 
       {/* Master-Detail Split */}
@@ -313,9 +334,23 @@ export const A10OrderHistory: React.FC = () => {
                     </div>
                   ))}
                   {detail.sessions.map((s) => (
-                    <div key={s.id} className="flex justify-between text-[#7a4a2b]">
-                      <span>Meja {s.tableCode} (Sesi Biliar)</span>
-                      <span className="font-semibold">{formatRp(s.amount)}</span>
+                    <div key={s.id} className="space-y-0.5 text-[#7a4a2b]">
+                      <div className="flex justify-between">
+                        <span>Meja {s.tableCode} (Sesi Biliar)</span>
+                        <span className="font-semibold">{formatRp(s.amount)}</span>
+                      </div>
+                      {Array.isArray(s.rateBreakdown) &&
+                        s.rateBreakdown.map((rb, idx) => (
+                          <div
+                            key={idx}
+                            className="flex justify-between pl-3 text-[11px] text-[#8a786b]"
+                          >
+                            <span>
+                              • {rb.label} ({rb.minutes} mnt)
+                            </span>
+                            <span>{formatRp(rb.amount)}</span>
+                          </div>
+                        ))}
                     </div>
                   ))}
                 </div>
@@ -337,10 +372,22 @@ export const A10OrderHistory: React.FC = () => {
                   <span>Service Charge</span>
                   <span>{formatRp(detail.service)}</span>
                 </div>
-                <div className="flex justify-between text-[#8a786b]">
-                  <span>PBJT</span>
-                  <span>{formatRp(detail.tax)}</span>
-                </div>
+                {Array.isArray(detail.taxBreakdown) && detail.taxBreakdown.length > 0 ? (
+                  detail.taxBreakdown.map((tb) => (
+                    <div key={tb.category} className="flex justify-between text-[#8a786b]">
+                      <span>
+                        PBJT {tb.category === 'fnb' ? 'F&B' : tb.category === 'hiburan' ? 'Hiburan' : 'Hiburan Khusus'} (
+                        {(tb.taxRateBps / 100).toFixed(0)}%)
+                      </span>
+                      <span>{formatRp(tb.tax)}</span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="flex justify-between text-[#8a786b]">
+                    <span>PBJT</span>
+                    <span>{formatRp(detail.tax)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-sm font-bold text-[#2a1d15] pt-1.5 border-t border-[#2a1d15]/10">
                   <span>Total Tagihan</span>
                   <span>{formatRp(detail.total)}</span>

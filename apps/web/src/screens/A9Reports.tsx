@@ -311,8 +311,21 @@ export const A9Reports: React.FC = () => {
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             {[
-              { label: 'Total Omzet', val: formatRp(summary?.revenue ?? 0), sub: `${summary?.orderCount ?? 0} pesanan lunas` },
-              { label: 'F&B vs Meja', val: formatRp(summary?.fnbRevenue ?? 0), sub: `Meja: ${formatRp(summary?.tableRevenue ?? 0)}` },
+              {
+                label: 'Total Omzet',
+                val: formatRp(summary?.revenue ?? 0),
+                sub: `${summary?.orderCount ?? 0} pesanan · ${
+                  summary?.comparison?.revenueDeltaPct !== null &&
+                  summary?.comparison?.revenueDeltaPct !== undefined
+                    ? `${summary.comparison.revenueDeltaPct >= 0 ? '+' : ''}${summary.comparison.revenueDeltaPct}% vs periode pembanding`
+                    : 'Periode berjalan'
+                }`,
+              },
+              {
+                label: 'Rata-rata Pesanan (AOV)',
+                val: formatRp(summary?.avgOrderValue ?? 0),
+                sub: `F&B ${formatRp(summary?.fnbRevenue ?? 0)} · Meja ${formatRp(summary?.tableRevenue ?? 0)}`,
+              },
               { label: 'Laba Kotor (HPP)', val: formatRp(summary?.grossProfit ?? 0), sub: `Margin ${summary?.grossMarginPct ?? 0}%` },
               { label: 'Total PBJT + Service', val: formatRp((summary?.tax ?? 0) + (summary?.service ?? 0)), sub: `Void: ${summary?.voidCount ?? 0} transaksi` },
             ].map((k) => (
@@ -534,6 +547,11 @@ export const A9Reports: React.FC = () => {
       )}
 
       {/* TAB 4: SHIFT RECONCILIATION */}
+      {tab === 'shifts' && !shiftDetail && (
+        <div className="admin-card p-8 text-center text-xs text-[#8a786b]">
+          Belum ada data shift kasir pada rentang tanggal ini.
+        </div>
+      )}
       {tab === 'shifts' && shiftDetail && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="admin-card p-5 space-y-3">
@@ -574,6 +592,14 @@ export const A9Reports: React.FC = () => {
                   </span>
                 </div>
               )}
+              {shiftDetail.shift.closeNote && (
+                <div className="pt-2 border-t border-[#2a1d15]/10">
+                  <div className="text-[11px] font-semibold text-[#8a786b]">Catatan Tutup Shift / Selisih Kas</div>
+                  <div className="mt-1 rounded-xl bg-[#fbf5ec] border border-[#2a1d15]/10 px-3 py-2 text-xs text-[#2a1d15]">
+                    {shiftDetail.shift.closeNote}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -607,7 +633,9 @@ export const A9Reports: React.FC = () => {
                 Rekap Pajak Bulanan PBJT Tahun {taxYear} (RPT-08)
               </h2>
               <p className="text-[11px] text-[#8a786b]">
-                Dipisah per kategori PBJT F&amp;B, Hiburan Biliar, dan Hiburan Khusus (VIP).
+                Dipisah per kategori PBJT F&amp;B, Hiburan Biliar, dan Hiburan Khusus. Data omzet
+                bruto ini merupakan bahan rekap internal pemilik untuk pelaporan PBJT &amp; acuan
+                PPh Final UMKM (bukan pelaporan/konsultasi pajak resmi).
               </p>
             </div>
             <button

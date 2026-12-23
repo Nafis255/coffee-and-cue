@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChefHat, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ChefHat, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { api, formatRp, type ApiMenuItem } from '../lib/api.js';
 
 interface A3MenuManagerProps {
@@ -8,7 +8,12 @@ interface A3MenuManagerProps {
   onOpenRecipe: (menuId: string) => void;
 }
 
-const CATEGORIES = ['Kopi Signature', 'Non-Kopi', 'Makanan', 'Cemilan'];
+const DEFAULT_CATEGORIES = ['Kopi Signature', 'Non-Kopi', 'Makanan', 'Cemilan'];
+const TAX_LABELS: Record<'fnb' | 'hiburan' | 'hiburan_khusus', string> = {
+  fnb: 'PBJT F&B',
+  hiburan: 'PBJT Hiburan',
+  hiburan_khusus: 'PBJT Hiburan Khusus',
+};
 
 export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerProps) {
   const [search, setSearch] = useState('');
@@ -16,8 +21,21 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<string>('Kopi Signature');
+  const [customCategory, setCustomCategory] = useState('');
   const [priceText, setPriceText] = useState('32000');
+  const [taxCategory, setTaxCategory] = useState<'fnb' | 'hiburan' | 'hiburan_khusus'>('fnb');
   const [saving, setSaving] = useState(false);
+
+  // Edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editCustomCategory, setEditCustomCategory] = useState('');
+  const [editPriceText, setEditPriceText] = useState('');
+  const [editTaxCategory, setEditTaxCategory] = useState<'fnb' | 'hiburan' | 'hiburan_khusus'>('fnb');
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [undoMenu, setUndoMenu] = useState<{ id: string; name: string } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
@@ -27,6 +45,14 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
       if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
     };
   }, []);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>(DEFAULT_CATEGORIES);
+    for (const m of menus) {
+      if (m.category.trim()) set.add(m.category.trim());
+    }
+    return Array.from(set);
+  }, [menus]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -40,21 +66,74 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const price = Number.parseInt(priceText.replace(/\D/g, '') || '0', 10);
-    if (!name.trim() || price <= 0) return;
+    const resolvedCategory =
+      category === '__custom__' ? customCategory.trim() : category.trim();
+    if (!name.trim() || !resolvedCategory || price <= 0) return;
     setSaving(true);
+    setErrorMsg(null);
     try {
-      await api.createMenuItem({ name: name.trim(), category, price, taxCategory: 'fnb', active: true });
+      await api.createMenuItem({
+        name: name.trim(),
+        category: resolvedCategory,
+        price,
+        taxCategory,
+        active: true,
+      });
       setName('');
+      setCustomCategory('');
+      if (category === '__custom__') setCategory(resolvedCategory);
       setShowAdd(false);
       await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menambah menu baru');
     } finally {
       setSaving(false);
     }
   };
 
+  const startEdit = (item: ApiMenuItem) => {
+    setEditingId(item.id);
+    setEditName(item.name);
+    setEditCategory(item.category);
+    setEditCustomCategory('');
+    setEditPriceText(String(item.price));
+    setEditTaxCategory(item.taxCategory);
+    setErrorMsg(null);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingId) return;
+    const price = Number.parseInt(editPriceText.replace(/\D/g, '') || '0', 10);
+    const resolvedCategory =
+      editCategory === '__custom__' ? editCustomCategory.trim() : editCategory.trim();
+    if (!editName.trim() || !resolvedCategory || price <= 0) return;
+    setSavingEdit(true);
+    setErrorMsg(null);
+    try {
+      await api.updateMenuItem(editingId, {
+        name: editName.trim(),
+        category: resolvedCategory,
+        price,
+        taxCategory: editTaxCategory,
+      });
+      setEditingId(null);
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memperbarui menu');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const handleToggleActive = async (item: ApiMenuItem) => {
-    await api.updateMenuItem(item.id, { active: !item.active });
-    await onRefresh();
+    setErrorMsg(null);
+    try {
+      await api.updateMenuItem(item.id, { active: !item.active });
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengubah status menu');
+    }
   };
 
   const handleDelete = async (item: ApiMenuItem) => {
@@ -66,11 +145,16 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
       return;
     }
     setConfirmDeleteId(null);
-    await api.deleteMenuItem(item.id);
-    setUndoMenu({ id: item.id, name: item.name });
-    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
-    undoTimerRef.current = window.setTimeout(() => setUndoMenu(null), 5000);
-    await onRefresh();
+    setErrorMsg(null);
+    try {
+      await api.deleteMenuItem(item.id);
+      setUndoMenu({ id: item.id, name: item.name });
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = window.setTimeout(() => setUndoMenu(null), 5000);
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus menu');
+    }
   };
 
   const handleRestoreMenu = async () => {
@@ -78,8 +162,13 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
     const target = undoMenu;
     setUndoMenu(null);
     if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
-    await api.restoreMenuItem(target.id);
-    await onRefresh();
+    setErrorMsg(null);
+    try {
+      await api.restoreMenuItem(target.id);
+      await onRefresh();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengembalikan menu');
+    }
   };
 
   return (
@@ -110,8 +199,14 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
         </button>
       </section>
 
+      {errorMsg && (
+        <div className="rounded-2xl bg-rose-600/15 border border-rose-600/30 px-4 py-2.5 text-xs font-semibold text-rose-800">
+          {errorMsg}
+        </div>
+      )}
+
       {showAdd && (
-        <form onSubmit={handleCreate} className="admin-card p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+        <form onSubmit={handleCreate} className="admin-card p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
           <div className="sm:col-span-2">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
               Nama Menu
@@ -134,14 +229,41 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               onChange={(e) => setCategory(e.target.value)}
               className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
             >
-              {CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
               ))}
+              <option value="__custom__">+ Kategori baru...</option>
+            </select>
+            {category === '__custom__' && (
+              <input
+                type="text"
+                required
+                value={customCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+                placeholder="Nama kategori baru"
+                className="mt-1.5 w-full rounded-xl bg-white border border-[#a0673f]/40 px-3 py-1.5 text-xs outline-none"
+              />
+            )}
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+              Kategori Pajak
+            </label>
+            <select
+              value={taxCategory}
+              onChange={(e) =>
+                setTaxCategory(e.target.value as 'fnb' | 'hiburan' | 'hiburan_khusus')
+              }
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+            >
+              <option value="fnb">PBJT F&amp;B</option>
+              <option value="hiburan">PBJT Hiburan</option>
+              <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
             </select>
           </div>
-          <div className="flex gap-2">
+          <div className="sm:col-span-2 flex gap-2">
             <div className="flex-1">
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
                 Harga (Rp)
@@ -157,9 +279,103 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-[#3a2619] text-[#fbf1e6] px-4 py-2 text-xs font-semibold cursor-pointer"
+              className="rounded-xl bg-[#3a2619] text-[#fbf1e6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px]"
             >
               Simpan
+            </button>
+          </div>
+        </form>
+      )}
+
+      {editingId && (
+        <form
+          onSubmit={handleSaveEdit}
+          className="admin-card p-5 border border-[#a0673f]/30 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+        >
+          <div className="sm:col-span-6 flex items-center justify-between">
+            <span className="text-xs font-bold text-[#2a1d15]">Ubah Detail Menu</span>
+            <button
+              type="button"
+              onClick={() => setEditingId(null)}
+              className="text-xs font-semibold text-[#8a786b] hover:text-[#2a1d15] cursor-pointer"
+            >
+              Batal
+            </button>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+              Nama Menu
+            </label>
+            <input
+              type="text"
+              required
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+              Kategori
+            </label>
+            <select
+              value={editCategory}
+              onChange={(e) => setEditCategory(e.target.value)}
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+            >
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+              <option value="__custom__">+ Kategori baru...</option>
+            </select>
+            {editCategory === '__custom__' && (
+              <input
+                type="text"
+                required
+                value={editCustomCategory}
+                onChange={(e) => setEditCustomCategory(e.target.value)}
+                placeholder="Nama kategori baru"
+                className="mt-1.5 w-full rounded-xl bg-white border border-[#a0673f]/40 px-3 py-1.5 text-xs outline-none"
+              />
+            )}
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+              Kategori Pajak
+            </label>
+            <select
+              value={editTaxCategory}
+              onChange={(e) =>
+                setEditTaxCategory(e.target.value as 'fnb' | 'hiburan' | 'hiburan_khusus')
+              }
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+            >
+              <option value="fnb">PBJT F&amp;B</option>
+              <option value="hiburan">PBJT Hiburan</option>
+              <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
+            </select>
+          </div>
+          <div className="sm:col-span-2 flex gap-2">
+            <div className="flex-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+                Harga Jual (Rp)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={editPriceText}
+                onChange={(e) => setEditPriceText(e.target.value.replace(/\D/g, ''))}
+                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingEdit}
+              className="rounded-xl bg-[#3a2619] text-[#f0cfa6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px]"
+            >
+              {savingEdit ? 'Menyimpan...' : 'Perbarui'}
             </button>
           </div>
         </form>
@@ -183,7 +399,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-1.5">
-          {['Semua', ...CATEGORIES].map((cat) => (
+          {['Semua', ...categories].map((cat) => (
             <button
               key={cat}
               type="button"
@@ -229,7 +445,12 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
             <tbody className="divide-y divide-[#2a1d15]/8">
               {filtered.map((m) => (
                 <tr key={m.id} className="hover:bg-white/50">
-                  <td className="px-5 py-3.5 font-semibold text-[#2a1d15]">{m.name}</td>
+                  <td className="px-5 py-3.5 font-semibold text-[#2a1d15]">
+                    <div>{m.name}</div>
+                    <div className="text-[10px] font-normal text-[#8a786b]">
+                      {TAX_LABELS[m.taxCategory]}
+                    </div>
+                  </td>
                   <td className="px-5 py-3.5 text-[#594336]">{m.category}</td>
                   <td className="px-5 py-3.5 text-right font-semibold tabular-nums">
                     {formatRp(m.price)}
@@ -254,6 +475,14 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
                     </button>
                   </td>
                   <td className="px-5 py-3.5 text-right space-x-1.5 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(m)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#2a1d15]/8 hover:bg-[#2a1d15]/14 text-[#2a1d15] px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Ubah</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => onOpenRecipe(m.id)}

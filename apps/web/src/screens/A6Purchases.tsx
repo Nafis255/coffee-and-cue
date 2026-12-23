@@ -10,15 +10,24 @@ interface A6PurchasesProps {
 
 export function A6Purchases({ ingredients, onRefresh }: A6PurchasesProps) {
   const [ingredientId, setIngredientId] = useState(ingredients[0]?.id ?? '');
-  const [qtyText, setQtyText] = useState('1000');
+  const [purchaseUnit, setPurchaseUnit] = useState('kg / liter (x1.000)');
+  const [conversionText, setConversionText] = useState('1000');
+  const [qtyText, setQtyText] = useState('1');
   const [totalCostText, setTotalCostText] = useState('260000');
   const [note, setNote] = useState('Restock supplier utama');
   const [saving, setSaving] = useState(false);
-  const [resultMsg, setResultMsg] = useState<string | null>(null);
+  const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const selected = ingredients.find((i) => i.id === ingredientId) ?? ingredients[0];
-  const qty = Math.max(0, Number.parseFloat(qtyText) || 0);
+  const rawPackQty = Math.max(0, Number.parseFloat(qtyText) || 0);
+  const conversionFactor = Math.max(0.001, Number.parseFloat(conversionText) || 1);
+  const qty = Math.round(rawPackQty * conversionFactor * 1000) / 1000;
   const totalCost = Math.max(0, Number.parseInt(totalCostText.replace(/\D/g, '') || '0', 10));
+
+  const applyUnitPreset = (label: string, factor: number) => {
+    setPurchaseUnit(label);
+    setConversionText(String(factor));
+  };
 
   const projectedAvg = useMemo(() => {
     if (!selected || qty <= 0) return selected?.avgCostPer1000 ?? 0;
@@ -37,16 +46,27 @@ export function A6Purchases({ ingredients, onRefresh }: A6PurchasesProps) {
     setSaving(true);
     setResultMsg(null);
     try {
+      const unitNote =
+        conversionFactor !== 1
+          ? `${rawPackQty} ${purchaseUnit} = ${formatNumber(qty)} ${selected.baseUnit}`
+          : '';
+      const combinedNote = [note.trim(), unitNote].filter(Boolean).join(' · ');
       const res = await api.createPurchase({
         ingredientId: selected.id,
         qty,
         totalCost,
-        note: note.trim() || undefined,
+        note: combinedNote || undefined,
       });
       await onRefresh();
-      setResultMsg(
-        `Pembelian tercatat! Saldo baru: ${formatNumber(res.newBalance)} ${selected.baseUnit} · HPP rata-rata baru: ${formatRp(res.newAvgCostPer1000)} / 1.000 ${selected.baseUnit}.`
-      );
+      setResultMsg({
+        type: 'ok',
+        text: `Pembelian tercatat! +${formatNumber(qty)} ${selected.baseUnit} -> Saldo baru: ${formatNumber(res.newBalance)} ${selected.baseUnit} · HPP rata-rata baru: ${formatRp(res.newAvgCostPer1000)} / 1.000 ${selected.baseUnit}.`,
+      });
+    } catch (err) {
+      setResultMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pembelian bahan',
+      });
     } finally {
       setSaving(false);
     }
@@ -71,9 +91,15 @@ export function A6Purchases({ ingredients, onRefresh }: A6PurchasesProps) {
       </section>
 
       {resultMsg && (
-        <div className="rounded-2xl bg-[#163B28] text-[#F5ECE2] px-4 py-3 text-xs font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#5EB585] shrink-0" />
-          <span>{resultMsg}</span>
+        <div
+          className={`rounded-2xl px-4 py-3 text-xs font-semibold flex items-center gap-2 ${
+            resultMsg.type === 'ok'
+              ? 'bg-[#163B28] text-[#F5ECE2]'
+              : 'bg-rose-600/15 border border-rose-600/30 text-rose-800'
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{resultMsg.text}</span>
         </div>
       )}
 
@@ -101,32 +127,90 @@ export function A6Purchases({ ingredients, onRefresh }: A6PurchasesProps) {
             </select>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
-                Jumlah Beli ({selected?.baseUnit ?? 'unit'})
-              </label>
-              <input
-                type="number"
-                min={1}
-                step="any"
-                value={qtyText}
-                onChange={(e) => setQtyText(e.target.value)}
-                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm font-bold tabular-nums outline-none"
-              />
+          {/* Purchase unit & conversion factor (PRD STK-03) */}
+          <div className="rounded-2xl bg-[#fbf5ec] border border-[#2a1d15]/10 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase text-[#8a786b]">
+                Konversi Satuan Beli -&gt; {selected?.baseUnit ?? 'unit'}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: 'Satuan Dasar (x1)', factor: 1 },
+                  { label: 'kg / liter (x1.000)', factor: 1000 },
+                  { label: 'Karton 12L (x12.000)', factor: 12000 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyUnitPreset(preset.label, preset.factor)}
+                    className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold cursor-pointer ${
+                      Number(conversionText) === preset.factor
+                        ? 'bg-[#3a2619] text-[#f0cfa6]'
+                        : 'bg-white border border-[#2a1d15]/12 text-[#5c4536]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div>
-              <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
-                Total Harga Beli (Rp)
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={totalCostText}
-                onChange={(e) => setTotalCostText(e.target.value.replace(/\D/g, ''))}
-                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm font-bold tabular-nums outline-none"
-              />
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-[#5c4536] mb-1">
+                  Jumlah Kemasan Beli
+                </label>
+                <input
+                  type="number"
+                  min={0.01}
+                  step="any"
+                  value={qtyText}
+                  onChange={(e) => setQtyText(e.target.value)}
+                  className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#5c4536] mb-1">
+                  Nama Satuan Beli
+                </label>
+                <input
+                  type="text"
+                  value={purchaseUnit}
+                  onChange={(e) => setPurchaseUnit(e.target.value)}
+                  className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#5c4536] mb-1">
+                  Faktor (per 1 satuan = {selected?.baseUnit ?? 'unit'})
+                </label>
+                <input
+                  type="number"
+                  min={0.01}
+                  step="any"
+                  value={conversionText}
+                  onChange={(e) => setConversionText(e.target.value)}
+                  className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums outline-none"
+                />
+              </div>
             </div>
+
+            <div className="text-[11px] font-semibold text-[#163B28] tabular-nums">
+              Total masuk stok: +{formatNumber(qty)} {selected?.baseUnit ?? ''}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
+              Total Harga Beli (Rp)
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={totalCostText}
+              onChange={(e) => setTotalCostText(e.target.value.replace(/\D/g, ''))}
+              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm font-bold tabular-nums outline-none"
+            />
           </div>
 
           <div>

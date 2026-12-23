@@ -8,10 +8,16 @@ export function A13Devices() {
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
-    const res = await api.getDevices();
-    setDevices(res.devices);
+    try {
+      setError(null);
+      const res = await api.getDevices();
+      setDevices(res.devices);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat daftar perangkat');
+    }
   };
 
   useEffect(() => {
@@ -21,10 +27,15 @@ export function A13Devices() {
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const res = await api.registerDevice(name.trim());
-    setIssuedToken(res.deviceToken);
-    setName('');
-    await load();
+    try {
+      setError(null);
+      const res = await api.registerDevice(name.trim());
+      setIssuedToken(res.deviceToken);
+      setName('');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mendaftarkan perangkat baru');
+    }
   };
 
   const handleRevoke = async (id: string) => {
@@ -36,8 +47,13 @@ export function A13Devices() {
       return;
     }
     setConfirmRevokeId(null);
-    await api.revokeDevice(id);
-    await load();
+    try {
+      setError(null);
+      await api.revokeDevice(id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mencabut perangkat');
+    }
   };
 
   const handleCopy = async () => {
@@ -62,9 +78,15 @@ export function A13Devices() {
         </h1>
         <p className="mt-1 text-xs text-[#faecdc]/65">
           Daftarkan tablet/PC kasir baru untuk mendapatkan <code>X-Device-Token</code> yang dipasang di
-          layar K9 aplikasi POS (`apps/pos`).
+          layar K9 aplikasi POS (apps/pos).
         </p>
       </section>
+
+      {error && (
+        <div className="rounded-2xl bg-rose-600/15 border border-rose-600/30 px-4 py-2.5 text-xs font-semibold text-rose-800">
+          {error}
+        </div>
+      )}
 
       {issuedToken && (
         <div className="rounded-2xl bg-[#3a2619] text-[#fbf1e6] p-4 flex flex-wrap items-center justify-between gap-3">
@@ -111,47 +133,80 @@ export function A13Devices() {
               <tr>
                 <th className="px-5 py-3.5">Perangkat</th>
                 <th className="px-5 py-3.5">Seq Terakhir</th>
+                <th className="px-5 py-3.5">Terakhir Terlihat</th>
+                <th className="px-5 py-3.5 text-right">Tertunda</th>
+                <th className="px-5 py-3.5 text-right">Ditolak 24j</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#2a1d15]/8">
-              {devices.map((d) => (
-                <tr key={d.id}>
-                  <td className="px-5 py-3.5 font-semibold text-[#2a1d15] flex items-center gap-2">
-                    <MonitorSmartphone className="w-4 h-4 text-[#a0673f]" />
-                    <span>{d.name}</span>
-                  </td>
-                  <td className="px-5 py-3.5 font-mono tabular-nums">#{d.lastSeq}</td>
-                  <td className="px-5 py-3.5">
-                    {d.revokedAt ? (
-                      <span className="rounded-full bg-rose-500/15 text-rose-700 px-2.5 py-0.5 text-[11px] font-semibold">
-                        Dicabut
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-[#163B28]/14 text-[#163B28] px-2.5 py-0.5 text-[11px] font-semibold">
-                        Aktif
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-5 py-3.5 text-right">
-                    {!d.revokedAt && (
-                      <button
-                        type="button"
-                        onClick={() => handleRevoke(d.id)}
-                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                          confirmRevokeId === d.id
-                            ? 'bg-rose-600 text-white font-bold shadow-sm'
-                            : 'bg-rose-500/12 text-rose-700 hover:bg-rose-500/20'
-                        }`}
-                      >
-                        <ShieldOff className="w-3 h-3" />
-                        <span>{confirmRevokeId === d.id ? 'Yakin Cabut?' : 'Cabut Akses'}</span>
-                      </button>
-                    )}
+              {devices.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-8 text-center text-[#8a786b]">
+                    Belum ada perangkat kasir terdaftar.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                devices.map((d) => (
+                  <tr key={d.id}>
+                    <td className="px-5 py-3.5 font-semibold text-[#2a1d15] flex items-center gap-2">
+                      <MonitorSmartphone className="w-4 h-4 text-[#a0673f]" />
+                      <span>{d.name}</span>
+                    </td>
+                    <td className="px-5 py-3.5 font-mono tabular-nums">#{d.lastSeq}</td>
+                    <td className="px-5 py-3.5 text-[#594336] tabular-nums">
+                      {d.lastSeenAt
+                        ? new Date(d.lastSeenAt).toLocaleString('id-ID', {
+                            dateStyle: 'short',
+                            timeStyle: 'short',
+                          })
+                        : 'Belum pernah'}
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-semibold tabular-nums">
+                      <span
+                        className={d.pendingCount > 0 ? 'text-amber-700' : 'text-[#8a786b]'}
+                      >
+                        {d.pendingCount}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right font-semibold tabular-nums">
+                      <span
+                        className={(d.rejected24h ?? 0) > 0 ? 'text-rose-700' : 'text-[#8a786b]'}
+                      >
+                        {d.rejected24h ?? 0}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      {d.revokedAt ? (
+                        <span className="rounded-full bg-rose-500/15 text-rose-700 px-2.5 py-0.5 text-[11px] font-semibold">
+                          Dicabut
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-[#163B28]/14 text-[#163B28] px-2.5 py-0.5 text-[11px] font-semibold">
+                          Aktif
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      {!d.revokedAt && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevoke(d.id)}
+                          className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                            confirmRevokeId === d.id
+                              ? 'bg-rose-600 text-white font-bold shadow-sm'
+                              : 'bg-rose-500/12 text-rose-700 hover:bg-rose-500/20'
+                          }`}
+                        >
+                          <ShieldOff className="w-3 h-3" />
+                          <span>{confirmRevokeId === d.id ? 'Yakin Cabut?' : 'Cabut Akses'}</span>
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

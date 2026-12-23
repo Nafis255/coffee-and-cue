@@ -1,26 +1,123 @@
-import { useEffect, useState } from 'react';
-import { Lock, Plus, Save, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  CalendarDays,
+  Clock,
+  KeyRound,
+  Lock,
+  Percent,
+  Plus,
+  Save,
+  Store,
+  Users,
+  X,
+} from 'lucide-react';
 import { api, type ApiUserRow, type AuthUser } from '../lib/api.js';
 
 interface A12UsersSettingsProps {
   currentUser: AuthUser;
 }
 
+type StaffRole = 'owner' | 'manager' | 'cashier' | 'kitchen';
+
+const ROLE_LABELS: Record<StaffRole, string> = {
+  owner: 'Pemilik',
+  manager: 'Manajer',
+  cashier: 'Kasir',
+  kitchen: 'Dapur',
+};
+
+function readString(map: Record<string, unknown>, key: string, fallback: string): string {
+  const val = map[key];
+  return typeof val === 'string' && val.trim().length > 0 ? val : fallback;
+}
+
+function readNumber(map: Record<string, unknown>, key: string, fallback: number): number {
+  const val = map[key];
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim() !== '' && Number.isFinite(Number(val))) {
+    return Number(val);
+  }
+  return fallback;
+}
+
+function readHolidays(map: Record<string, unknown>): string[] {
+  const raw = map.holidays;
+  if (!Array.isArray(raw)) return ['2026-08-17', '2026-12-25'];
+  return raw.filter((v): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)).sort();
+}
+
 export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
   const isOwner = currentUser.role === 'owner';
+
+  // Staff state
   const [userList, setUserList] = useState<ApiUserRow[]>([]);
-  const [storeName, setStoreName] = useState('Coffee & Cue Makassar');
   const [newName, setNewName] = useState('');
-  const [newRole, setNewRole] = useState<'cashier' | 'manager' | 'kitchen'>('cashier');
-  const [newPin, setNewPin] = useState('556677');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [newRole, setNewRole] = useState<StaffRole>('cashier');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  // Inline edit user / reset PIN state
+  const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState<StaffRole>('cashier');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPin, setEditPin] = useState('');
+  const [savingUser, setSavingUser] = useState(false);
+  const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
+
+  // Outlet & business settings state (synced 1:1 with packages/db/src/seed.ts)
+  const [outletName, setOutletName] = useState('Coffee & Cue Makassar');
+  const [outletAddress, setOutletAddress] = useState('Jl. Penghibur No. 48, Losari, Makassar');
+  const [receiptWidthMm, setReceiptWidthMm] = useState<80 | 58>(80);
+
+  const [servicePct, setServicePct] = useState('5');
+  const [taxFnbPct, setTaxFnbPct] = useState('10');
+  const [taxHiburanPct, setTaxHiburanPct] = useState('10');
+  const [taxHiburanKhususPct, setTaxHiburanKhususPct] = useState('15');
+  const [cashierMaxDiscountPct, setCashierMaxDiscountPct] = useState('10');
+  const [cashVarianceThreshold, setCashVarianceThreshold] = useState('10000');
+
+  const [openTime, setOpenTime] = useState('10:00');
+  const [closeTime, setCloseTime] = useState('02:00');
+  const [dayStartHour, setDayStartHour] = useState('6');
+  const [sessionMinMinutes, setSessionMinMinutes] = useState('60');
+  const [sessionRoundUpMinutes, setSessionRoundUpMinutes] = useState('15');
+
+  const [holidays, setHolidays] = useState<string[]>(['2026-08-17', '2026-12-25']);
+  const [newHolidayDate, setNewHolidayDate] = useState('');
+
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const load = async () => {
     if (!isOwner) return;
-    const [uRes, sRes] = await Promise.all([api.getUsers(), api.getSettings()]);
-    setUserList(uRes.users);
-    if (typeof sRes.settings.store_name === 'string') {
-      setStoreName(sRes.settings.store_name);
+    try {
+      const [uRes, sRes] = await Promise.all([api.getUsers(), api.getSettings()]);
+      setUserList(uRes.users);
+      const s = sRes.settings;
+      setOutletName(readString(s, 'outlet_name', readString(s, 'store_name', 'Coffee & Cue Makassar')));
+      setOutletAddress(readString(s, 'outlet_address', 'Jl. Penghibur No. 48, Losari, Makassar'));
+      setReceiptWidthMm(readNumber(s, 'receipt_width_mm', 80) === 58 ? 58 : 80);
+
+      setServicePct(String(readNumber(s, 'service_bps', 500) / 100));
+      setTaxFnbPct(String(readNumber(s, 'tax_bps_fnb', 1000) / 100));
+      setTaxHiburanPct(String(readNumber(s, 'tax_bps_hiburan', 1000) / 100));
+      setTaxHiburanKhususPct(String(readNumber(s, 'tax_bps_hiburan_khusus', 1500) / 100));
+      setCashierMaxDiscountPct(String(readNumber(s, 'cashier_max_discount_bps', 1000) / 100));
+      setCashVarianceThreshold(String(readNumber(s, 'cash_variance_note_threshold', 10_000)));
+
+      setOpenTime(readString(s, 'open_time', '10:00'));
+      setCloseTime(readString(s, 'close_time', '02:00'));
+      setDayStartHour(String(readNumber(s, 'day_start_hour', 6)));
+      setSessionMinMinutes(String(readNumber(s, 'session_minimum_minutes', 60)));
+      setSessionRoundUpMinutes(String(readNumber(s, 'session_round_up_minutes', 15)));
+      setHolidays(readHolidays(s));
+    } catch (err) {
+      setMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memuat pengguna dan pengaturan',
+      });
     }
   };
 
@@ -46,26 +143,170 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    await api.createUser({ name: newName.trim(), role: newRole, pin: newPin });
-    setNewName('');
-    setMsg('Staf baru berhasil ditambahkan dan versi master diperbarui.');
-    await load();
+    if (newPin && (newPin.length < 4 || newPin.length > 6)) {
+      setMsg({ type: 'err', text: 'PIN staf harus terdiri dari 4 sampai 6 digit angka.' });
+      return;
+    }
+    if ((newRole === 'owner' || newRole === 'manager') && !newEmail.trim()) {
+      setMsg({ type: 'err', text: 'Email wajib diisi untuk peran Pemilik atau Manajer.' });
+      return;
+    }
+
+    setCreatingUser(true);
+    setMsg(null);
+    try {
+      await api.createUser({
+        name: newName.trim(),
+        role: newRole,
+        email: newEmail.trim() || undefined,
+        pin: newPin || undefined,
+      });
+      setNewName('');
+      setNewEmail('');
+      setNewPin('');
+      setMsg({ type: 'ok', text: 'Staf baru berhasil ditambahkan dan versi master diperbarui.' });
+      await load();
+    } catch (err) {
+      setMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menambahkan staf baru',
+      });
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const startEditUser = (u: ApiUserRow) => {
+    setEditingUserId(u.id);
+    setEditName(u.name);
+    setEditRole(u.role as StaffRole);
+    setEditEmail(u.email ?? '');
+    setEditPin('');
+    setMsg(null);
+  };
+
+  const handleSaveUserEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUserId || !editName.trim()) return;
+    if (editPin && (editPin.length < 4 || editPin.length > 6)) {
+      setMsg({ type: 'err', text: 'PIN baru harus terdiri dari 4 sampai 6 digit angka.' });
+      return;
+    }
+
+    setSavingUser(true);
+    setMsg(null);
+    try {
+      await api.updateUser(editingUserId, {
+        name: editName.trim(),
+        role: editRole,
+        email: editEmail.trim() ? editEmail.trim() : null,
+        ...(editPin ? { pin: editPin } : {}),
+      });
+      setEditingUserId(null);
+      setEditPin('');
+      setMsg({
+        type: 'ok',
+        text: editPin
+          ? 'Profil staf & PIN baru berhasil diperbarui.'
+          : 'Profil staf berhasil diperbarui.',
+      });
+      await load();
+    } catch (err) {
+      setMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui data staf',
+      });
+    } finally {
+      setSavingUser(false);
+    }
   };
 
   const handleToggleUser = async (u: ApiUserRow) => {
     if (u.id === currentUser.id) return;
+    if (u.active && confirmDeactivateId !== u.id) {
+      setConfirmDeactivateId(u.id);
+      window.setTimeout(() => {
+        setConfirmDeactivateId((curr) => (curr === u.id ? null : curr));
+      }, 4000);
+      return;
+    }
+    setConfirmDeactivateId(null);
+    setMsg(null);
     try {
       await api.updateUser(u.id, { active: !u.active });
+      setMsg({
+        type: 'ok',
+        text: u.active ? `${u.name} telah dinonaktifkan.` : `${u.name} diaktifkan kembali.`,
+      });
       await load();
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Gagal mengubah status pengguna');
+      setMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal mengubah status pengguna',
+      });
     }
+  };
+
+  const handleAddHoliday = () => {
+    if (!newHolidayDate || !/^\d{4}-\d{2}-\d{2}$/.test(newHolidayDate)) return;
+    if (holidays.includes(newHolidayDate)) {
+      setNewHolidayDate('');
+      return;
+    }
+    setHolidays((prev) => [...prev, newHolidayDate].sort());
+    setNewHolidayDate('');
+  };
+
+  const handleRemoveHoliday = (dateStr: string) => {
+    setHolidays((prev) => prev.filter((d) => d !== dateStr));
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.putSetting('store_name', storeName.trim());
-    setMsg('Pengaturan outlet tersimpan.');
+    setSavingSettings(true);
+    setMsg(null);
+    try {
+      const toBps = (pctStr: string, fallbackBps: number) => {
+        const n = Number(pctStr);
+        if (!Number.isFinite(n) || n < 0 || n > 100) return fallbackBps;
+        return Math.round(n * 100);
+      };
+      const toInt = (valStr: string, fallback: number, min = 0) => {
+        const n = Math.round(Number(valStr));
+        return Number.isFinite(n) && n >= min ? n : fallback;
+      };
+
+      const entries: Array<[string, unknown]> = [
+        ['outlet_name', outletName.trim() || 'Coffee & Cue Makassar'],
+        ['outlet_address', outletAddress.trim()],
+        ['receipt_width_mm', receiptWidthMm],
+        ['service_bps', toBps(servicePct, 500)],
+        ['tax_bps_fnb', toBps(taxFnbPct, 1000)],
+        ['tax_bps_hiburan', toBps(taxHiburanPct, 1000)],
+        ['tax_bps_hiburan_khusus', toBps(taxHiburanKhususPct, 1500)],
+        ['cashier_max_discount_bps', toBps(cashierMaxDiscountPct, 1000)],
+        ['cash_variance_note_threshold', toInt(cashVarianceThreshold, 10_000, 0)],
+        ['open_time', openTime || '10:00'],
+        ['close_time', closeTime || '02:00'],
+        ['day_start_hour', Math.min(23, toInt(dayStartHour, 6, 0))],
+        ['session_minimum_minutes', toInt(sessionMinMinutes, 60, 15)],
+        ['session_round_up_minutes', toInt(sessionRoundUpMinutes, 15, 1)],
+        ['holidays', holidays],
+      ];
+
+      await Promise.all(entries.map(([key, value]) => api.putSetting(key, value)));
+      setMsg({
+        type: 'ok',
+        text: 'Seluruh pengaturan outlet, pajak PBJT, jam operasional, dan hari libur tersimpan.',
+      });
+    } catch (err) {
+      setMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan pengaturan outlet',
+      });
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   return (
@@ -84,102 +325,467 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
       </section>
 
       {msg && (
-        <div className="rounded-2xl bg-[#163B28] text-[#F5ECE2] px-4 py-2.5 text-xs font-semibold">
-          {msg}
+        <div
+          className={`rounded-2xl px-4 py-2.5 text-xs font-semibold ${
+            msg.type === 'ok'
+              ? 'bg-[#163B28] text-[#F5ECE2]'
+              : 'bg-rose-600/15 border border-rose-600/30 text-rose-800'
+          }`}
+        >
+          {msg.text}
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-7 admin-card p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#a0673f]" />
-            <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">Daftar Pengguna</h2>
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        {/* Left: Staff & PIN Management */}
+        <div className="xl:col-span-6 admin-card p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#a0673f]" />
+              <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
+                Kelola Akun Staf &amp; PIN
+              </h2>
+            </div>
+            <span className="text-[11px] font-semibold text-[#8a786b] tabular-nums">
+              {userList.length} akun
+            </span>
           </div>
 
-          <form onSubmit={handleCreateUser} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-            <input
-              type="text"
-              required
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Nama staf"
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
-            />
-            <select
-              value={newRole}
-              onChange={(e) => setNewRole(e.target.value as 'cashier' | 'manager' | 'kitchen')}
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
-            >
-              <option value="cashier">Kasir</option>
-              <option value="manager">Manajer</option>
-              <option value="kitchen">Dapur</option>
-            </select>
-            <input
-              type="text"
-              value={newPin}
-              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="PIN 6 digit"
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-mono outline-none"
-            />
+          <form onSubmit={handleCreateUser} className="rounded-2xl bg-[#fbf5ec]/80 border border-[#2a1d15]/10 p-3.5 space-y-2.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#8a786b]">
+              Tambah Staf Baru
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Nama lengkap staf"
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              />
+              <select
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value as StaffRole)}
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              >
+                <option value="cashier">Kasir (POS)</option>
+                <option value="manager">Manajer (Admin + Otorisasi PIN)</option>
+                <option value="kitchen">Dapur (KDS)</option>
+                <option value="owner">Pemilik (Owner)</option>
+              </select>
+              <input
+                type="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder={
+                  newRole === 'owner' || newRole === 'manager'
+                    ? 'Email login admin (wajib)'
+                    : 'Email (opsional)'
+                }
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="PIN Kasir (4-6 digit)"
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-mono outline-none"
+              />
+            </div>
             <button
               type="submit"
-              className="rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+              disabled={creatingUser}
+              className="w-full sm:w-auto rounded-full bg-[#3a2619] hover:bg-[#4e3422] text-[#f0cfa6] px-4 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah</span>
+              <span>{creatingUser ? 'Menambahkan...' : 'Tambah Staf'}</span>
             </button>
           </form>
 
           <div className="divide-y divide-[#2a1d15]/8 text-xs">
-            {userList.map((u) => (
-              <div key={u.id} className="py-3 flex items-center justify-between gap-2">
-                <div>
-                  <div className="font-semibold text-[#2a1d15]">{u.name}</div>
-                  <div className="text-[11px] text-[#8a786b] capitalize">{u.role}</div>
+            {userList.map((u) => {
+              const isEditing = editingUserId === u.id;
+              return (
+                <div key={u.id} className="py-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-[#2a1d15]">{u.name}</span>
+                        <span className="rounded-full bg-[#2a1d15]/8 text-[#5c4536] px-2 py-0.5 text-[10px] font-semibold">
+                          {ROLE_LABELS[u.role as StaffRole] ?? u.role}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#8a786b] mt-0.5">
+                        {u.email ? u.email : 'Login POS via PIN'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => (isEditing ? setEditingUserId(null) : startEditUser(u))}
+                        className="rounded-full bg-[#2a1d15]/7 hover:bg-[#2a1d15]/14 text-[#2a1d15] px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <KeyRound className="w-3 h-3 text-[#a0673f]" />
+                        <span>{isEditing ? 'Tutup' : 'Ubah / PIN'}</span>
+                      </button>
+
+                      {u.id === currentUser.id ? (
+                        <span className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-3 py-1 text-[11px] font-semibold">
+                          Anda (Aktif)
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleUser(u)}
+                          className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            confirmDeactivateId === u.id
+                              ? 'bg-rose-600 text-white'
+                              : u.active
+                                ? 'bg-[#163B28]/14 text-[#163B28] hover:bg-[#163B28]/22'
+                                : 'bg-rose-500/15 text-rose-700 hover:bg-rose-500/25'
+                          }`}
+                        >
+                          {confirmDeactivateId === u.id
+                            ? 'Yakin Nonaktifkan?'
+                            : u.active
+                              ? 'Aktif'
+                              : 'Nonaktif'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isEditing && (
+                    <form
+                      onSubmit={handleSaveUserEdit}
+                      className="rounded-2xl bg-[#fbf5ec] border border-[#a0673f]/25 p-3 space-y-2.5"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label className="block text-[11px] font-semibold text-[#5c4536]">
+                          Nama
+                          <input
+                            type="text"
+                            required
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-normal text-[#2a1d15]"
+                          />
+                        </label>
+                        <label className="block text-[11px] font-semibold text-[#5c4536]">
+                          Peran
+                          <select
+                            value={editRole}
+                            disabled={u.id === currentUser.id}
+                            onChange={(e) => setEditRole(e.target.value as StaffRole)}
+                            className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-normal text-[#2a1d15] disabled:opacity-60"
+                          >
+                            <option value="cashier">Kasir</option>
+                            <option value="manager">Manajer</option>
+                            <option value="kitchen">Dapur</option>
+                            <option value="owner">Pemilik</option>
+                          </select>
+                        </label>
+                        <label className="block text-[11px] font-semibold text-[#5c4536]">
+                          Email Admin
+                          <input
+                            type="email"
+                            value={editEmail}
+                            onChange={(e) => setEditEmail(e.target.value)}
+                            placeholder="Kosongkan jika kasir saja"
+                            className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-normal text-[#2a1d15]"
+                          />
+                        </label>
+                        <label className="block text-[11px] font-semibold text-[#5c4536]">
+                          Reset PIN Baru (4-6 digit)
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={editPin}
+                            onChange={(e) =>
+                              setEditPin(e.target.value.replace(/\D/g, '').slice(0, 6))
+                            }
+                            placeholder="Biarkan kosong jika tetap"
+                            className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-mono font-normal text-[#2a1d15]"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingUserId(null)}
+                          className="rounded-full px-3 py-1.5 text-[11px] font-semibold text-[#8a786b] hover:text-[#2a1d15] cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingUser}
+                          className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-4 py-1.5 text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingUser ? 'Menyimpan...' : 'Simpan Perubahan'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
-                {u.id === currentUser.id ? (
-                  <span className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-3 py-1 text-[11px] font-semibold">
-                    Anda (Aktif)
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleUser(u)}
-                    className={`rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer ${
-                      u.active
-                        ? 'bg-[#163B28]/14 text-[#163B28]'
-                        : 'bg-rose-500/15 text-rose-700'
-                    }`}
-                  >
-                    {u.active ? 'Aktif' : 'Nonaktif'}
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
-        <form onSubmit={handleSaveSettings} className="lg:col-span-5 admin-card p-5 space-y-4 h-fit">
-          <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">Identitas Outlet</h2>
-          <div>
-            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
-              Nama Outlet (Struk &amp; POS)
+        {/* Right: Outlet, PBJT Tax, Service, Operational Hours & Holidays */}
+        <form onSubmit={handleSaveSettings} className="xl:col-span-6 space-y-4">
+          {/* 1. Identitas Outlet & Struk */}
+          <div className="admin-card p-5 space-y-3.5">
+            <div className="flex items-center gap-2">
+              <Store className="w-4 h-4 text-[#a0673f]" />
+              <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
+                Pengaturan Outlet &amp; Struk
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
+                Nama Outlet
+                <input
+                  type="text"
+                  required
+                  value={outletName}
+                  onChange={(e) => setOutletName(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs font-semibold text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
+                Lebar Kertas Thermal Default
+                <select
+                  value={receiptWidthMm}
+                  onChange={(e) => setReceiptWidthMm(Number(e.target.value) === 58 ? 58 : 80)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs font-semibold text-[#2a1d15] outline-none"
+                >
+                  <option value={80}>80 mm (48 karakter/baris)</option>
+                  <option value={58}>58 mm (32 karakter/baris)</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
+              Alamat Outlet (Header Struk &amp; Struk QR)
+              <input
+                type="text"
+                value={outletAddress}
+                onChange={(e) => setOutletAddress(e.target.value)}
+                className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs font-medium text-[#2a1d15] outline-none"
+              />
             </label>
-            <input
-              type="text"
-              value={storeName}
-              onChange={(e) => setStoreName(e.target.value)}
-              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs font-semibold outline-none"
-            />
           </div>
-          <button
-            type="submit"
-            className="w-full min-h-[42px] rounded-full text-xs font-bold text-[#3b1a08] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-            style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
-          >
-            <Save className="w-3.5 h-3.5" />
-            <span>Simpan Pengaturan</span>
-          </button>
+
+          {/* 2. Pajak PBJT & Service Charge */}
+          <div className="admin-card p-5 space-y-3.5">
+            <div className="flex items-center gap-2">
+              <Percent className="w-4 h-4 text-[#a0673f]" />
+              <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
+                Pajak PBJT, Service Charge &amp; Batas Kasir
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Service Charge (%)
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  value={servicePct}
+                  onChange={(e) => setServicePct(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                PBJT F&amp;B (%)
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  value={taxFnbPct}
+                  onChange={(e) => setTaxFnbPct(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                PBJT Hiburan (%)
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  value={taxHiburanPct}
+                  onChange={(e) => setTaxHiburanPct(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                PBJT Hiburan Khusus / VIP (%)
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  value={taxHiburanKhususPct}
+                  onChange={(e) => setTaxHiburanKhususPct(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Batas Diskon Kasir (%)
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  max="100"
+                  value={cashierMaxDiscountPct}
+                  onChange={(e) => setCashierMaxDiscountPct(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Ambang Selisih Kas (Rp)
+                <input
+                  type="number"
+                  step="1000"
+                  min="0"
+                  value={cashVarianceThreshold}
+                  onChange={(e) => setCashVarianceThreshold(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* 3. Jam Buka, Sesi Meja & Hari Libur */}
+          <div className="admin-card p-5 space-y-4">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#a0673f]" />
+              <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
+                Jam Operasional, Sesi Meja &amp; Hari Libur
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Jam Buka (WITA)
+                <input
+                  type="time"
+                  value={openTime}
+                  onChange={(e) => setOpenTime(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Jam Tutup (WITA)
+                <input
+                  type="time"
+                  value={closeTime}
+                  onChange={(e) => setCloseTime(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Batas Hari Operasional (Jam)
+                <input
+                  type="number"
+                  min="0"
+                  max="23"
+                  value={dayStartHour}
+                  onChange={(e) => setDayStartHour(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Minimum Sesi Meja (Menit)
+                <input
+                  type="number"
+                  min="15"
+                  step="15"
+                  value={sessionMinMinutes}
+                  onChange={(e) => setSessionMinMinutes(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-[#5c4536]">
+                Pembulatan Sesi (Menit)
+                <input
+                  type="number"
+                  min="1"
+                  step="5"
+                  value={sessionRoundUpMinutes}
+                  onChange={(e) => setSessionRoundUpMinutes(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="pt-2 border-t border-[#2a1d15]/10 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#8a786b]">
+                <CalendarDays className="w-3.5 h-3.5 text-[#a0673f]" />
+                <span>Tanggal Hari Libur (Tarif Akhir Pekan)</span>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="date"
+                  value={newHolidayDate}
+                  onChange={(e) => setNewHolidayDate(e.target.value)}
+                  className="flex-1 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-medium text-[#2a1d15] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddHoliday}
+                  className="rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {holidays.length === 0 ? (
+                  <span className="text-[11px] text-[#8a786b]">Belum ada tanggal hari libur.</span>
+                ) : (
+                  holidays.map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#3a2619]/10 text-[#2a1d15] px-3 py-1 text-[11px] font-semibold tabular-nums"
+                    >
+                      <span>{d}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveHoliday(d)}
+                        aria-label={`Hapus libur ${d}`}
+                        className="text-[#8a786b] hover:text-rose-700 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="w-full min-h-[44px] rounded-full text-xs font-bold text-[#3b1a08] inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{savingSettings ? 'Menyimpan Pengaturan...' : 'Simpan Seluruh Pengaturan Outlet'}</span>
+            </button>
+          </div>
         </form>
       </div>
     </div>

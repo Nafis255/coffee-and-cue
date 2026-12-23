@@ -36,10 +36,10 @@ interface AdminShellProps {
   onNavigate: (screen: AdminScreenId) => void;
   user: AuthUser;
   onLogout: () => void;
+  playIntroOnMount?: boolean;
+  onIntroComplete?: () => void;
   children: React.ReactNode;
 }
-
-let hasPlayedAdminIntro = false;
 
 interface ParticleSpec {
   left: string;
@@ -71,22 +71,36 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   onNavigate,
   user,
   onLogout,
+  playIntroOnMount = false,
+  onIntroComplete,
   children,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const logoBtnRef = useRef<HTMLButtonElement | null>(null);
   const logoImgRef = useRef<HTMLImageElement | null>(null);
-  const [introPhase, setIntroPhase] = useState<'idle' | 'logo-in' | 'logo-fly' | 'reveal'>('idle');
-  const [introTarget, setIntroTarget] = useState({
-    startX: 640,
-    startY: 400,
-    endX: 31,
-    endY: 38,
-    clipX: 59,
-    clipY: 66,
-    scale: 0.5,
+  const [introPhase, setIntroPhase] = useState<'idle' | 'logo-in' | 'logo-fly' | 'reveal'>(() => {
+    if (!playIntroOnMount) return 'idle';
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return prefersReduced ? 'idle' : 'logo-in';
   });
-  const [maxRadius, setMaxRadius] = useState(1800);
+  const [introTarget, setIntroTarget] = useState(() => {
+    const cw = typeof document !== 'undefined' ? document.documentElement.clientWidth : 1280;
+    const ch = typeof document !== 'undefined' ? document.documentElement.clientHeight : 800;
+    return {
+      startX: cw / 2 - 28,
+      startY: ch / 2 - 28,
+      endX: 31,
+      endY: 38,
+      clipX: 59,
+      clipY: 66,
+      scale: 0.5,
+    };
+  });
+  const [maxRadius, setMaxRadius] = useState(() =>
+    typeof window !== 'undefined' ? Math.hypot(window.innerWidth, window.innerHeight) * 1.08 : 1800
+  );
 
   const particles = useMemo(() => buildParticles(), []);
 
@@ -123,13 +137,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   }, [measureLogoTarget]);
 
   useEffect(() => {
-    if (!hasPlayedAdminIntro) {
-      hasPlayedAdminIntro = true;
-      playIntro();
-    }
-  }, [playIntro]);
-
-  useEffect(() => {
     if (introPhase === 'logo-in') {
       const id = window.setTimeout(() => {
         setIntroTarget(measureLogoTarget());
@@ -143,13 +150,20 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       return () => window.clearTimeout(id);
     }
     if (introPhase === 'reveal') {
-      const id = window.setTimeout(() => setIntroPhase('idle'), 1050);
+      const id = window.setTimeout(() => {
+        setIntroPhase('idle');
+        onIntroComplete?.();
+      }, 1050);
       return () => window.clearTimeout(id);
     }
-  }, [introPhase, measureLogoTarget]);
+  }, [introPhase, measureLogoTarget, onIntroComplete]);
 
-  const navLinks: Array<{ id: AdminScreenId; label: string; icon: React.ReactNode }> = [
-    { id: 'A2', label: 'A2 · Dashboard Pemilik', icon: <LayoutDashboard className="w-[18px] h-[18px]" /> },
+  const allNavLinks: Array<{ id: AdminScreenId; label: string; icon: React.ReactNode; ownerOnly?: boolean }> = [
+    {
+      id: 'A2',
+      label: user.role === 'owner' ? 'A2 · Dashboard Pemilik' : 'A2 · Dashboard Manajer',
+      icon: <LayoutDashboard className="w-[18px] h-[18px]" />,
+    },
     { id: 'A3', label: 'A3 · Kelola Menu', icon: <UtensilsCrossed className="w-[18px] h-[18px]" /> },
     { id: 'A4', label: 'A4 · Editor Resep & HPP', icon: <ChefHat className="w-[18px] h-[18px]" /> },
     { id: 'A5', label: 'A5 · Bahan & Kartu Stok', icon: <Package className="w-[18px] h-[18px]" /> },
@@ -159,9 +173,10 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     { id: 'A9', label: 'A9 · Laporan & Ekspor', icon: <BarChart3 className="w-[18px] h-[18px]" /> },
     { id: 'A10', label: 'A10 · Riwayat Pesanan', icon: <ReceiptText className="w-[18px] h-[18px]" /> },
     { id: 'A11', label: 'A11 · Log Aktivitas', icon: <ShieldAlert className="w-[18px] h-[18px]" /> },
-    { id: 'A12', label: 'A12 · Pengguna & Pengaturan', icon: <Users className="w-[18px] h-[18px]" /> },
+    { id: 'A12', label: 'A12 · Pengguna & Pengaturan', icon: <Users className="w-[18px] h-[18px]" />, ownerOnly: true },
     { id: 'A13', label: 'A13 · Perangkat Kasir', icon: <MonitorSmartphone className="w-[18px] h-[18px]" /> },
   ];
+  const navLinks = allNavLinks.filter((item) => !item.ownerOnly || user.role === 'owner');
 
   const isIntroVisible = introPhase !== 'idle';
   const stageClipPath =

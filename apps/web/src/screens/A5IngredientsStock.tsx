@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, BookOpen, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, BookOpen, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
   api,
   formatNumber,
@@ -24,11 +24,23 @@ const TYPE_LABELS: Record<ApiStockMovement['type'], string> = {
 export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStockProps) {
   const [selectedId, setSelectedId] = useState<string>(ingredients[0]?.id ?? '');
   const [movements, setMovements] = useState<ApiStockMovement[]>([]);
+  const [search, setSearch] = useState('');
+  const [onlyLowStock, setOnlyLowStock] = useState(false);
+
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
   const [baseUnit, setBaseUnit] = useState('g');
   const [avgCostText, setAvgCostText] = useState('100000');
   const [minStockText, setMinStockText] = useState('500');
+
+  // Edit / Delete ingredient state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editUnit, setEditUnit] = useState('g');
+  const [editMinStock, setEditMinStock] = useState('500');
+  const [editAvgCost, setEditAvgCost] = useState('0');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     if (!selectedId && ingredients[0]) {
@@ -39,26 +51,107 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
   useEffect(() => {
     if (!selectedId) return;
     api
-      .getStockMovements(selectedId, 30)
+      .getStockMovements(selectedId, 50)
       .then((res) => setMovements(res.movements))
       .catch(() => setMovements([]));
   }, [selectedId, ingredients]);
 
+  const filteredIngredients = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return ingredients.filter((ing) => {
+      if (onlyLowStock && !ing.isLowStock) return false;
+      if (q && !ing.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [ingredients, search, onlyLowStock]);
+
   const selectedIng = ingredients.find((i) => i.id === selectedId) ?? ingredients[0];
   const lowCount = ingredients.filter((i) => i.isLowStock).length;
+
+  // Compute running balance backwards from current ingredient balance (movements are newest-first)
+  const movementsWithBalance = useMemo(() => {
+    let running = selectedIng?.balance ?? 0;
+    return movements.map((mv) => {
+      const balanceAfter = running;
+      running -= mv.qty;
+      return { ...mv, balanceAfter };
+    });
+  }, [movements, selectedIng?.balance]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await api.createIngredient({
-      name: name.trim(),
-      baseUnit,
-      avgCostPer1000: Number.parseInt(avgCostText || '0', 10),
-      minStock: Number.parseFloat(minStockText || '0'),
-    });
-    setName('');
-    setShowAdd(false);
-    await onRefresh();
+    setFeedback(null);
+    try {
+      await api.createIngredient({
+        name: name.trim(),
+        baseUnit,
+        avgCostPer1000: Number.parseInt(avgCostText || '0', 10),
+        minStock: Number.parseFloat(minStockText || '0'),
+      });
+      setName('');
+      setShowAdd(false);
+      setFeedback({ type: 'ok', text: 'Bahan baku baru berhasil ditambahkan.' });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menambah bahan baku',
+      });
+    }
+  };
+
+  const startEdit = (ing: ApiIngredient) => {
+    setEditingId(ing.id);
+    setEditName(ing.name);
+    setEditUnit(ing.baseUnit);
+    setEditMinStock(String(ing.minStock));
+    setEditAvgCost(String(ing.avgCostPer1000));
+    setFeedback(null);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingId || !editName.trim()) return;
+    setFeedback(null);
+    try {
+      await api.updateIngredient(editingId, {
+        name: editName.trim(),
+        baseUnit: editUnit,
+        minStock: Number.parseFloat(editMinStock || '0'),
+        avgCostPer1000: Number.parseInt(editAvgCost || '0', 10),
+      });
+      setEditingId(null);
+      setFeedback({ type: 'ok', text: 'Data bahan baku diperbarui.' });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui bahan baku',
+      });
+    }
+  };
+
+  const handleDelete = async (ing: ApiIngredient) => {
+    if (confirmDeleteId !== ing.id) {
+      setConfirmDeleteId(ing.id);
+      window.setTimeout(() => {
+        setConfirmDeleteId((curr) => (curr === ing.id ? null : curr));
+      }, 4000);
+      return;
+    }
+    setConfirmDeleteId(null);
+    setFeedback(null);
+    try {
+      await api.deleteIngredient(ing.id);
+      setFeedback({ type: 'ok', text: `Bahan ${ing.name} telah dihapus (soft delete).` });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menghapus bahan baku',
+      });
+    }
   };
 
   return (
@@ -91,8 +184,20 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
         </button>
       </section>
 
+      {feedback && (
+        <div
+          className={`rounded-2xl px-4 py-2.5 text-xs font-semibold ${
+            feedback.type === 'ok'
+              ? 'bg-[#163B28] text-[#F5ECE2]'
+              : 'bg-rose-600/15 border border-rose-600/30 text-rose-800'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
       {showAdd && (
-        <form onSubmit={handleAdd} className="admin-card p-5 grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+        <form onSubmit={handleAdd} className="admin-card p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
           <div className="sm:col-span-2">
             <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">Nama Bahan</label>
             <input
@@ -125,17 +230,21 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
               className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs tabular-nums outline-none"
             />
           </div>
-          <div className="flex gap-2">
-            <input
-              type="number"
-              value={avgCostText}
-              onChange={(e) => setAvgCostText(e.target.value)}
-              placeholder="Rp/1000"
-              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs tabular-nums outline-none"
-            />
+          <div className="sm:col-span-2 flex gap-2">
+            <div className="flex-1">
+              <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
+                HPP Awal (Rp / 1.000)
+              </label>
+              <input
+                type="number"
+                value={avgCostText}
+                onChange={(e) => setAvgCostText(e.target.value)}
+                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs tabular-nums outline-none"
+              />
+            </div>
             <button
               type="submit"
-              className="rounded-xl bg-[#3a2619] text-[#fbf1e6] px-4 py-2 text-xs font-semibold cursor-pointer"
+              className="rounded-xl bg-[#3a2619] text-[#fbf1e6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px]"
             >
               Simpan
             </button>
@@ -143,21 +252,115 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
         </form>
       )}
 
+      {editingId && (
+        <form
+          onSubmit={handleSaveEdit}
+          className="admin-card p-5 border border-[#a0673f]/30 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end"
+        >
+          <div className="sm:col-span-6 flex items-center justify-between">
+            <span className="text-xs font-bold text-[#2a1d15]">Ubah Data Bahan Baku</span>
+            <button
+              type="button"
+              onClick={() => setEditingId(null)}
+              className="text-xs font-semibold text-[#8a786b] hover:text-[#2a1d15] cursor-pointer"
+            >
+              Batal
+            </button>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">Nama Bahan</label>
+            <input
+              type="text"
+              required
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">Satuan Dasar</label>
+            <select
+              value={editUnit}
+              onChange={(e) => setEditUnit(e.target.value)}
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+            >
+              <option value="g">Gram (g)</option>
+              <option value="ml">Mililiter (ml)</option>
+              <option value="pcs">Pcs</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">Min. Stok</label>
+            <input
+              type="number"
+              value={editMinStock}
+              onChange={(e) => setEditMinStock(e.target.value)}
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs tabular-nums outline-none"
+            />
+          </div>
+          <div className="sm:col-span-2 flex gap-2">
+            <div className="flex-1">
+              <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
+                HPP (Rp / 1.000)
+              </label>
+              <input
+                type="number"
+                value={editAvgCost}
+                onChange={(e) => setEditAvgCost(e.target.value)}
+                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs tabular-nums outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="rounded-xl bg-[#3a2619] text-[#f0cfa6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px]"
+            >
+              Perbarui
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Search & Low Stock Filter */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="relative w-full sm:w-64">
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8a786b]" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari bahan baku..."
+            className="w-full rounded-full bg-white/80 border border-[#2a1d15]/10 pl-10 pr-4 py-2 text-xs outline-none"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setOnlyLowStock((v) => !v)}
+          className={`rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer ${
+            onlyLowStock
+              ? 'bg-rose-600 text-white'
+              : 'bg-white/75 text-[#594336] hover:bg-white'
+          }`}
+        >
+          {onlyLowStock ? `Menipis (${lowCount}) · Aktif` : `Filter Stok Menipis (${lowCount})`}
+        </button>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left: Ingredients Table */}
         <div className="lg:col-span-7 admin-card overflow-hidden">
           <div className="overflow-x-auto max-h-[480px]">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#2a1d15]/10 text-[#8a786b] sticky top-0 bg-white/90">
+              <thead className="border-b border-[#2a1d15]/10 text-[#8a786b] sticky top-0 bg-white/95">
                 <tr>
                   <th className="px-4 py-3">Bahan Baku</th>
-                  <th className="px-4 py-3 text-right">Saldo</th>
+                  <th className="px-4 py-3 text-right">Saldo / Min</th>
                   <th className="px-4 py-3 text-right">HPP / 1.000</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#2a1d15]/8">
-                {ingredients.map((ing) => {
+                {filteredIngredients.map((ing) => {
                   const active = ing.id === selectedIng?.id;
                   return (
                     <tr
@@ -168,15 +371,20 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
                       }`}
                     >
                       <td className="px-4 py-3 font-semibold">{ing.name}</td>
-                      <td className="px-4 py-3 text-right font-bold tabular-nums">
-                        {formatNumber(ing.balance)} {ing.baseUnit}
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        <div className="font-bold">
+                          {formatNumber(ing.balance)} {ing.baseUnit}
+                        </div>
+                        <div className={`text-[10px] ${active ? 'text-[#faecdc]/65' : 'text-[#8a786b]'}`}>
+                          Min {formatNumber(ing.minStock)} {ing.baseUnit}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums opacity-85">
                         {formatRp(ing.avgCostPer1000)}
                       </td>
                       <td className="px-4 py-3">
                         {ing.isLowStock ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 text-rose-600 px-2.5 py-0.5 text-[10px] font-bold">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 text-rose-500 px-2.5 py-0.5 text-[10px] font-bold">
                             <AlertTriangle className="w-3 h-3" />
                             <span>Menipis</span>
                           </span>
@@ -190,6 +398,36 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
                           </span>
                         )}
                       </td>
+                      <td
+                        className="px-4 py-3 text-right whitespace-nowrap space-x-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => startEdit(ing)}
+                          aria-label={`Ubah ${ing.name}`}
+                          className={`inline-flex items-center justify-center rounded-full p-1.5 cursor-pointer ${
+                            active
+                              ? 'bg-white/15 text-[#fbf1e6] hover:bg-white/25'
+                              : 'bg-[#2a1d15]/8 text-[#2a1d15] hover:bg-[#2a1d15]/15'
+                          }`}
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(ing)}
+                          aria-label={`Hapus ${ing.name}`}
+                          className={`inline-flex items-center justify-center gap-1 rounded-full cursor-pointer ${
+                            confirmDeleteId === ing.id
+                              ? 'bg-rose-600 text-white px-2.5 py-1 text-[10px] font-bold'
+                              : 'bg-rose-500/15 text-rose-600 p-1.5 hover:bg-rose-500/25'
+                          }`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          {confirmDeleteId === ing.id && <span>Yakin?</span>}
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
@@ -198,7 +436,7 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
           </div>
         </div>
 
-        {/* Right: Stock Ledger (Kartu Stok) */}
+        {/* Right: Stock Ledger (Kartu Stok — STK-08) */}
         <aside className="lg:col-span-5 admin-card p-5 space-y-3">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-[#a0673f]" />
@@ -208,21 +446,29 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
           </div>
 
           <div className="space-y-2 max-h-[410px] overflow-y-auto pr-1">
-            {movements.length === 0 ? (
+            {movementsWithBalance.length === 0 ? (
               <div className="py-10 text-center text-xs text-[#8a786b]">
                 Belum ada riwayat pergerakan stok untuk bahan ini.
               </div>
             ) : (
-              movements.map((mv) => (
+              movementsWithBalance.map((mv) => (
                 <div
                   key={mv.id}
-                  className="rounded-2xl bg-white/70 border border-[#2a1d15]/8 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                  className="rounded-2xl bg-white/70 border border-[#2a1d15]/8 px-3.5 py-2.5 flex items-start justify-between gap-2 text-xs"
                 >
-                  <div>
-                    <div className="font-semibold text-[#2a1d15]">
-                      {TYPE_LABELS[mv.type]}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[#2a1d15]">{TYPE_LABELS[mv.type]}</span>
+                      {mv.orderId && (
+                        <span className="font-mono text-[10px] rounded bg-[#2a1d15]/8 px-1.5 py-0.5 text-[#5c4536]">
+                          #{mv.orderId.slice(-6).toUpperCase()}
+                        </span>
+                      )}
+                      {mv.userName && (
+                        <span className="text-[10px] text-[#8a786b]">· {mv.userName}</span>
+                      )}
                     </div>
-                    <div className="text-[11px] text-[#8a786b]">
+                    <div className="text-[11px] text-[#8a786b] mt-0.5">
                       {mv.note ?? '-'} ·{' '}
                       {new Date(mv.createdAt).toLocaleString('id-ID', {
                         dateStyle: 'short',
@@ -230,14 +476,17 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
                       })}
                     </div>
                   </div>
-                  <span
-                    className={`font-bold tabular-nums ${
-                      mv.qty >= 0 ? 'text-[#163B28]' : 'text-rose-700'
-                    }`}
-                  >
-                    {mv.qty > 0 ? '+' : ''}
-                    {formatNumber(mv.qty)} {mv.baseUnit}
-                  </span>
+                  <div className="text-right shrink-0 tabular-nums">
+                    <div
+                      className={`font-bold ${mv.qty >= 0 ? 'text-[#163B28]' : 'text-rose-700'}`}
+                    >
+                      {mv.qty > 0 ? '+' : ''}
+                      {formatNumber(mv.qty)} {mv.baseUnit}
+                    </div>
+                    <div className="text-[10px] text-[#8a786b]">
+                      Saldo: {formatNumber(mv.balanceAfter)} {mv.baseUnit}
+                    </div>
+                  </div>
                 </div>
               ))
             )}
