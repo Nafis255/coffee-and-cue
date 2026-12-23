@@ -15,6 +15,7 @@ import {
   type LocalUser,
   type OutboxMutation,
 } from './lib/db.js';
+import { signActorProofBrowser } from './lib/crypto.js';
 import {
   enqueueMutation,
   flushOutbox,
@@ -82,6 +83,7 @@ export function App() {
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [deviceToken, setDeviceToken] = useState('');
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
+  const [clockWarning, setClockWarning] = useState<string | null>(null);
   const [runningTablesCount, setRunningTablesCount] = useState(0);
 
   const refreshState = useCallback(async () => {
@@ -132,6 +134,7 @@ export function App() {
     const res = await flushOutbox();
     await pullMasterData();
     await refreshState();
+    setClockWarning(res.clockWarning?.message ?? null);
     if (res.error) {
       setLastSyncMessage(res.error);
     } else if (res.offline) {
@@ -197,7 +200,8 @@ export function App() {
       prevItems.filter((i) => i.status === 'active').map((i) => [i.menuItemId, i])
     );
 
-    const orderItems = data.lines.map((l) => ({
+    const prevVoidItems = prevItems.filter((i) => i.status === 'void');
+    const activeOrderItems = data.lines.map((l) => ({
       id: prevByMenuId.get(l.menuItem.id)?.id ?? newUuid(),
       menuItemId: l.menuItem.id,
       name: l.menuItem.name,
@@ -206,6 +210,7 @@ export function App() {
       taxCategory: l.menuItem.taxCategory,
       status: 'active' as const,
     }));
+    const orderItems = [...activeOrderItems, ...prevVoidItems];
 
     // Compute delta items for order.addItems when editing an existing order (e.g. adding F&B to billiard table)
     const addedDeltaItems = editingOrder
@@ -321,10 +326,14 @@ export function App() {
     const existing = await posDb.orders.get(orderId);
     if (!existing) throw new Error('Pesanan tidak ditemukan');
 
+    const stampedPayments: LocalPayment[] = paymentList.map((p) => ({
+      ...p,
+      shiftId: activeShift.id,
+    }));
     const updated: LocalOrder = {
       ...existing,
       status: 'paid',
-      payments: paymentList,
+      payments: stampedPayments,
       paidAt: new Date().toISOString(),
     };
     await posDb.orders.put(updated);
@@ -335,11 +344,12 @@ export function App() {
       payload: {
         orderId,
         shiftId: activeShift.id,
-        payments: paymentList.map((p) => ({
+        payments: stampedPayments.map((p) => ({
           id: p.id,
           method: p.method,
           amount: p.amount,
           ...(p.tendered !== undefined ? { tendered: p.tendered } : {}),
+          ...(p.reference ? { reference: p.reference } : {}),
         })),
       },
     });
@@ -549,7 +559,11 @@ export function App() {
 
   const handleVoidOrder = async (orderId: string, reason: string, approver?: LocalUser) => {
     if (!activeUser) return;
-    await posDb.orders.update(orderId, { status: 'void', voidReason: reason });
+    await posDb.orders.update(orderId, {
+      status: 'void',
+      voidReason: reason,
+      voidedShiftId: activeShift?.id ?? null,
+    });
     await enqueueMutation({
       type: 'order.void',
       actor: activeUser,
@@ -558,6 +572,63 @@ export function App() {
     });
     await refreshState();
     void runSync();
+  };
+
+  const handleVoidOrderItem = async (orderId: string, itemId: string, reason: string) => {
+    if (!activeUser) return;
+    const ord = await posDb.orders.get(orderId);
+    if (!ord || ord.status !== 'open') return;
+    const updatedItems = ord.items.map((it) =>
+      it.id === itemId ? { ...it, status: 'void' as const, voidReason: reason } : it
+    );
+    const totals = recomputeLocalOrderTotals(updatedItems, ord.sessions ?? [], ord.discount);
+    await posDb.orders.put({
+      ...ord,
+      items: updatedItems,
+      ...totals,
+    });
+    await enqueueMutation({
+      type: 'order.voidItem',
+      actor: activeUser,
+      payload: { orderId, itemId, reason },
+    });
+    await refreshState();
+    void runSync();
+  };
+
+  const handleForceDiscardDevice = async (approver: LocalUser) => {
+    const pendingCount = outbox.filter((m) => m.status === 'pending').length;
+    const approverProof = await signActorProofBrowser(approver.pinProofKey, {
+      mutationId: 'current',
+      seq: pendingCount,
+      type: 'device.discard',
+      actorUserId: approver.id,
+    });
+    const res = await fetch('/api/v1/auth/devices/current/discard', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': deviceToken,
+      },
+      body: JSON.stringify({
+        discardedCount: pendingCount,
+        approverUserId: approver.id,
+        approverProof,
+      }),
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      setLastSyncMessage(errData?.error?.message ?? 'Gagal memaksa keluar perangkat');
+      return;
+    }
+    await posDb.outbox.clear();
+    await setMeta('deviceToken', '');
+    await setMeta('activeUserId', null);
+    setDeviceToken('');
+    setActiveShift(null);
+    setActiveUser(null);
+    setLastSyncMessage(`Perangkat dicabut & ${pendingCount} antrean dibuang oleh ${approver.name}.`);
+    await refreshState();
   };
 
   const handleCloseShift = async (closingCash: number, closeNote: string) => {
@@ -619,10 +690,16 @@ export function App() {
   }
 
   if (!activeShift) {
+    const carryOverOrders = orders.filter((o) => o.status === 'open');
+    const carryOverTables = carryOverOrders.filter((o) =>
+      (o.sessions ?? []).some((s) => s.endedAt === null)
+    ).length;
     return (
       <K2OpenShift
         user={activeUser}
         theme={theme}
+        carryOverOrdersCount={carryOverOrders.length}
+        carryOverTablesCount={carryOverTables}
         onOpenShift={handleOpenShift}
         onSwitchUser={handleLogout}
       />
@@ -725,6 +802,7 @@ export function App() {
               setScreen('K6');
             }}
             onVoidOrder={handleVoidOrder}
+            onVoidOrderItem={handleVoidOrderItem}
           />
         )}
 
@@ -740,13 +818,16 @@ export function App() {
         {screen === 'K9' && (
           <K9SyncStatus
             outbox={outbox}
+            users={users}
             isOffline={simulateOffline}
             deviceToken={deviceToken}
             lastSyncMessage={lastSyncMessage}
+            clockWarning={clockWarning}
             theme={theme}
             onSaveDeviceToken={handleSaveDeviceToken}
             onSyncNow={runSync}
             onRetryMutation={handleRetryMutation}
+            onForceDiscardDevice={handleForceDiscardDevice}
           />
         )}
       </main>

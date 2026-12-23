@@ -6,13 +6,22 @@ import { formatRp } from '../lib/sync.js';
 interface K2OpenShiftProps {
   user: LocalUser;
   theme: 'night' | 'day';
+  carryOverOrdersCount?: number;
+  carryOverTablesCount?: number;
   onOpenShift: (openingCash: number) => Promise<void>;
   onSwitchUser: () => void;
 }
 
 const PRESETS = [300_000, 500_000, 1_000_000, 1_500_000];
 
-export function K2OpenShift({ user, theme, onOpenShift, onSwitchUser }: K2OpenShiftProps) {
+export function K2OpenShift({
+  user,
+  theme,
+  carryOverOrdersCount = 0,
+  carryOverTablesCount = 0,
+  onOpenShift,
+  onSwitchUser,
+}: K2OpenShiftProps) {
   const [cashText, setCashText] = useState('500000');
   const [submitting, setSubmitting] = useState(false);
 
@@ -58,6 +67,20 @@ export function K2OpenShift({ user, theme, onOpenShift, onSwitchUser }: K2OpenSh
         <p className={`mt-1 text-sm ${isNight ? 'text-[#C8B8A6]' : 'text-[#5C4A3B]'}`}>
           Kasir bertugas: <strong>{user.name}</strong>. Hitung modal uang tunai awal di laci kas sebelum menerima transaksi.
         </p>
+
+        {(carryOverOrdersCount > 0 || carryOverTablesCount > 0) && (
+          <div className="mt-4 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-4 py-3 text-xs">
+            <strong className="text-[#D9A66C]">Serah Terima Shift (POS-10):</strong> Terdapat{' '}
+            <strong>{carryOverOrdersCount} pesanan terbuka</strong>
+            {carryOverTablesCount > 0 ? (
+              <>
+                {' '}
+                dan <strong>{carryOverTablesCount} meja biliar sedang bermain</strong>
+              </>
+            ) : null}{' '}
+            yang otomatis diteruskan ke shift Anda.
+          </div>
+        )}
 
         <div className="mt-6">
           <label className="block text-xs font-semibold uppercase tracking-wider text-[#D9A66C] mb-2">

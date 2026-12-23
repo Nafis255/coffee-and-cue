@@ -7,32 +7,40 @@ import {
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
-import type { OutboxMutation } from '../lib/db.js';
+import type { LocalUser, OutboxMutation } from '../lib/db.js';
+import { ManagerPinModal } from '../components/ManagerPinModal.js';
 
 interface K9SyncStatusProps {
   outbox: OutboxMutation[];
+  users: LocalUser[];
   isOffline: boolean;
   deviceToken: string;
   lastSyncMessage: string | null;
+  clockWarning: string | null;
   theme: 'night' | 'day';
   onSaveDeviceToken: (token: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onRetryMutation: (mutationId: string) => Promise<void>;
+  onForceDiscardDevice: (approver: LocalUser) => Promise<void>;
 }
 
 export function K9SyncStatus({
   outbox,
+  users,
   isOffline,
   deviceToken,
   lastSyncMessage,
+  clockWarning,
   theme,
   onSaveDeviceToken,
   onSyncNow,
   onRetryMutation,
+  onForceDiscardDevice,
 }: K9SyncStatusProps) {
   const isNight = theme === 'night';
   const [tokenInput, setTokenInput] = useState(deviceToken);
   const [syncing, setSyncing] = useState(false);
+  const [showDiscardModal, setShowDiscardModal] = useState(false);
 
   const pending = outbox.filter((m) => m.status === 'pending');
   const applied = outbox.filter((m) => m.status === 'applied' || m.status === 'duplicate');
@@ -93,6 +101,13 @@ export function K9SyncStatus({
         </div>
       </div>
 
+      {clockWarning && (
+        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-300 flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{clockWarning}</span>
+        </div>
+      )}
+
       {lastSyncMessage && (
         <div className="rounded-2xl border border-[#D9A66C]/30 bg-[#D9A66C]/10 px-4 py-3 text-xs">
           {lastSyncMessage}
@@ -124,8 +139,35 @@ export function K9SyncStatus({
           >
             Simpan Token
           </button>
+          <button
+            type="button"
+            disabled={isOffline}
+            title={
+              isOffline
+                ? 'Paksa keluar perangkat hanya dapat dilakukan saat online (TDD §2.7)'
+                : 'Buang antrean tertunda & cabut perangkat dengan PIN Manajer'
+            }
+            onClick={() => setShowDiscardModal(true)}
+            className="rounded-full bg-red-500/15 hover:bg-red-500/25 text-red-400 px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Paksa Keluar &amp; Buang Antrean
+          </button>
         </div>
       </div>
+
+      <ManagerPinModal
+        open={showDiscardModal}
+        title="Paksa Keluar Perangkat (Buang Antrean)"
+        description={`Aksi ini membuang ${pending.length} mutasi tertunda, mencabut token perangkat ini di server (device.discard), dan keluar ke layar K1. Wajib PIN Manajer/Pemilik.`}
+        requiredPermission="admin:devices"
+        users={users}
+        theme={theme}
+        onCancel={() => setShowDiscardModal(false)}
+        onApprove={(approver) => {
+          setShowDiscardModal(false);
+          void onForceDiscardDevice(approver);
+        }}
+      />
 
       {/* Outbox Table */}
       <div className={`rounded-3xl overflow-hidden ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>

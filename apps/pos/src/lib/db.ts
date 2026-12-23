@@ -87,6 +87,7 @@ export interface LocalOrderItem {
 
 export interface LocalPayment {
   id: string;
+  shiftId?: string;
   method: PaymentMethod;
   amount: number;
   tendered?: number;
@@ -114,6 +115,7 @@ export interface LocalOrder {
   createdAt: string;
   paidAt: string | null;
   voidReason: string | null;
+  voidedShiftId?: string | null;
 }
 
 export type OutboxStatus = 'pending' | 'applied' | 'duplicate' | 'rejected';

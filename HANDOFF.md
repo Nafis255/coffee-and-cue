@@ -90,8 +90,16 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Konfirmasi Hapus 2-Langkah & Konsistensi Kapitalisasi:** Setiap tombol hapus/destruktif wajib memakai konfirmasi 2-langkah (klik 1 -> tombol merah konfirmasi dengan auto-reset 4 dtk); gunakan Title Case konsisten (misal `Online` / `Offline`, bukan campur ALL CAPS).
 - **Port Lokal:** `apps/api` (`3001`), `ui-prototype-v2` (`5175`), `apps/pos` (`5176`), `apps/web` (`5177`).
 
-### Status Proyek: **Revisi Kelengkapan 24 Layar (Batch R1 Selesai -> Lanjut Batch R2 & R3)**
-- **Audit MVP P0/P1/P2 (Selesai):** `4def065`, `e78dda8`, `ae6cf30`.
-- **Revisi UI Batch R1 (Selesai):** Seluruh temuan Panel Pengelola `A1-A13` & `AdminShell` sudah tuntas (transisi `A1->Intro`, RBAC `A12`, `Menu Terlaris` `A2`, CRUD lengkap `A3`/`A5`/`A8`, konversi satuan `A6`, opname massal `A7`, `closeNote` & disclaimer `A9`, filter tanggal `A10`, filter pengguna `A11`, 15 pengaturan & reset PIN `A12`, kesehatan perangkat `A13`).
-- **Berikutnya — Batch R2 (POS Kasir `K2-K9`):** Tutup shift carry-over `ADR-10` + wajib `closeNote` > Rp 10.000 + kalkulasi kas akurat di `K8`, batal per-item `order.voidItem` + strikethrough + guard kasir di `K7`, mode diskon `%`/`Rp` & edit aman pesanan tersimpan di `K3`, rincian `rateBreakdown` di `K4`/`K5`, kirim `reference` & QR struk `P2` + multi-PBJT di `K6`, serta Paksa Keluar (`devices/:id/discard`) + `clockWarning` di `K9` dan info carry-over di `K2`.
-- **Berikutnya — Batch R3:** Sinkronisasi dinamis `settings`/`users`/`live` dari `/sync/pull` ke seluruh layar POS + `navigator.onLine` + auto-sync 15 detik, serta penyempurnaan `P2` (nama kasir, kode meja, QR scannable) dan tautan footer rapi di `P1`.
+### Status Proyek: **Revisi Kelengkapan 24 Layar (Batch R1 Committed -> Batch R2 Terverifikasi Belum Commit -> Lanjut Batch R3)**
+- **Commit Terakhir di `origin/main`:** `ecca6e9` (`feat(audit-r1): complete Admin A1-A13 CRUD, A1->intro transition, A12 settings, conversion, batch opname & filters`).
+- **Audit MVP P0/P1/P2 (Selesai & Pushed):** `4def065`, `e78dda8`, `ae6cf30`.
+- **Revisi UI Batch R1 (Selesai & Pushed — `ecca6e9`):** Seluruh temuan Panel Pengelola `A1-A13` & `AdminShell` sudah tuntas.
+- **Revisi UI Batch R2 (Selesai & Terverifikasi di Working Tree Lokal, BELUM di-commit):**
+  - File berubah: `apps/api/src/app.ts`, `apps/pos/src/App.tsx`, `apps/pos/src/lib/db.ts`, `apps/pos/src/screens/{K2OpenShift,K3PosHome,K4TableMap,K6Payment,K7OpenOrders,K8CloseShift,K9SyncStatus}.tsx`, `e2e/demo-flows.spec.ts` (JANGAN stage `.impeccable/hook.cache.json`).
+  - Sudah lulus 100%: `pnpm typecheck` (9/9), `pnpm test` (37 `shared` + 30 `api` + 2 `pos` + `db:verify`), `pnpm build` (6/6), dan `pnpm test:e2e` (5/5).
+  - **Aksi Pertama di Sesi Baru:** Tanyakan/tunggu konfirmasi `OK` dari pengguna untuk commit + push **Batch R2**, lalu langsung kerjakan **Batch R3**.
+- **Berikutnya — Batch R3 (Batch Terakhir Revisi UI 24 Layar):**
+  - **POS Dynamic Settings & Live Sync (`apps/pos/src/lib/{sync,db,receipt}.ts`, `App.tsx`, `K3`, `K4`, `K6`, `K8`):** Tarik & simpan `settings` (nama/alamat outlet, `service_bps`, `tax_bps_*`, `cashier_max_discount_bps`, `cash_variance_note_threshold`, `open_time`/`close_time`, `session_*`, `holidays`, `receipt_width_mm`), `users`, dan `live` (`runningSessions`, `openOrders`) dari `/api/v1/sync/pull` (+ dukungan `hasMore`); kirim `pendingCount` di `/sync/push`; pantau `navigator.onLine` + timer auto-sync 15 detik.
+  - **Publik `P2` Struk Digital (`apps/web/src/screens/P2DigitalReceipt.tsx` & `apps/api/src/app.ts`):** Tampilkan nama kasir (`cashierName`), kode meja biliar pada baris sesi, nama outlet dinamis dari `data.store.name`, dan QR code scannable untuk `/r/:token`.
+  - **Publik `P1` Halaman Depan (`apps/web/src/screens/P1LandingV2.tsx`):** Tetap jaga estetika editorial hero bersih (tanpa tombol POS/simulasi di hero); tambahkan tautan rapi di **footer** saja (`Panel Pengelola`, `Terminal Kasir POS`, `Contoh Struk QR`, `Repositori GitHub`).
+- **Catatan Server Lokal:** 3 server dev (`api:3001`, `pos:5176`, `web:5177`) mungkin berhenti saat pindah sesi percakapan — nyalakan ulang bila diperlukan untuk verifikasi browser/E2E.

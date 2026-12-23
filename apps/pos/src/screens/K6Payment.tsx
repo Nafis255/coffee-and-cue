@@ -155,9 +155,27 @@ export function K6Payment({
               <span className={subtleText}>Kembalian</span>
               <span className={`font-bold tabular-nums ${positiveText}`}>{formatRp(totalChange)}</span>
             </div>
-            <div className={`flex justify-between text-xs pt-2 border-t ${dividerCls}`}>
-              <span className={subtleText}>Token Struk Digital</span>
-              <span className="font-mono text-caramel-400">{paidOrder.receiptToken}</span>
+            <div className={`flex justify-between items-center text-xs pt-2 border-t ${dividerCls}`}>
+              <span className={subtleText}>Struk Digital (QR)</span>
+              <a
+                href={`http://localhost:5177/r/${encodeURIComponent(paidOrder.receiptToken)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-caramel-400 underline hover:opacity-80"
+              >
+                {paidOrder.receiptToken}
+              </a>
+            </div>
+            <div className="pt-2 flex justify-center">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=112x112&data=${encodeURIComponent(
+                  `http://localhost:5177/r/${paidOrder.receiptToken}`
+                )}`}
+                alt={`QR Struk Digital ${paidOrder.receiptToken}`}
+                width={112}
+                height={112}
+                className="rounded-xl bg-white p-1.5 border border-white/20"
+              />
             </div>
           </div>
 
@@ -291,13 +309,30 @@ export function K6Payment({
                 </div>
               )}
               <div className="flex justify-between">
-                <span className={subtleText}>Service Charge (5%)</span>
+                <span className={subtleText}>Service Charge</span>
                 <span>{formatRp(order.service)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className={subtleText}>PBJT (10%)</span>
-                <span>{formatRp(order.tax)}</span>
-              </div>
+              {order.taxBreakdown.length > 0 ? (
+                order.taxBreakdown.map((tb) => (
+                  <div key={tb.category} className="flex justify-between">
+                    <span className={subtleText}>
+                      PBJT{' '}
+                      {tb.category === 'fnb'
+                        ? 'F&B'
+                        : tb.category === 'hiburan'
+                          ? 'Hiburan'
+                          : 'Hiburan Khusus'}{' '}
+                      ({(tb.taxRateBps / 100).toFixed(0)}%)
+                    </span>
+                    <span>{formatRp(tb.tax)}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="flex justify-between">
+                  <span className={subtleText}>PBJT</span>
+                  <span>{formatRp(order.tax)}</span>
+                </div>
+              )}
               <div className={`flex justify-between items-center pt-3 mt-2 border-t ${dividerCls}`}>
                 <span className="font-display font-semibold text-xl">Total Tagihan</span>
                 <span className={`font-bold text-2xl tabular-nums ${accentValue}`}>{formatRp(order.total)}</span>

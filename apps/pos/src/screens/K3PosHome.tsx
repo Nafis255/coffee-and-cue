@@ -130,9 +130,21 @@ export function K3PosHome({
     });
   }, [activeMenus, search, selectedCategory]);
 
-  const rawDiscount = Math.max(0, Number.parseInt(discountText.replace(/\D/g, '') || '0', 10));
+  const [discountMode, setDiscountMode] = useState<'rp' | 'pct'>('rp');
+  const rawDiscountInput = Math.max(0, Number.parseInt(discountText.replace(/\D/g, '') || '0', 10));
   const attachedSessions = editingOrder?.sessions ?? [];
   const hasBillableSession = attachedSessions.length > 0;
+
+  const savedQtyByMenuId = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!editingOrder) return map;
+    for (const it of editingOrder.items) {
+      if (it.status === 'active') {
+        map.set(it.menuItemId, (map.get(it.menuItemId) ?? 0) + it.qty);
+      }
+    }
+    return map;
+  }, [editingOrder]);
 
   const totals = useMemo(() => {
     const fnbLines = cart.map((c) => ({
@@ -153,9 +165,13 @@ export function K3PosHome({
       }));
     const lines = [...sessionLines, ...fnbLines];
     const rawSub = lines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
-    const safeDiscount = Math.min(rawDiscount, rawSub);
+    const computedDiscount =
+      discountMode === 'pct'
+        ? Math.round((rawSub * Math.min(100, rawDiscountInput)) / 100)
+        : rawDiscountInput;
+    const safeDiscount = Math.min(computedDiscount, rawSub);
     return calculateOrderTotals(lines, safeDiscount, TAX_CONFIG);
-  }, [cart, rawDiscount, attachedSessions]);
+  }, [cart, rawDiscountInput, discountMode, attachedSessions]);
 
   const addItem = (menuItem: LocalMenuItem) => {
     setCart((prev) => {
@@ -168,9 +184,20 @@ export function K3PosHome({
   };
 
   const updateQty = (menuItemId: string, delta: number) => {
+    const minSavedQty = savedQtyByMenuId.get(menuItemId) ?? 0;
     setCart((prev) =>
       prev
-        .map((c) => (c.menuItem.id === menuItemId ? { ...c, qty: c.qty + delta } : c))
+        .map((c) => {
+          if (c.menuItem.id !== menuItemId) return c;
+          const nextQty = c.qty + delta;
+          if (editingOrder && nextQty < minSavedQty) {
+            setDiscountError(
+              'Item yang sudah tersimpan tidak bisa dikurangi di K3. Gunakan tombol Batal Item di layar K7 (POS-05).'
+            );
+            return c;
+          }
+          return { ...c, qty: nextQty };
+        })
         .filter((c) => c.qty > 0)
     );
   };
@@ -532,26 +559,56 @@ export function K3PosHome({
           )}
         </div>
 
-        {cart.length > 0 && (
-          <div className={`py-3 border-t ${dividerCls} grid grid-cols-2 gap-2`}>
-            <div className="relative">
-              <Tag className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${subtleTextCls}`} />
+        {(cart.length > 0 || hasBillableSession) && (
+          <div className={`py-3 border-t ${dividerCls} space-y-2`}>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-center gap-1">
+                <div className="relative flex-1">
+                  <Tag className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${subtleTextCls}`} />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={discountText}
+                    onChange={(e) => setDiscountText(e.target.value.replace(/\D/g, ''))}
+                    placeholder={discountMode === 'pct' ? 'Diskon (%)' : 'Diskon (Rp)'}
+                    className={`w-full min-h-[40px] pl-7 pr-2 rounded-xl border text-xs font-semibold tabular-nums outline-none ${inputCls}`}
+                  />
+                </div>
+                <div className="inline-flex rounded-xl border border-border-subtle overflow-hidden shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountMode('rp');
+                      setDiscountText('0');
+                    }}
+                    className={`px-2 min-h-[40px] text-[11px] font-bold cursor-pointer ${
+                      discountMode === 'rp' ? 'bg-[#D9A66C] text-[#1A100A]' : subtleTextCls
+                    }`}
+                  >
+                    Rp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountMode('pct');
+                      setDiscountText('0');
+                    }}
+                    className={`px-2 min-h-[40px] text-[11px] font-bold cursor-pointer ${
+                      discountMode === 'pct' ? 'bg-[#D9A66C] text-[#1A100A]' : subtleTextCls
+                    }`}
+                  >
+                    %
+                  </button>
+                </div>
+              </div>
               <input
                 type="text"
-                inputMode="numeric"
-                value={discountText}
-                onChange={(e) => setDiscountText(e.target.value.replace(/\D/g, ''))}
-                placeholder="Diskon (Rp)"
-                className={`w-full min-h-[40px] pl-8 pr-3 rounded-xl border text-xs font-semibold tabular-nums outline-none ${inputCls}`}
+                value={discountReason}
+                onChange={(e) => setDiscountReason(e.target.value)}
+                placeholder="Alasan diskon (wajib)"
+                className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-medium outline-none ${inputCls}`}
               />
             </div>
-            <input
-              type="text"
-              value={discountReason}
-              onChange={(e) => setDiscountReason(e.target.value)}
-              placeholder="Alasan diskon"
-              className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-medium outline-none ${inputCls}`}
-            />
           </div>
         )}
 

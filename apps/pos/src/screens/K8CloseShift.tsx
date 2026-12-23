@@ -7,51 +7,89 @@ interface K8CloseShiftProps {
   shift: LocalShift;
   orders: LocalOrder[];
   theme: 'night' | 'day';
+  varianceNoteThreshold?: number;
   onCloseShift: (closingCash: number, closeNote: string) => Promise<void>;
 }
 
-export function K8CloseShift({ shift, orders, theme, onCloseShift }: K8CloseShiftProps) {
+export function K8CloseShift({
+  shift,
+  orders,
+  theme,
+  varianceNoteThreshold = 10_000,
+  onCloseShift,
+}: K8CloseShiftProps) {
   const isNight = theme === 'night';
-  const shiftOrders = useMemo(() => orders.filter((o) => o.shiftId === shift.id), [orders, shift.id]);
-  const openCount = shiftOrders.filter((o) => o.status === 'open').length;
+  const openOrders = useMemo(() => orders.filter((o) => o.status === 'open'), [orders]);
+  const openCount = openOrders.length;
+  const runningTableCount = useMemo(
+    () => openOrders.filter((o) => (o.sessions ?? []).some((s) => s.endedAt === null)).length,
+    [openOrders]
+  );
 
+  // ADR-10: attribute payments by payment.shiftId (fallback order.shiftId) & subtract cash voids in this shift
   const summary = useMemo(() => {
-    const paid = shiftOrders.filter((o) => o.status === 'paid');
+    let paidCount = 0;
+    let voidCount = 0;
     let cashSales = 0;
+    let cashVoidRefunds = 0;
     let qrisSales = 0;
     let transferSales = 0;
     let debitSales = 0;
-    for (const o of paid) {
-      for (const pm of o.payments) {
-        if (pm.method === 'cash') cashSales += pm.amount;
-        if (pm.method === 'qris') qrisSales += pm.amount;
-        if (pm.method === 'transfer') transferSales += pm.amount;
-        if (pm.method === 'debit') debitSales += pm.amount;
+
+    for (const o of orders) {
+      if (o.status === 'paid') {
+        let contributedToThisShift = false;
+        for (const pm of o.payments) {
+          if ((pm.shiftId ?? o.shiftId) !== shift.id) continue;
+          contributedToThisShift = true;
+          if (pm.method === 'cash') cashSales += pm.amount;
+          if (pm.method === 'qris') qrisSales += pm.amount;
+          if (pm.method === 'transfer') transferSales += pm.amount;
+          if (pm.method === 'debit') debitSales += pm.amount;
+        }
+        if (contributedToThisShift) paidCount += 1;
+      } else if (o.status === 'void' && (o.voidedShiftId ?? o.shiftId) === shift.id) {
+        voidCount += 1;
+        if (o.paidAt) {
+          for (const pm of o.payments) {
+            if (pm.method === 'cash') cashVoidRefunds += pm.amount;
+          }
+        }
       }
     }
-    const expectedCash = shift.openingCash + cashSales;
+
+    const expectedCash = shift.openingCash + cashSales - cashVoidRefunds;
     return {
-      paidCount: paid.length,
-      voidCount: shiftOrders.filter((o) => o.status === 'void').length,
+      paidCount,
+      voidCount,
       cashSales,
+      cashVoidRefunds,
       qrisSales,
       transferSales,
       debitSales,
       totalSales: cashSales + qrisSales + transferSales + debitSales,
       expectedCash,
     };
-  }, [shiftOrders, shift.openingCash]);
+  }, [orders, shift.id, shift.openingCash]);
 
   const [countedText, setCountedText] = useState(String(summary.expectedCash));
   const [note, setNote] = useState('');
+  const [noteError, setNoteError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const countedCash = Math.max(0, Number.parseInt(countedText.replace(/\D/g, '') || '0', 10));
   const variance = countedCash - summary.expectedCash;
+  const requiresNote = Math.abs(variance) > varianceNoteThreshold;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (openCount > 0) return;
+    if (requiresNote && !note.trim()) {
+      setNoteError(
+        `Selisih kas melampaui ${formatRp(varianceNoteThreshold)}. Catatan penjelasan wajib diisi (PRD §8.4).`
+      );
+      return;
+    }
+    setNoteError(null);
     setSubmitting(true);
     try {
       await onCloseShift(countedCash, note.trim());
@@ -74,10 +112,13 @@ export function K8CloseShift({ shift, orders, theme, onCloseShift }: K8CloseShif
       </div>
 
       {openCount > 0 && (
-        <div className="mb-5 flex items-center gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/15 p-4 text-xs text-amber-300">
-          <AlertTriangle className="h-5 w-5 shrink-0" />
+        <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[#D9A66C]/40 bg-[#D9A66C]/12 p-4 text-xs">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-[#D9A66C]" />
           <span>
-            Masih ada <strong>{openCount} pesanan terbuka</strong>. Selesaikan pembayaran atau void pesanan di layar K7 sebelum menutup shift.
+            Masih ada <strong>{openCount} pesanan terbuka</strong>
+            {runningTableCount > 0 ? ` (${runningTableCount} meja biliar berjalan)` : ''}. Sesuai
+            kebijakan serah-terima shift (ADR-10), Anda tetap dapat menutup shift ini dan seluruh
+            pesanan terbuka akan diteruskan ke kasir shift berikutnya.
           </span>
         </div>
       )}
@@ -101,6 +142,12 @@ export function K8CloseShift({ shift, orders, theme, onCloseShift }: K8CloseShif
               <span className="opacity-70">Penjualan Tunai</span>
               <span className="tabular-nums font-semibold">{formatRp(summary.cashSales)}</span>
             </div>
+            {summary.cashVoidRefunds > 0 && (
+              <div className="flex justify-between text-rose-400">
+                <span>Pengembalian Tunai (Void Lunas)</span>
+                <span className="tabular-nums font-semibold">-{formatRp(summary.cashVoidRefunds)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="opacity-70">QRIS</span>
               <span className="tabular-nums">{formatRp(summary.qrisSales)}</span>
@@ -158,12 +205,16 @@ export function K8CloseShift({ shift, orders, theme, onCloseShift }: K8CloseShif
 
             <div className="mt-4">
               <label className="block text-xs font-semibold uppercase tracking-wider opacity-70 mb-1.5">
-                Catatan Tutup Shift (Opsional)
+                Catatan Tutup Shift {requiresNote ? '(Wajib — Selisih > Rp 10.000)' : '(Opsional)'}
               </label>
               <textarea
                 rows={3}
+                required={requiresNote}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  if (noteError) setNoteError(null);
+                }}
                 placeholder="Catatan serah terima atau penjelasan selisih kas..."
                 className={`w-full rounded-2xl px-3.5 py-2.5 text-xs outline-none ${
                   isNight
@@ -171,12 +222,17 @@ export function K8CloseShift({ shift, orders, theme, onCloseShift }: K8CloseShif
                     : 'bg-white border border-[#1A100A]/15 text-[#1A100A]'
                 }`}
               />
+              {noteError && (
+                <p className="mt-1.5 text-xs font-semibold text-rose-400" role="alert">
+                  {noteError}
+                </p>
+              )}
             </div>
           </div>
 
           <button
             type="submit"
-            disabled={openCount > 0 || submitting}
+            disabled={submitting}
             className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#D9A66C] py-3.5 text-sm font-bold text-[#1A100A] shadow-lg transition hover:brightness-105 disabled:opacity-40 cursor-pointer"
           >
             <CheckCircle2 className="h-4 w-4" />

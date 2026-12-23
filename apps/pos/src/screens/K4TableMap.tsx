@@ -114,6 +114,7 @@ export function K4TableMap({
       }
 
       let liveEstimate = 0;
+      let liveBreakdown: Array<{ label: string; minutes: number; amount: number }> = [];
       if (runningSession) {
         const startDt = new Date(runningSession.startedAt);
         const endDt = nowDate > startDt ? nowDate : new Date(startDt.getTime() + 60_000);
@@ -129,6 +130,11 @@ export function K4TableMap({
             minimumMinutes: 60,
           });
           liveEstimate = calc.totalAmount;
+          liveBreakdown = calc.rows.map((r) => ({
+            label: r.planName,
+            minutes: r.minutes,
+            amount: r.amount,
+          }));
         } catch {
           liveEstimate = t.type === 'vip' ? 85_000 : 45_000;
         }
@@ -140,6 +146,7 @@ export function K4TableMap({
         runningOrder,
         runningSession,
         liveEstimate,
+        liveBreakdown,
       };
     });
   }, [activeTables, orders, ratePlans, nowMs]);
@@ -163,7 +170,7 @@ export function K4TableMap({
     try {
       await onStartTable(table);
       setNotice(
-        `Sesi meja ${table.code} dimulai (${isOffline ? 'tersimpan offline di IndexedDB' : 'tersinkron عبر /sync/push'}).`
+        `Sesi meja ${table.code} dimulai (${isOffline ? 'tersimpan offline di IndexedDB' : 'tersinkron lewat /sync/push'}).`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memulai sesi meja');
@@ -443,6 +450,20 @@ export function K4TableMap({
                           {formatRp(selected.liveEstimate)}
                         </span>
                       </div>
+                      {selected.liveBreakdown.length > 0 && (
+                        <div className="space-y-1 pt-1.5 border-t border-dashed border-border-subtle text-[11px]">
+                          {selected.liveBreakdown.map((rb, idx) => (
+                            <div key={idx} className={`flex justify-between ${subtleText}`}>
+                              <span>
+                                • {rb.label} ({rb.minutes} mnt)
+                              </span>
+                              <span className="tabular-nums font-semibold">
+                                {formatRp(rb.amount)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* TBL-05: F&B items attached to the same table order */}

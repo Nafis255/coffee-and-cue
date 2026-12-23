@@ -87,7 +87,7 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
       await page.getByRole('button', { name: /Selesaikan Pembayaran/i }).click();
       await expect(page.getByText('Pembayaran Lunas')).toBeVisible();
 
-      const receiptToken = (await page.locator('span.font-mono').first().textContent())?.trim() ?? '';
+      const receiptToken = (await page.locator('.font-mono').first().textContent())?.trim() ?? '';
       expect(receiptToken.length).toBeGreaterThanOrEqual(8);
 
       await page.getByRole('button', { name: /Kembali ke Beranda Kasir/i }).click();

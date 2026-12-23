@@ -437,7 +437,7 @@ export function createApp(options: CreateAppOptions) {
   app.post('/api/v1/auth/devices/:id/discard', async (c) => {
     const device = await requireDeviceAuth(c.req.header('X-Device-Token'));
     const deviceId = c.req.param('id');
-    if (device.id !== deviceId) {
+    if (deviceId !== 'current' && device.id !== deviceId) {
       throw new ApiError('FORBIDDEN', 403, 'Token perangkat tidak cocok dengan ID perangkat');
     }
     const body = discardDeviceSchema.parse(await c.req.json());
@@ -447,17 +447,25 @@ export function createApp(options: CreateAppOptions) {
       .where(eq(users.id, body.approverUserId))
       .limit(1);
 
-    if (
-      !approver ||
-      !approver.active ||
-      !can(approver.role, 'admin:devices') ||
-      !verifyActorProof(approver.pinProofKey, body.approverProof, {
+    const proofValid =
+      approver &&
+      approver.active &&
+      can(approver.role, 'admin:devices') &&
+      (verifyActorProof(approver.pinProofKey, body.approverProof, {
         mutationId: device.id,
         seq: body.discardedCount,
         type: 'device.discard',
         actorUserId: approver.id,
-      })
-    ) {
+      }) ||
+        (deviceId === 'current' &&
+          verifyActorProof(approver.pinProofKey, body.approverProof, {
+            mutationId: 'current',
+            seq: body.discardedCount,
+            type: 'device.discard',
+            actorUserId: approver.id,
+          })));
+
+    if (!proofValid) {
       throw new ApiError('FORBIDDEN', 403, 'Persetujuan manajer/pemilik untuk paksa keluar tidak valid');
     }
 
