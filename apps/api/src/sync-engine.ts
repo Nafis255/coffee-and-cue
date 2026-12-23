@@ -45,6 +45,7 @@ export const MVP_COMMAND_TYPES = [
   'order.pay',
   'order.void',
   'table.start',
+  'table.extend',
   'table.move',
   'table.end',
   'receipt.reprint',
@@ -280,6 +281,7 @@ function extractReferencedEntityIds(type: MvpCommandType, payload: Record<string
     ids.push(payload.fromSessionId);
   }
   if (type === 'table.end' && typeof payload.sessionId === 'string') ids.push(payload.sessionId);
+  if (type === 'table.extend' && typeof payload.sessionId === 'string') ids.push(payload.sessionId);
   return ids;
 }
 
@@ -617,7 +619,7 @@ async function applyCommand(
         .from(tableSessions)
         .where(and(eq(tableSessions.orderId, orderId), isNull(tableSessions.endedAt)))
         .limit(1);
-      if (runningSession) {
+      if (runningSession && !runningSession.plannedMinutes) {
         throw new ApiError('TABLE_SESSION_RUNNING', 422, 'Akhiri sesi meja sebelum menyelesaikan pembayaran');
       }
 
@@ -774,17 +776,145 @@ async function applyCommand(
         throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
       }
 
+      const rawPlanned = p.plannedMinutes;
+      const plannedMinutes =
+        rawPlanned !== undefined && rawPlanned !== null
+          ? Math.round(Number(rawPlanned))
+          : null;
+      if (plannedMinutes !== null && (!Number.isInteger(plannedMinutes) || plannedMinutes <= 0)) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'plannedMinutes harus bilangan bulat > 0');
+      }
+
+      let initialAmount = 0;
+      let initialBreakdown: unknown[] = [];
+      if (plannedMinutes !== null) {
+        const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
+        const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
+          id: rp.id,
+          name: rp.name,
+          tableType: rp.tableType,
+          dayType: rp.dayType,
+          startTime: rp.startTime,
+          endTime: rp.endTime,
+          pricePerHour: rp.pricePerHour,
+        }));
+        const rateConfig = await loadRateConfig(db);
+        const plannedEnd = new Date(effectiveAt.getTime() + plannedMinutes * 60_000);
+        try {
+          const charge = calculateSessionCharge({
+            tableType: tableRow.type,
+            startedAt: effectiveAt,
+            endedAt: plannedEnd,
+            ratePlans: sharedPlans,
+            ...rateConfig,
+          });
+          initialAmount = charge.totalAmount;
+          initialBreakdown = charge.rows;
+        } catch (err) {
+          if (
+            err instanceof RangeError &&
+            (err.message.includes('NO_RATE_FOR_TIME') ||
+              err.message.includes('NO_RATE_PLAN_FOR_MINUTE') ||
+              err.message.includes('OUTSIDE_OPENING_HOURS'))
+          ) {
+            throw new ApiError('NO_RATE_FOR_TIME', 422, err.message);
+          }
+          throw new ApiError('RATE_PLAN_INVALID', 422, err instanceof Error ? err.message : 'Tarif tidak valid');
+        }
+      }
+
       await db.insert(tableSessions).values({
         id: sessionId,
         tableId,
         orderId,
         taxCategory: tableRow.taxCategory,
         startedAt: effectiveAt,
-        amount: 0,
-        rateBreakdown: [],
+        plannedMinutes,
+        amount: initialAmount,
+        rateBreakdown: initialBreakdown,
       });
 
-      return { sessionId, tableId, orderId, startedAt: effectiveAt.toISOString() };
+      if (plannedMinutes !== null) {
+        await recalculateAndPersistOrder(db, orderId);
+      }
+
+      return {
+        sessionId,
+        tableId,
+        orderId,
+        startedAt: effectiveAt.toISOString(),
+        plannedMinutes,
+        amount: initialAmount,
+      };
+    }
+
+    case 'table.extend': {
+      const sessionId = String(p.sessionId ?? '');
+      const addMinutes = Math.round(Number(p.addMinutes ?? 0));
+      if (!sessionId || !Number.isInteger(addMinutes) || addMinutes <= 0) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'sessionId dan addMinutes (> 0) wajib diisi');
+      }
+      const [session] = await db
+        .select()
+        .from(tableSessions)
+        .where(eq(tableSessions.id, sessionId))
+        .limit(1);
+      if (!session) throw new ApiError('NOT_FOUND', 404, 'Sesi meja tidak ditemukan');
+      if (session.endedAt) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Sesi meja sudah berakhir');
+      }
+      const [ord] = await db.select().from(orders).where(eq(orders.id, session.orderId)).limit(1);
+      if (!ord || ord.status !== 'open') {
+        throw new ApiError(
+          'ORDER_NOT_OPEN',
+          422,
+          'Pesanan sudah lunas (Prepaid). Akhiri sesi lalu buka paket baru untuk perpanjangan.'
+        );
+      }
+      const [tableRow] = await db
+        .select()
+        .from(playTables)
+        .where(eq(playTables.id, session.tableId))
+        .limit(1);
+      if (!tableRow) throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
+
+      const newPlannedMinutes = (session.plannedMinutes ?? 60) + addMinutes;
+      const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
+      const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
+        id: rp.id,
+        name: rp.name,
+        tableType: rp.tableType,
+        dayType: rp.dayType,
+        startTime: rp.startTime,
+        endTime: rp.endTime,
+        pricePerHour: rp.pricePerHour,
+      }));
+      const rateConfig = await loadRateConfig(db);
+      const plannedEnd = new Date(session.startedAt.getTime() + newPlannedMinutes * 60_000);
+      const charge = calculateSessionCharge({
+        tableType: tableRow.type,
+        startedAt: session.startedAt,
+        endedAt: plannedEnd,
+        ratePlans: sharedPlans,
+        ...rateConfig,
+      });
+
+      await db
+        .update(tableSessions)
+        .set({
+          plannedMinutes: newPlannedMinutes,
+          amount: charge.totalAmount,
+          rateBreakdown: charge.rows,
+        })
+        .where(eq(tableSessions.id, sessionId));
+
+      const totals = await recalculateAndPersistOrder(db, session.orderId);
+      return {
+        sessionId,
+        plannedMinutes: newPlannedMinutes,
+        amount: charge.totalAmount,
+        orderTotal: totals.total,
+      };
     }
 
     case 'table.end': {
@@ -808,6 +938,60 @@ async function applyCommand(
         .where(eq(playTables.id, session.tableId))
         .limit(1);
       if (!tableRow) throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
+
+      const [ord] = await db.select().from(orders).where(eq(orders.id, session.orderId)).limit(1);
+
+      // Opsi A (Fixed Package / Countdown): lock session amount to plannedMinutes (no overtime charge)
+      if (session.plannedMinutes && session.plannedMinutes > 0) {
+        let lockedAmount = session.amount;
+        let lockedBreakdown = session.rateBreakdown;
+        if (lockedAmount === 0 && (!Array.isArray(lockedBreakdown) || lockedBreakdown.length === 0)) {
+          const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
+          const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
+            id: rp.id,
+            name: rp.name,
+            tableType: rp.tableType,
+            dayType: rp.dayType,
+            startTime: rp.startTime,
+            endTime: rp.endTime,
+            pricePerHour: rp.pricePerHour,
+          }));
+          const rateConfig = await loadRateConfig(db);
+          const plannedEnd = new Date(session.startedAt.getTime() + session.plannedMinutes * 60_000);
+          const charge = calculateSessionCharge({
+            tableType: tableRow.type,
+            startedAt: session.startedAt,
+            endedAt: plannedEnd,
+            ratePlans: sharedPlans,
+            ...rateConfig,
+          });
+          lockedAmount = charge.totalAmount;
+          lockedBreakdown = charge.rows;
+        }
+
+        await db
+          .update(tableSessions)
+          .set({
+            endedAt: effectiveAt,
+            amount: lockedAmount,
+            rateBreakdown: lockedBreakdown,
+          })
+          .where(eq(tableSessions.id, sessionId));
+
+        const orderTotal =
+          ord && ord.status === 'open'
+            ? (await recalculateAndPersistOrder(db, session.orderId)).total
+            : ord?.total ?? lockedAmount;
+
+        return {
+          sessionId,
+          orderId: session.orderId,
+          endedAt: effectiveAt.toISOString(),
+          amount: lockedAmount,
+          billedMinutes: session.plannedMinutes,
+          orderTotal,
+        };
+      }
 
       const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
       const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
@@ -899,6 +1083,49 @@ async function applyCommand(
         .where(eq(playTables.id, fromSession.tableId))
         .limit(1);
       if (!fromTable) throw new ApiError('NOT_FOUND', 404, 'Meja asal tidak ditemukan');
+
+      if (fromSession.plannedMinutes && fromSession.plannedMinutes > 0) {
+        const elapsedMin = Math.max(
+          0,
+          Math.floor((effectiveAt.getTime() - fromSession.startedAt.getTime()) / 60_000)
+        );
+        const remainingMin = Math.max(1, fromSession.plannedMinutes - elapsedMin);
+
+        await db
+          .update(tableSessions)
+          .set({ endedAt: effectiveAt })
+          .where(eq(tableSessions.id, fromSessionId));
+
+        await db.insert(tableSessions).values({
+          id: toSessionId,
+          tableId: toTableId,
+          orderId: fromSession.orderId,
+          taxCategory: toTable.taxCategory,
+          startedAt: effectiveAt,
+          plannedMinutes: remainingMin,
+          amount: 0,
+          rateBreakdown: [],
+        });
+
+        const [ord] = await db
+          .select()
+          .from(orders)
+          .where(eq(orders.id, fromSession.orderId))
+          .limit(1);
+        const orderTotal =
+          ord && ord.status === 'open'
+            ? (await recalculateAndPersistOrder(db, fromSession.orderId)).total
+            : ord?.total ?? 0;
+
+        return {
+          fromSessionId,
+          toSessionId,
+          toTableId,
+          movedAt: effectiveAt.toISOString(),
+          fromAmount: fromSession.amount,
+          orderTotal,
+        };
+      }
 
       const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
       const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({

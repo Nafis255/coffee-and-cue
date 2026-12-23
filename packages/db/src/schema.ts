@@ -233,6 +233,7 @@ export const tableSessions = pgTable(
     taxCategory: taxCategoryEnum('tax_category').notNull().default('hiburan'),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
+    plannedMinutes: integer('planned_minutes'),
     amount: integer('amount').notNull().default(0),
     rateBreakdown: jsonb('rate_breakdown').notNull(),
   },

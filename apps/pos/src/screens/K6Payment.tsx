@@ -10,6 +10,7 @@ import {
   Plus,
   Printer,
   QrCode,
+  RotateCcw,
   Trash2,
   WifiOff,
 } from 'lucide-react';
@@ -57,7 +58,7 @@ export function K6Payment({
 }: K6PaymentProps) {
   const isDark = theme === 'night';
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('cash');
-  const [inputDigits, setInputDigits] = useState<string>(String(order.total));
+  const [inputDigits, setInputDigits] = useState<string>('0');
   const [reference, setReference] = useState('');
   const [splitPayments, setSplitPayments] = useState<
     Array<{ id: string; method: PaymentMethod; amount: number; tendered?: number; reference?: string }>
@@ -72,9 +73,9 @@ export function K6Payment({
   const cashChange = selectedMethod === 'cash' ? Math.max(0, numericInput - remainingDue) : 0;
 
   const handleNumpad = (key: string) => {
-    if (key === 'C') setInputDigits('');
-    else if (key === 'BACK') setInputDigits((prev) => prev.slice(0, -1));
-    else if (key === '000') setInputDigits((prev) => (prev === '' ? '' : `${prev}000`));
+    if (key === 'C') setInputDigits('0');
+    else if (key === 'BACK') setInputDigits((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
+    else if (key === '000') setInputDigits((prev) => (prev === '' || prev === '0' ? '0' : `${prev}000`));
     else setInputDigits((prev) => (prev === '0' ? key : `${prev}${key}`));
   };
 
@@ -92,8 +93,7 @@ export function K6Payment({
       },
     ];
     setSplitPayments(next);
-    const nextRem = Math.max(0, order.total - next.reduce((s, p) => s + p.amount, 0));
-    setInputDigits(String(nextRem));
+    setInputDigits('0');
     setReference('');
   };
 
@@ -438,10 +438,7 @@ export function K6Payment({
                   key={m.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => {
-                    setSelectedMethod(m.id);
-                    if (m.id !== 'cash' && remainingDue > 0) setInputDigits(String(remainingDue));
-                  }}
+                  onClick={() => setSelectedMethod(m.id)}
                   className={`relative min-h-[64px] rounded-2xl flex flex-col items-center justify-center gap-1 text-xs font-extrabold transition-colors cursor-pointer ${
                     active ? 'text-ink-on-accent' : isDark ? 'text-ink-primary/80' : 'text-roast-700'
                   }`}
@@ -464,95 +461,166 @@ export function K6Payment({
             })}
           </div>
 
-          <div className={`rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${subSurface}`}>
-            <div>
-              <div className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>
-                {selectedMethod === 'cash' ? 'Uang Tunai Diterima' : `Nominal ${METHOD_LABELS[selectedMethod]}`}
+          <div
+            className={`rounded-2xl p-4 min-h-[92px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${subSurface}`}
+          >
+            <div className="min-w-0">
+              <div className={`text-[11px] font-bold uppercase tracking-wider ${subtleText}`}>
+                {selectedMethod === 'cash'
+                  ? 'Uang Tunai Diterima'
+                  : `Nominal ${METHOD_LABELS[selectedMethod]}`}
               </div>
-              <div className="font-bold text-3xl tracking-tight tabular-nums mt-0.5">
+              <motion.div
+                key={inputDigits}
+                initial={{ opacity: 0.7, y: 2 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.14 }}
+                className="font-bold text-3xl tracking-tight tabular-nums mt-0.5 truncate"
+              >
                 {formatRp(numericInput)}
-              </div>
+              </motion.div>
             </div>
 
-            {selectedMethod === 'cash' ? (
-              <div className="text-left sm:text-right">
-                <div className={`text-xs font-bold uppercase tracking-wider ${subtleText}`}>Kembalian</div>
-                <div className={`font-bold text-2xl tabular-nums ${cashChange > 0 ? positiveText : subtleText}`}>
-                  {formatRp(cashChange)}
-                </div>
-              </div>
-            ) : (
-              <div className="sm:w-56">
-                <label className={`block text-xs font-bold uppercase ${subtleText}`}>No. Referensi</label>
-                <input
-                  type="text"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  placeholder="mis. QR-8841201"
-                  className={`w-full min-h-[44px] mt-1 px-3 py-2 rounded-xl border text-xs font-mono font-bold outline-none ${
-                    isDark
-                      ? 'bg-surface-base border-border-subtle text-ink-primary'
-                      : 'bg-white border-roast-600/20 text-ink-parchment'
-                  }`}
-                />
-              </div>
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              {selectedMethod === 'cash' ? (
+                <motion.div
+                  key="cash-change"
+                  initial={{ opacity: 0, x: 8 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -8 }}
+                  transition={{ duration: 0.16 }}
+                  className="text-left sm:text-right shrink-0"
+                >
+                  <div className={`text-[11px] font-bold uppercase tracking-wider ${subtleText}`}>
+                    Kembalian
+                  </div>
+                  <div
+                    className={`font-bold text-2xl tabular-nums mt-0.5 ${
+                      cashChange > 0 ? positiveText : subtleText
+                    }`}
+                  >
+                    {formatRp(cashChange)}
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="non-cash-ref"
+                  initial={{ opacity: 0, x: 8 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -8 }}
+                  transition={{ duration: 0.16 }}
+                  className="sm:w-56 shrink-0"
+                >
+                  <label className={`block text-[11px] font-bold uppercase tracking-wider ${subtleText}`}>
+                    No. Referensi (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={reference}
+                    onChange={(e) => setReference(e.target.value)}
+                    placeholder="mis. QR-8841201"
+                    className={`w-full min-h-[40px] mt-1 px-3 py-1.5 rounded-xl border text-xs font-mono font-bold outline-none transition-colors ${
+                      isDark
+                        ? 'bg-surface-base border-border-subtle text-ink-primary focus:border-caramel-400'
+                        : 'bg-white border-roast-600/20 text-ink-parchment focus:border-caramel-600'
+                    }`}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          {/* Quick Cash Chips */}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setInputDigits(String(remainingDue))}
-              className="min-h-[40px] px-4 rounded-full bg-caramel-400/20 border border-caramel-400/40 text-xs font-bold text-caramel-400 cursor-pointer"
-            >
-              Uang Pas ({formatRp(remainingDue)})
-            </button>
-            {[50_000, 100_000, 200_000].map((v) => (
-              <button
-                key={v}
+          {/* Structured Quick Actions: Row 1 (Uang Pas + Bersihkan), Row 2 (3-col Denominations aligned with 3x4 Numpad) */}
+          <div className="space-y-2">
+            <div className="grid grid-cols-12 gap-2">
+              <motion.button
                 type="button"
-                onClick={() => setInputDigits(String(v))}
-                className={`min-h-[40px] px-4 rounded-full text-xs font-bold tabular-nums cursor-pointer ${subSurface}`}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => setInputDigits(String(remainingDue))}
+                className="col-span-8 min-h-[42px] px-4 rounded-2xl bg-caramel-400/18 hover:bg-caramel-400/25 border border-caramel-400/40 text-xs font-bold text-caramel-400 transition-colors cursor-pointer tabular-nums"
               >
-                {formatRp(v)}
-              </button>
-            ))}
+                Uang Pas ({formatRp(remainingDue)})
+              </motion.button>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                onClick={() => handleNumpad('C')}
+                disabled={numericInput === 0}
+                className={`col-span-4 min-h-[42px] px-3 rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+                  isDark
+                    ? 'bg-rose-500/15 border border-rose-400/35 text-rose-300 hover:bg-rose-500/25'
+                    : 'bg-rose-100 border border-rose-400/40 text-rose-700 hover:bg-rose-200'
+                }`}
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Bersihkan (C)</span>
+              </motion.button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {[50_000, 100_000, 200_000].map((v) => (
+                <motion.button
+                  key={v}
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  onClick={() => setInputDigits(String(v))}
+                  className={`min-h-[40px] px-3 rounded-2xl text-xs font-bold tabular-nums transition-colors cursor-pointer ${subSurface} ${
+                    isDark ? 'hover:border-caramel-400/40' : 'hover:border-caramel-600/40'
+                  }`}
+                >
+                  {formatRp(v)}
+                </motion.button>
+              ))}
+            </div>
           </div>
 
           {/* Tactile 3x4 Numpad */}
           <div className="grid grid-cols-3 gap-2">
-            {NUMPAD_KEYS.map((k) => (
-              <motion.button
-                key={k}
-                type="button"
-                whileTap={{ scale: 0.96 }}
-                onClick={() => handleNumpad(k)}
-                className={`min-h-[50px] rounded-2xl text-base font-bold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${subSurface}`}
-              >
-                {k === 'BACK' ? <Delete className="w-5 h-5" /> : k}
-              </motion.button>
-            ))}
+            {NUMPAD_KEYS.map((k) => {
+              const isActionKey = k === 'BACK' || k === '000';
+              return (
+                <motion.button
+                  key={k}
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  transition={SPRING_SNAPPY}
+                  onClick={() => handleNumpad(k)}
+                  className={`min-h-[52px] rounded-2xl text-base font-bold tabular-nums flex items-center justify-center transition-colors cursor-pointer ${subSurface} ${
+                    isActionKey
+                      ? isDark
+                        ? 'text-caramel-300 hover:bg-white/10'
+                        : 'text-caramel-700 hover:bg-[#1A100A]/8'
+                      : isDark
+                        ? 'hover:bg-white/10'
+                        : 'hover:bg-[#1A100A]/6'
+                  }`}
+                >
+                  {k === 'BACK' ? <Delete className="w-5 h-5" /> : k}
+                </motion.button>
+              );
+            })}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-2">
-            <button
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-1">
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.98 }}
               disabled={remainingDue <= 0 || numericInput <= 0 || numericInput >= remainingDue}
               onClick={handleAddPartial}
-              className={`sm:col-span-4 min-h-[52px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-40 cursor-pointer ${subSurface}`}
+              className={`sm:col-span-4 min-h-[52px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer ${subSurface}`}
             >
               <Plus className="w-4 h-4" />
               <span>Split Bill</span>
-            </button>
-            <button
+            </motion.button>
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.98 }}
               disabled={submitting || (remainingDue > 0 && numericInput < remainingDue)}
               onClick={handleSettle}
               className="sm:col-span-8 min-h-[52px] rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-sm font-bold shadow-lg transition-colors disabled:opacity-40 cursor-pointer"
             >
-              {submitting ? 'Memproses...' : `Selesaikan Pembayaran · ${formatRp(order.total)}`}
-            </button>
+              {submitting ? 'Memproses...' : 'Selesaikan Pembayaran'}
+            </motion.button>
           </div>
         </section>
       </div>

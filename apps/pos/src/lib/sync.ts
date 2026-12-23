@@ -235,6 +235,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
       tableId: string;
       startedAt: string;
       endedAt: string | null;
+      plannedMinutes?: number | null;
       amount: number;
       rateBreakdown?: Array<{ label?: string; planName?: string; minutes?: number; amount?: number }>;
     }> = [];
@@ -400,6 +401,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
         taxCategory: tbl?.taxCategory ?? 'hiburan',
         startedAt: s.startedAt,
         endedAt: s.endedAt,
+        plannedMinutes: s.plannedMinutes ?? null,
         amount: s.amount,
         rateBreakdown: (s.rateBreakdown ?? []).map((rb) => ({
           label: rb.label ?? rb.planName ?? 'Tarif',

@@ -173,6 +173,7 @@ CREATE TABLE table_sessions (
   tax_category tax_category NOT NULL DEFAULT 'hiburan',
   started_at TIMESTAMPTZ NOT NULL,
   ended_at TIMESTAMPTZ,
+  planned_minutes INTEGER CHECK (planned_minutes IS NULL OR planned_minutes > 0),
   amount INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),
   rate_breakdown JSONB NOT NULL,
   CONSTRAINT table_sessions_ended_after_started CHECK (ended_at IS NULL OR ended_at >= started_at)

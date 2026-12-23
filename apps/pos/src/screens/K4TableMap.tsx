@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRightLeft,
   CheckCircle2,
@@ -30,7 +30,11 @@ interface K4TableMapProps {
   isOffline: boolean;
   theme: 'night' | 'day';
   onRunningCountChange?: (count: number) => void;
-  onStartTable: (table: LocalPlayTable) => Promise<void>;
+  onStartTable: (
+    table: LocalPlayTable,
+    opts?: { plannedMinutes?: number | null; payUpfront?: boolean }
+  ) => Promise<LocalOrder>;
+  onExtendTable: (table: LocalPlayTable, addMinutes: number) => Promise<void>;
   onMoveTable: (fromTable: LocalPlayTable, toTable: LocalPlayTable) => Promise<void>;
   onEndTable: (
     table: LocalPlayTable
@@ -48,6 +52,21 @@ function formatDuration(startedAtIso: string, nowMs: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function formatCountdown(startedAtIso: string, plannedMinutes: number, nowMs: number) {
+  const targetMs = new Date(startedAtIso).getTime() + plannedMinutes * 60_000;
+  const remainingSec = Math.floor((targetMs - nowMs) / 1000);
+  const clamped = Math.max(0, remainingSec);
+  const h = Math.floor(clamped / 3600);
+  const m = Math.floor((clamped % 3600) / 60);
+  const s = clamped % 60;
+  return {
+    label: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`,
+    remainingSec,
+    isWarning: remainingSec > 0 && remainingSec <= 15 * 60,
+    isExpired: remainingSec <= 0,
+  };
+}
+
 export function K4TableMap({
   tables,
   ratePlans,
@@ -57,6 +76,7 @@ export function K4TableMap({
   theme,
   onRunningCountChange,
   onStartTable,
+  onExtendTable,
   onMoveTable,
   onEndTable,
   onAddFnbToOrder,
@@ -66,6 +86,8 @@ export function K4TableMap({
   const isDark = theme === 'night';
   const activeTables = useMemo(() => tables.filter((t) => t.active), [tables]);
   const [selectedId, setSelectedId] = useState<string>(activeTables[0]?.id ?? '');
+  const [startMode, setStartMode] = useState<'countdown' | 'open'>('countdown');
+  const [plannedMinutesInput, setPlannedMinutesInput] = useState<number>(60);
   const [moveTargetId, setMoveTargetId] = useState<string>('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [sseConnected, setSseConnected] = useState(false);
@@ -111,7 +133,7 @@ export function K4TableMap({
       let runningSession: NonNullable<LocalOrder['sessions']>[number] | null = null;
 
       for (const ord of orders) {
-        if (ord.status !== 'open' || !ord.sessions) continue;
+        if (ord.status === 'void' || !ord.sessions) continue;
         const found = ord.sessions.find((s) => s.tableId === t.id && s.endedAt === null);
         if (found) {
           runningOrder = ord;
@@ -122,29 +144,65 @@ export function K4TableMap({
 
       let liveEstimate = 0;
       let liveBreakdown: Array<{ label: string; minutes: number; amount: number }> = [];
+      let countdown: ReturnType<typeof formatCountdown> | null = null;
+
       if (runningSession) {
         const startDt = new Date(runningSession.startedAt);
-        const endDt = nowDate > startDt ? nowDate : new Date(startDt.getTime() + 60_000);
-        try {
-          const calc = calculateSessionCharge({
-            tableType: t.type,
-            startedAt: startDt,
-            endedAt: endDt,
-            ratePlans,
-            openTime: outletSettings.openTime,
-            closeTime: outletSettings.closeTime,
-            roundUpMinutes: outletSettings.sessionRoundUpMinutes,
-            minimumMinutes: outletSettings.sessionMinimumMinutes,
-            holidays: outletSettings.holidays,
-          });
-          liveEstimate = calc.totalAmount;
-          liveBreakdown = calc.rows.map((r) => ({
-            label: r.planName,
-            minutes: r.minutes,
-            amount: r.amount,
-          }));
-        } catch {
-          liveEstimate = t.type === 'vip' ? 85_000 : 45_000;
+        const plannedMin =
+          runningSession.plannedMinutes && runningSession.plannedMinutes > 0
+            ? runningSession.plannedMinutes
+            : null;
+        if (plannedMin !== null) {
+          countdown = formatCountdown(runningSession.startedAt, plannedMin, nowMs);
+          if (runningSession.amount > 0) {
+            liveEstimate = runningSession.amount;
+            liveBreakdown = runningSession.rateBreakdown;
+          } else {
+            try {
+              const calc = calculateSessionCharge({
+                tableType: t.type,
+                startedAt: startDt,
+                endedAt: new Date(startDt.getTime() + plannedMin * 60_000),
+                ratePlans,
+                openTime: outletSettings.openTime,
+                closeTime: outletSettings.closeTime,
+                roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+                minimumMinutes: outletSettings.sessionMinimumMinutes,
+                holidays: outletSettings.holidays,
+              });
+              liveEstimate = calc.totalAmount;
+              liveBreakdown = calc.rows.map((r) => ({
+                label: r.planName,
+                minutes: r.minutes,
+                amount: r.amount,
+              }));
+            } catch {
+              liveEstimate = t.type === 'vip' ? 85_000 : 45_000;
+            }
+          }
+        } else {
+          const endDt = nowDate > startDt ? nowDate : new Date(startDt.getTime() + 60_000);
+          try {
+            const calc = calculateSessionCharge({
+              tableType: t.type,
+              startedAt: startDt,
+              endedAt: endDt,
+              ratePlans,
+              openTime: outletSettings.openTime,
+              closeTime: outletSettings.closeTime,
+              roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+              minimumMinutes: outletSettings.sessionMinimumMinutes,
+              holidays: outletSettings.holidays,
+            });
+            liveEstimate = calc.totalAmount;
+            liveBreakdown = calc.rows.map((r) => ({
+              label: r.planName,
+              minutes: r.minutes,
+              amount: r.amount,
+            }));
+          } catch {
+            liveEstimate = t.type === 'vip' ? 85_000 : 45_000;
+          }
         }
       }
 
@@ -155,9 +213,10 @@ export function K4TableMap({
         runningSession,
         liveEstimate,
         liveBreakdown,
+        countdown,
       };
     });
-  }, [activeTables, orders, ratePlans, nowMs]);
+  }, [activeTables, orders, ratePlans, nowMs, outletSettings]);
 
   const runningCount = tableViews.filter((t) => t.status === 'occupied').length;
 
@@ -170,18 +229,59 @@ export function K4TableMap({
     (t) => t.status === 'available' && t.id !== selected?.id
   );
 
-  const handleStart = async (table: LocalPlayTable) => {
+  const previewPackageCharge = useMemo(() => {
+    if (!selected || selected.status !== 'available' || startMode !== 'countdown') return null;
+    try {
+      const startDt = new Date(nowMs);
+      const endDt = new Date(nowMs + Math.max(15, plannedMinutesInput) * 60_000);
+      return calculateSessionCharge({
+        tableType: selected.type,
+        startedAt: startDt,
+        endedAt: endDt,
+        ratePlans,
+        openTime: outletSettings.openTime,
+        closeTime: outletSettings.closeTime,
+        roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+        minimumMinutes: outletSettings.sessionMinimumMinutes,
+        holidays: outletSettings.holidays,
+      });
+    } catch {
+      return null;
+    }
+  }, [selected, startMode, plannedMinutesInput, ratePlans, outletSettings, Math.floor(nowMs / 60_000)]);
+
+  const handleStart = async (table: LocalPlayTable, payUpfront = false) => {
     setBusyAction(true);
     setError(null);
     setNotice(null);
     setLastEndedOrder(null);
     try {
-      await onStartTable(table);
-      setNotice(
-        `Sesi meja ${table.code} dimulai (${isOffline ? 'tersimpan offline di IndexedDB' : 'tersinkron lewat /sync/push'}).`
-      );
+      const plannedMinutes =
+        startMode === 'countdown' ? Math.max(15, Math.round(plannedMinutesInput)) : null;
+      await onStartTable(table, { plannedMinutes, payUpfront });
+      if (!payUpfront) {
+        setNotice(
+          plannedMinutes
+            ? `Sesi paket ${plannedMinutes} menit meja ${table.code} dimulai (timer mundur).`
+            : `Sesi Open Time meja ${table.code} dimulai (${isOffline ? 'offline' : 'tersinkron'}).`
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memulai sesi meja');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleExtend = async (table: LocalPlayTable, addMinutes: number) => {
+    setBusyAction(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await onExtendTable(table, addMinutes);
+      setNotice(`Waktu meja ${table.code} diperpanjang +${addMinutes} menit.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memperpanjang waktu');
     } finally {
       setBusyAction(false);
     }
@@ -292,7 +392,7 @@ export function K4TableMap({
             <CheckCircle2 className="w-4 h-4 text-[#5EB585] shrink-0" />
             <span>{notice}</span>
           </div>
-          {lastEndedOrder && (
+          {lastEndedOrder && lastEndedOrder.status === 'open' && (
             <button
               type="button"
               onClick={() => onPayOrder(lastEndedOrder)}
@@ -343,17 +443,34 @@ export function K4TableMap({
                     </span>
                   </div>
 
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                      isRunning
-                        ? 'bg-felt-600/30 text-felt-400 border border-felt-400/35'
-                        : isDark
-                          ? 'bg-white/8 text-ink-muted'
-                          : 'bg-[#1A100A]/8 text-[#594336]'
-                    }`}
-                  >
-                    {isRunning ? 'Bermain' : 'Tersedia'}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {isRunning && t.runningOrder?.status === 'paid' && (
+                      <span className="rounded-full px-2 py-0.5 text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+                        Lunas
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
+                        isRunning
+                          ? t.countdown?.isExpired
+                            ? 'bg-rose-600/30 text-rose-300 border-rose-400/45'
+                            : t.countdown?.isWarning
+                              ? 'bg-amber-500/25 text-amber-300 border-amber-400/45'
+                              : 'bg-felt-600/30 text-felt-400 border-felt-400/35'
+                          : isDark
+                            ? 'bg-white/8 text-ink-muted border-transparent'
+                            : 'bg-[#1A100A]/8 text-[#594336] border-transparent'
+                      }`}
+                    >
+                      {isRunning
+                        ? t.countdown?.isExpired
+                          ? 'Waktu Habis'
+                          : t.countdown?.isWarning
+                            ? 'Hampir Habis'
+                            : 'Bermain'
+                        : 'Tersedia'}
+                    </span>
+                  </div>
                 </div>
 
                 <BilliardTableTopDown
@@ -367,12 +484,27 @@ export function K4TableMap({
                 <div className="mt-3 flex items-center justify-between text-xs tabular-nums">
                   {isRunning && t.runningSession ? (
                     <>
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-felt-400">
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-semibold ${
+                          t.countdown?.isExpired
+                            ? 'text-rose-400'
+                            : t.countdown?.isWarning
+                              ? 'text-amber-300'
+                              : 'text-felt-400'
+                        }`}
+                      >
                         <Clock className="w-3.5 h-3.5" />
-                        <span>{formatDuration(t.runningSession.startedAt, nowMs)}</span>
+                        <span>
+                          {t.countdown
+                            ? t.countdown.isExpired
+                              ? '00:00:00 (Habis)'
+                              : `Sisa ${t.countdown.label}`
+                            : formatDuration(t.runningSession.startedAt, nowMs)}
+                        </span>
                       </span>
                       <span className={`font-bold ${accentText}`}>
-                        Est. {formatRp(t.liveEstimate)}
+                        {t.countdown ? 'Paket ' : 'Est. '}
+                        {formatRp(t.liveEstimate)}
                       </span>
                     </>
                   ) : (
@@ -417,26 +549,167 @@ export function K4TableMap({
 
               {selected.status === 'available' ? (
                 <div className="space-y-4">
-                  <div className={`rounded-2xl p-4 text-xs leading-relaxed ${subCls}`}>
-                    Meja siap digunakan. Tarif dihitung otomatis per menit berdasarkan hari
-                    operasional 06.00 WITA, pembulatan 15 menit, dan durasi minimum 60 menit.
+                  {/* Dual Mode Selector: Timer Mundur (Paket) vs Open Time */}
+                  <div className={`grid grid-cols-2 gap-1 p-1 rounded-full ${subCls}`}>
+                    {(
+                      [
+                        { id: 'countdown', label: 'Timer Mundur' },
+                        { id: 'open', label: 'Open Time' },
+                      ] as const
+                    ).map((m) => {
+                      const active = startMode === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setStartMode(m.id)}
+                          className={`relative min-h-[38px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                            active ? 'text-[#1A100A]' : subtleText
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="k4-start-mode-pill"
+                              transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                              className="absolute inset-0 rounded-full bg-[#D9A66C] shadow"
+                            />
+                          )}
+                          <span className="relative z-10">{m.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleStart(selected)}
-                    className="w-full min-h-[48px] rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg disabled:opacity-40 cursor-pointer"
-                  >
-                    <Play className="w-4 h-4" />
-                    <span>{busyAction ? 'Memulai...' : `Mulai Sesi Meja ${selected.code}`}</span>
-                  </button>
+                  <AnimatePresence mode="wait" initial={false}>
+                    {startMode === 'countdown' ? (
+                      <motion.div
+                        key="mode-countdown"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.16 }}
+                        className="space-y-3"
+                      >
+                        <div className={`rounded-2xl p-4 space-y-3 ${subCls}`}>
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-caramel-400">
+                            Pilih Durasi Paket
+                          </div>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {[60, 120, 180, 240].map((mins) => (
+                              <motion.button
+                                key={mins}
+                                type="button"
+                                whileTap={{ scale: 0.95 }}
+                                onClick={() => setPlannedMinutesInput(mins)}
+                                className={`min-h-[38px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                                  plannedMinutesInput === mins
+                                    ? 'bg-[#D9A66C] text-[#1A100A] shadow'
+                                    : isDark
+                                      ? 'bg-white/8 hover:bg-white/15 text-ink-primary'
+                                      : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/15 text-[#1A100A]'
+                                }`}
+                              >
+                                {mins / 60} Jam
+                              </motion.button>
+                            ))}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 text-xs pt-1">
+                            <span className={subtleText}>Durasi khusus (menit)</span>
+                            <input
+                              type="number"
+                              min={15}
+                              step={15}
+                              value={plannedMinutesInput}
+                              onChange={(e) =>
+                                setPlannedMinutesInput(Math.max(15, Number(e.target.value) || 60))
+                              }
+                              className={`w-24 rounded-full px-3 py-1.5 text-right font-semibold tabular-nums outline-none border ${
+                                isDark
+                                  ? 'bg-black/30 border-border-subtle text-ink-primary focus:border-caramel-400'
+                                  : 'bg-white border-roast-600/20 text-[#1A100A] focus:border-caramel-600'
+                              }`}
+                            />
+                          </div>
+                          {previewPackageCharge && (
+                            <div className="pt-2 border-t border-border-subtle flex items-center justify-between text-xs tabular-nums">
+                              <span className={subtleText}>Biaya Paket (Terkunci)</span>
+                              <span className={`text-base font-bold ${accentText}`}>
+                                {formatRp(previewPackageCharge.totalAmount)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.98 }}
+                          disabled={busyAction}
+                          onClick={() => void handleStart(selected, false)}
+                          className="w-full min-h-[46px] rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg transition-colors disabled:opacity-40 cursor-pointer"
+                        >
+                          <Play className="w-4 h-4" />
+                          <span>
+                            {busyAction
+                              ? 'Memulai...'
+                              : `Mulai ${plannedMinutesInput} mnt (Bayar di Akhir)`}
+                          </span>
+                        </motion.button>
+
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.98 }}
+                          disabled={busyAction}
+                          onClick={() => void handleStart(selected, true)}
+                          className={`w-full min-h-[44px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-2 border border-[#D9A66C]/45 text-[#D9A66C] hover:bg-[#D9A66C]/15 transition-colors disabled:opacity-40 cursor-pointer ${subCls}`}
+                        >
+                          <CreditCard className="w-4 h-4" />
+                          <span>Mulai &amp; Bayar di Awal (Prepaid)</span>
+                        </motion.button>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="mode-open"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ duration: 0.16 }}
+                        className="space-y-4"
+                      >
+                        <div className={`rounded-2xl p-4 text-xs leading-relaxed ${subCls}`}>
+                          Mode Open Time (timer maju). Tarif dihitung otomatis per menit saat sesi
+                          diakhiri, dengan pembulatan {outletSettings.sessionRoundUpMinutes} menit
+                          dan durasi minimum {outletSettings.sessionMinimumMinutes} menit.
+                        </div>
+
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.98 }}
+                          disabled={busyAction}
+                          onClick={() => void handleStart(selected, false)}
+                          className="w-full min-h-[48px] rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg transition-colors disabled:opacity-40 cursor-pointer"
+                        >
+                          <Play className="w-4 h-4" />
+                          <span>
+                            {busyAction ? 'Memulai...' : `Mulai Open Time ${selected.code}`}
+                          </span>
+                        </motion.button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               ) : (
                 selected.runningSession &&
                 selected.runningOrder && (
                   <div className="space-y-4">
                     <div className={`rounded-2xl p-4 space-y-2 ${subCls}`}>
+                      <div className="flex justify-between items-center text-xs">
+                        <span className={subtleText}>Mode Sesi</span>
+                        <span className="font-semibold">
+                          {selected.runningSession.plannedMinutes
+                            ? `Timer Mundur · ${selected.runningSession.plannedMinutes} mnt`
+                            : 'Open Time (Timer Maju)'}
+                        </span>
+                      </div>
                       <div className="flex justify-between text-xs">
                         <span className={subtleText}>Mulai Bermain</span>
                         <span className="font-semibold tabular-nums">
@@ -447,13 +720,29 @@ export function K4TableMap({
                         </span>
                       </div>
                       <div className="flex justify-between items-center">
-                        <span className={`text-xs ${subtleText}`}>Durasi Berjalan</span>
-                        <span className="text-xl font-bold tabular-nums text-felt-400">
-                          {formatDuration(selected.runningSession.startedAt, nowMs)}
+                        <span className={`text-xs ${subtleText}`}>
+                          {selected.countdown ? 'Sisa Waktu' : 'Durasi Berjalan'}
+                        </span>
+                        <span
+                          className={`text-xl font-bold tabular-nums ${
+                            selected.countdown?.isExpired
+                              ? 'text-rose-400'
+                              : selected.countdown?.isWarning
+                                ? 'text-amber-300'
+                                : 'text-felt-400'
+                          }`}
+                        >
+                          {selected.countdown
+                            ? selected.countdown.isExpired
+                              ? 'WAKTU HABIS'
+                              : selected.countdown.label
+                            : formatDuration(selected.runningSession.startedAt, nowMs)}
                         </span>
                       </div>
                       <div className="flex justify-between items-center pt-2 border-t border-border-subtle">
-                        <span className={`text-xs ${subtleText}`}>Estimasi Sewa Meja</span>
+                        <span className={`text-xs ${subtleText}`}>
+                          {selected.countdown ? 'Biaya Paket (Terkunci)' : 'Estimasi Sewa Meja'}
+                        </span>
                         <span className={`text-lg font-bold tabular-nums ${accentText}`}>
                           {formatRp(selected.liveEstimate)}
                         </span>
@@ -474,41 +763,82 @@ export function K4TableMap({
                       )}
                     </div>
 
-                    {/* TBL-05: F&B items attached to the same table order */}
-                    <div className={`rounded-2xl p-3.5 space-y-2 ${subCls}`}>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold">Pesanan F&amp;B Meja Ini</span>
-                        <button
-                          type="button"
-                          onClick={() => onAddFnbToOrder(selected.runningOrder!)}
-                          className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C]/20 text-[#D9A66C] px-2.5 py-1 text-[11px] font-bold cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Tambah F&amp;B</span>
-                        </button>
+                    {/* Prepaid status OR Extend & Pay Upfront controls for Countdown mode */}
+                    {selected.runningOrder.status === 'paid' ? (
+                      <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2.5 text-xs text-emerald-200 leading-relaxed">
+                        <strong>Sudah Lunas (Prepaid).</strong> Biaya paket telah dibayar di awal.
+                        Akhiri sesi saat tamu selesai bermain untuk mengosongkan meja.
                       </div>
-                      {selected.runningOrder.items.filter((i) => i.status === 'active').length ===
-                      0 ? (
-                        <p className={`text-[11px] ${subtleText}`}>
-                          Belum ada F&amp;B ditambahkan ke tagihan meja ini.
-                        </p>
-                      ) : (
-                        <div className="space-y-1 text-xs tabular-nums">
-                          {selected.runningOrder.items
-                            .filter((i) => i.status === 'active')
-                            .map((it) => (
-                              <div key={it.id} className="flex justify-between">
-                                <span>
-                                  {it.qty}× {it.name}
-                                </span>
-                                <span className="font-semibold">
-                                  {formatRp(it.qty * it.unitPrice)}
-                                </span>
-                              </div>
-                            ))}
+                    ) : (
+                      selected.countdown && (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleExtend(selected, 30)}
+                              className={`min-h-[40px] rounded-full text-xs font-bold cursor-pointer ${subCls}`}
+                            >
+                              +30 Menit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleExtend(selected, 60)}
+                              className={`min-h-[40px] rounded-full text-xs font-bold cursor-pointer ${subCls}`}
+                            >
+                              +1 Jam
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onPayOrder(selected.runningOrder!)}
+                            className={`w-full min-h-[40px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border border-[#D9A66C]/45 text-[#D9A66C] hover:bg-[#D9A66C]/15 cursor-pointer ${subCls}`}
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>Bayar di Awal Sekarang (K6)</span>
+                          </button>
                         </div>
-                      )}
-                    </div>
+                      )
+                    )}
+
+                    {/* TBL-05: F&B items attached to the same table order (only while order is open) */}
+                    {selected.runningOrder.status === 'open' && (
+                      <div className={`rounded-2xl p-3.5 space-y-2 ${subCls}`}>
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold">Pesanan F&amp;B Meja Ini</span>
+                          <button
+                            type="button"
+                            onClick={() => onAddFnbToOrder(selected.runningOrder!)}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C]/20 text-[#D9A66C] px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Tambah F&amp;B</span>
+                          </button>
+                        </div>
+                        {selected.runningOrder.items.filter((i) => i.status === 'active').length ===
+                        0 ? (
+                          <p className={`text-[11px] ${subtleText}`}>
+                            Belum ada F&amp;B ditambahkan ke tagihan meja ini.
+                          </p>
+                        ) : (
+                          <div className="space-y-1 text-xs tabular-nums">
+                            {selected.runningOrder.items
+                              .filter((i) => i.status === 'active')
+                              .map((it) => (
+                                <div key={it.id} className="flex justify-between">
+                                  <span>
+                                    {it.qty}× {it.name}
+                                  </span>
+                                  <span className="font-semibold">
+                                    {formatRp(it.qty * it.unitPrice)}
+                                  </span>
+                                </div>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {availableTargets.length > 0 && (
                       <div className="space-y-2">
@@ -560,7 +890,9 @@ export function K4TableMap({
                       <span>
                         {confirmEndId === selected.id
                           ? 'Yakin Akhiri Sesi?'
-                          : 'Akhiri Sesi & Hitung Tagihan'}
+                          : selected.runningOrder.status === 'paid'
+                            ? 'Akhiri Sesi & Kosongkan Meja'
+                            : 'Akhiri Sesi & Hitung Tagihan'}
                       </span>
                     </button>
                   </div>

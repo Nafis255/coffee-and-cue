@@ -642,7 +642,11 @@ export function A8TablesRates() {
                     </span>
                   </div>
                   <div className="text-[11px] text-[#8a786b]">
-                    {t.status === 'occupied' ? 'Sedang bermain (live)' : 'Tersedia'}
+                    {t.status === 'occupied'
+                      ? t.activeSession?.plannedMinutes
+                        ? `Timer Mundur · Paket ${t.activeSession.plannedMinutes} mnt`
+                        : 'Open Time · Sedang bermain (live)'
+                      : 'Tersedia'}
                     {t.taxCategory ? ` · ${t.taxCategory}` : ''}
                     {t.relayId ? ` · Relay: ${t.relayId}` : ''}
                   </div>

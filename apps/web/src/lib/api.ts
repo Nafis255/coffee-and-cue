@@ -80,6 +80,12 @@ export interface ApiPlayTable {
   relayId?: string | null;
   active: boolean;
   status: 'available' | 'occupied';
+  activeSession?: {
+    id: string;
+    orderId: string;
+    startedAt: string;
+    plannedMinutes?: number | null;
+  } | null;
 }
 
 export interface ApiReportSummary {

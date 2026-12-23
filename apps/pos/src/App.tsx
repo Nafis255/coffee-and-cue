@@ -400,17 +400,48 @@ export function App() {
     return updated;
   };
 
-  const handleStartTable = async (table: LocalPlayTable) => {
+  const handleStartTable = async (
+    table: LocalPlayTable,
+    opts?: { plannedMinutes?: number | null; payUpfront?: boolean }
+  ): Promise<LocalOrder> => {
     if (!activeUser || !activeShift) throw new Error('Shift belum dibuka');
     const busy = orders.some(
-      (o) => o.status === 'open' && (o.sessions ?? []).some((s) => s.tableId === table.id && s.endedAt === null)
+      (o) =>
+        o.status !== 'void' &&
+        (o.sessions ?? []).some((s) => s.tableId === table.id && s.endedAt === null)
     );
     if (busy) throw new Error(`Meja ${table.code} sedang digunakan`);
 
     const orderId = newUuid();
     const sessionId = newUuid();
-    const nowIso = new Date().toISOString();
+    const now = new Date();
+    const nowIso = now.toISOString();
     const receiptToken = newUuid().replace(/-/g, '').slice(0, 12).toUpperCase();
+    const plannedMinutes =
+      opts?.plannedMinutes && opts.plannedMinutes > 0 ? Math.round(opts.plannedMinutes) : null;
+
+    let initialAmount = 0;
+    let initialBreakdown: LocalTableSession['rateBreakdown'] = [];
+    if (plannedMinutes !== null) {
+      const plannedEnd = new Date(now.getTime() + plannedMinutes * 60_000);
+      const charge = calculateSessionCharge({
+        tableType: table.type,
+        startedAt: now,
+        endedAt: plannedEnd,
+        ratePlans,
+        openTime: outletSettings.openTime,
+        closeTime: outletSettings.closeTime,
+        roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+        minimumMinutes: outletSettings.sessionMinimumMinutes,
+        holidays: outletSettings.holidays,
+      });
+      initialAmount = charge.totalAmount;
+      initialBreakdown = charge.rows.map((r) => ({
+        label: r.planName,
+        minutes: r.minutes,
+        amount: r.amount,
+      }));
+    }
 
     const session: LocalTableSession = {
       id: sessionId,
@@ -419,9 +450,13 @@ export function App() {
       taxCategory: table.taxCategory,
       startedAt: nowIso,
       endedAt: null,
-      amount: 0,
-      rateBreakdown: [],
+      plannedMinutes,
+      ...(plannedMinutes !== null ? { billedMinutes: plannedMinutes } : {}),
+      amount: initialAmount,
+      rateBreakdown: initialBreakdown,
     };
+
+    const totals = recomputeLocalOrderTotals([], [session], 0, outletSettings);
 
     const newOrder: LocalOrder = {
       id: orderId,
@@ -431,13 +466,13 @@ export function App() {
       status: 'open',
       items: [],
       sessions: [session],
-      subtotal: 0,
-      discount: 0,
+      subtotal: totals.subtotal,
+      discount: totals.discount,
       discountReason: null,
-      service: 0,
-      tax: 0,
-      total: 0,
-      taxBreakdown: [],
+      service: totals.service,
+      tax: totals.tax,
+      total: totals.total,
+      taxBreakdown: totals.taxBreakdown,
       payments: [],
       receiptToken,
       createdAt: nowIso,
@@ -455,6 +490,75 @@ export function App() {
         orderId,
         shiftId: activeShift.id,
         receiptToken,
+        ...(plannedMinutes !== null ? { plannedMinutes } : {}),
+      },
+    });
+    await refreshState();
+    void runSync();
+
+    if (opts?.payUpfront && plannedMinutes !== null) {
+      setPayingOrder(newOrder);
+      setScreen('K6');
+    }
+    return newOrder;
+  };
+
+  const handleExtendTable = async (table: LocalPlayTable, addMinutes: number) => {
+    if (!activeUser) throw new Error('Kasir belum aktif');
+    const ord = orders.find(
+      (o) =>
+        o.status === 'open' &&
+        (o.sessions ?? []).some((s) => s.tableId === table.id && s.endedAt === null)
+    );
+    if (!ord || !ord.sessions) {
+      throw new Error('Pesanan sudah lunas (Prepaid) atau sesi tidak ditemukan');
+    }
+    const running = ord.sessions.find((s) => s.tableId === table.id && s.endedAt === null);
+    if (!running) throw new Error('Sesi meja sudah berakhir');
+
+    const newPlannedMinutes = (running.plannedMinutes ?? 60) + Math.round(addMinutes);
+    const startedAt = new Date(running.startedAt);
+    const plannedEnd = new Date(startedAt.getTime() + newPlannedMinutes * 60_000);
+    const charge = calculateSessionCharge({
+      tableType: table.type,
+      startedAt,
+      endedAt: plannedEnd,
+      ratePlans,
+      openTime: outletSettings.openTime,
+      closeTime: outletSettings.closeTime,
+      roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+      minimumMinutes: outletSettings.sessionMinimumMinutes,
+      holidays: outletSettings.holidays,
+    });
+
+    const updatedSessions: LocalTableSession[] = ord.sessions.map((s) =>
+      s.id === running.id
+        ? {
+            ...s,
+            plannedMinutes: newPlannedMinutes,
+            billedMinutes: newPlannedMinutes,
+            amount: charge.totalAmount,
+            rateBreakdown: charge.rows.map((r) => ({
+              label: r.planName,
+              minutes: r.minutes,
+              amount: r.amount,
+            })),
+          }
+        : s
+    );
+
+    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount, outletSettings);
+    await posDb.orders.put({
+      ...ord,
+      sessions: updatedSessions,
+      ...totals,
+    });
+    await enqueueMutation({
+      type: 'table.extend',
+      actor: activeUser,
+      payload: {
+        sessionId: running.id,
+        addMinutes: Math.round(addMinutes),
       },
     });
     await refreshState();
@@ -464,7 +568,9 @@ export function App() {
   const handleMoveTable = async (fromTable: LocalPlayTable, toTable: LocalPlayTable) => {
     if (!activeUser) throw new Error('Kasir belum aktif');
     const ord = orders.find(
-      (o) => o.status === 'open' && (o.sessions ?? []).some((s) => s.tableId === fromTable.id && s.endedAt === null)
+      (o) =>
+        o.status !== 'void' &&
+        (o.sessions ?? []).some((s) => s.tableId === fromTable.id && s.endedAt === null)
     );
     if (!ord || !ord.sessions) throw new Error('Sesi meja asal tidak ditemukan');
     const running = ord.sessions.find((s) => s.tableId === fromTable.id && s.endedAt === null);
@@ -472,55 +578,83 @@ export function App() {
 
     const now = new Date();
     const startedAt = new Date(running.startedAt);
-    const safeEnd = now > startedAt ? now : new Date(startedAt.getTime() + 60_000);
-    const charge = calculateSessionCharge({
-      tableType: fromTable.type,
-      startedAt,
-      endedAt: safeEnd,
-      ratePlans,
-      openTime: outletSettings.openTime,
-      closeTime: outletSettings.closeTime,
-      roundUpMinutes: outletSettings.sessionRoundUpMinutes,
-      minimumMinutes: outletSettings.sessionMinimumMinutes,
-      holidays: outletSettings.holidays,
-    });
-
     const toSessionId = newUuid();
-    const updatedSessions: LocalTableSession[] = [
-      ...ord.sessions.map((s) =>
-        s.id === running.id
-          ? {
-              ...s,
-              endedAt: now.toISOString(),
-              billedMinutes: charge.billedMinutes,
-              amount: charge.totalAmount,
-              rateBreakdown: charge.rows.map((r) => ({
-                label: r.planName,
-                minutes: r.minutes,
-                amount: r.amount,
-              })),
-            }
-          : s
-      ),
-      {
-        id: toSessionId,
-        tableId: toTable.id,
-        tableCode: toTable.code,
-        taxCategory: toTable.taxCategory,
-        startedAt: now.toISOString(),
-        endedAt: null,
-        amount: 0,
-        rateBreakdown: [],
-      },
-    ];
+    let updatedSessions: LocalTableSession[];
 
-    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount, outletSettings);
-    const updatedOrder: LocalOrder = {
-      ...ord,
-      dineInTable: toTable.code,
-      sessions: updatedSessions,
-      ...totals,
-    };
+    if (running.plannedMinutes && running.plannedMinutes > 0) {
+      const elapsedMin = Math.max(0, Math.floor((now.getTime() - startedAt.getTime()) / 60_000));
+      const remainingMin = Math.max(1, running.plannedMinutes - elapsedMin);
+      updatedSessions = [
+        ...ord.sessions.map((s) =>
+          s.id === running.id ? { ...s, endedAt: now.toISOString() } : s
+        ),
+        {
+          id: toSessionId,
+          tableId: toTable.id,
+          tableCode: toTable.code,
+          taxCategory: toTable.taxCategory,
+          startedAt: now.toISOString(),
+          endedAt: null,
+          plannedMinutes: remainingMin,
+          amount: 0,
+          rateBreakdown: [],
+        },
+      ];
+    } else {
+      const safeEnd = now > startedAt ? now : new Date(startedAt.getTime() + 60_000);
+      const charge = calculateSessionCharge({
+        tableType: fromTable.type,
+        startedAt,
+        endedAt: safeEnd,
+        ratePlans,
+        openTime: outletSettings.openTime,
+        closeTime: outletSettings.closeTime,
+        roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+        minimumMinutes: outletSettings.sessionMinimumMinutes,
+        holidays: outletSettings.holidays,
+      });
+      updatedSessions = [
+        ...ord.sessions.map((s) =>
+          s.id === running.id
+            ? {
+                ...s,
+                endedAt: now.toISOString(),
+                billedMinutes: charge.billedMinutes,
+                amount: charge.totalAmount,
+                rateBreakdown: charge.rows.map((r) => ({
+                  label: r.planName,
+                  minutes: r.minutes,
+                  amount: r.amount,
+                })),
+              }
+            : s
+        ),
+        {
+          id: toSessionId,
+          tableId: toTable.id,
+          tableCode: toTable.code,
+          taxCategory: toTable.taxCategory,
+          startedAt: now.toISOString(),
+          endedAt: null,
+          amount: 0,
+          rateBreakdown: [],
+        },
+      ];
+    }
+
+    const updatedOrder: LocalOrder =
+      ord.status === 'open'
+        ? {
+            ...ord,
+            dineInTable: toTable.code,
+            sessions: updatedSessions,
+            ...recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount, outletSettings),
+          }
+        : {
+            ...ord,
+            dineInTable: toTable.code,
+            sessions: updatedSessions,
+          };
 
     await posDb.orders.put(updatedOrder);
     await enqueueMutation({
@@ -539,7 +673,9 @@ export function App() {
   const handleEndTable = async (table: LocalPlayTable) => {
     if (!activeUser) throw new Error('Kasir belum aktif');
     const ord = orders.find(
-      (o) => o.status === 'open' && (o.sessions ?? []).some((s) => s.tableId === table.id && s.endedAt === null)
+      (o) =>
+        o.status !== 'void' &&
+        (o.sessions ?? []).some((s) => s.tableId === table.id && s.endedAt === null)
     );
     if (!ord || !ord.sessions) throw new Error('Sesi meja tidak ditemukan');
     const running = ord.sessions.find((s) => s.tableId === table.id && s.endedAt === null);
@@ -547,41 +683,81 @@ export function App() {
 
     const now = new Date();
     const startedAt = new Date(running.startedAt);
-    const safeEnd = now > startedAt ? now : new Date(startedAt.getTime() + 60_000);
-    const charge = calculateSessionCharge({
-      tableType: table.type,
-      startedAt,
-      endedAt: safeEnd,
-      ratePlans,
-      openTime: outletSettings.openTime,
-      closeTime: outletSettings.closeTime,
-      roundUpMinutes: outletSettings.sessionRoundUpMinutes,
-      minimumMinutes: outletSettings.sessionMinimumMinutes,
-      holidays: outletSettings.holidays,
-    });
+    let billedMinutes: number;
+    let finalAmount: number;
+    let finalBreakdown: LocalTableSession['rateBreakdown'];
+
+    if (running.plannedMinutes && running.plannedMinutes > 0) {
+      // Opsi A: Fixed package price locked to plannedMinutes (no overtime charge)
+      billedMinutes = running.plannedMinutes;
+      if (running.amount > 0) {
+        finalAmount = running.amount;
+        finalBreakdown = running.rateBreakdown;
+      } else {
+        const plannedEnd = new Date(startedAt.getTime() + running.plannedMinutes * 60_000);
+        const charge = calculateSessionCharge({
+          tableType: table.type,
+          startedAt,
+          endedAt: plannedEnd,
+          ratePlans,
+          openTime: outletSettings.openTime,
+          closeTime: outletSettings.closeTime,
+          roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+          minimumMinutes: outletSettings.sessionMinimumMinutes,
+          holidays: outletSettings.holidays,
+        });
+        finalAmount = charge.totalAmount;
+        finalBreakdown = charge.rows.map((r) => ({
+          label: r.planName,
+          minutes: r.minutes,
+          amount: r.amount,
+        }));
+      }
+    } else {
+      const safeEnd = now > startedAt ? now : new Date(startedAt.getTime() + 60_000);
+      const charge = calculateSessionCharge({
+        tableType: table.type,
+        startedAt,
+        endedAt: safeEnd,
+        ratePlans,
+        openTime: outletSettings.openTime,
+        closeTime: outletSettings.closeTime,
+        roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+        minimumMinutes: outletSettings.sessionMinimumMinutes,
+        holidays: outletSettings.holidays,
+      });
+      billedMinutes = charge.billedMinutes;
+      finalAmount = charge.totalAmount;
+      finalBreakdown = charge.rows.map((r) => ({
+        label: r.planName,
+        minutes: r.minutes,
+        amount: r.amount,
+      }));
+    }
 
     const updatedSessions: LocalTableSession[] = ord.sessions.map((s) =>
       s.id === running.id
         ? {
             ...s,
             endedAt: now.toISOString(),
-            billedMinutes: charge.billedMinutes,
-            amount: charge.totalAmount,
-            rateBreakdown: charge.rows.map((r) => ({
-              label: r.planName,
-              minutes: r.minutes,
-              amount: r.amount,
-            })),
+            billedMinutes,
+            amount: finalAmount,
+            rateBreakdown: finalBreakdown,
           }
         : s
     );
 
-    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount, outletSettings);
-    const updatedOrder: LocalOrder = {
-      ...ord,
-      sessions: updatedSessions,
-      ...totals,
-    };
+    const updatedOrder: LocalOrder =
+      ord.status === 'open'
+        ? {
+            ...ord,
+            sessions: updatedSessions,
+            ...recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount, outletSettings),
+          }
+        : {
+            ...ord,
+            sessions: updatedSessions,
+          };
 
     await posDb.orders.put(updatedOrder);
     await enqueueMutation({
@@ -595,8 +771,8 @@ export function App() {
     void runSync();
     return {
       order: updatedOrder,
-      billedMinutes: charge.billedMinutes,
-      amount: charge.totalAmount,
+      billedMinutes,
+      amount: finalAmount,
     };
   };
 
@@ -820,6 +996,7 @@ export function App() {
             theme={theme}
             onRunningCountChange={setRunningTablesCount}
             onStartTable={handleStartTable}
+            onExtendTable={handleExtendTable}
             onMoveTable={handleMoveTable}
             onEndTable={handleEndTable}
             onAddFnbToOrder={(order) => {

@@ -163,7 +163,12 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
 
         if (active) {
           try {
-            const endAt = now.getTime() > active.startedAt.getTime() ? now : active.startedAt;
+            const endAt =
+              active.plannedMinutes && active.plannedMinutes > 0
+                ? new Date(active.startedAt.getTime() + active.plannedMinutes * 60_000)
+                : now.getTime() > active.startedAt.getTime()
+                  ? now
+                  : active.startedAt;
             const res = calculateSessionCharge({
               tableType: t.type,
               startedAt: active.startedAt,
@@ -172,9 +177,9 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
               ...rateConfig,
             });
             liveCharge = {
-              actualMinutes: res.actualMinutes,
-              billedMinutes: res.billedMinutes,
-              totalAmount: res.totalAmount,
+              actualMinutes: Math.max(0, Math.ceil((now.getTime() - active.startedAt.getTime()) / 60_000)),
+              billedMinutes: active.plannedMinutes ?? res.billedMinutes,
+              totalAmount: active.plannedMinutes && active.amount > 0 ? active.amount : res.totalAmount,
               rows: res.rows,
             };
           } catch {
@@ -195,6 +200,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
                 id: active.id,
                 orderId: active.orderId,
                 startedAt: active.startedAt.toISOString(),
+                plannedMinutes: active.plannedMinutes ?? null,
                 liveCharge,
               }
             : null,

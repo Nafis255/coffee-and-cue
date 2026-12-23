@@ -92,6 +92,7 @@ export interface LocalTableSession {
   taxCategory: TaxCategory;
   startedAt: string;
   endedAt: string | null;
+  plannedMinutes?: number | null;
   billedMinutes?: number;
   amount: number;
   rateBreakdown: Array<{ label: string; minutes: number; amount: number }>;

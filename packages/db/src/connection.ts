@@ -77,6 +77,10 @@ export async function connectPostgresDatabase(
           await client.query('ROLLBACK');
           throw err;
         }
+      } else {
+        await client.query(
+          `ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS planned_minutes INTEGER CHECK (planned_minutes IS NULL OR planned_minutes > 0)`
+        );
       }
     }
   } finally {
