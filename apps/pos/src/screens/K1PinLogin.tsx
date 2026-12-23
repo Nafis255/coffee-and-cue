@@ -6,10 +6,16 @@ import { checkPinLockout, recordPinAttempt, type LocalUser } from '../lib/db.js'
 interface K1PinLoginProps {
   users: LocalUser[];
   theme: 'night' | 'day';
+  openShiftOwnerName?: string | null;
   onLoginSuccess: (user: LocalUser) => void;
 }
 
-export function K1PinLogin({ users, theme, onLoginSuccess }: K1PinLoginProps) {
+export function K1PinLogin({
+  users,
+  theme,
+  openShiftOwnerName,
+  onLoginSuccess,
+}: K1PinLoginProps) {
   const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id ?? '');
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -107,6 +113,14 @@ export function K1PinLogin({ users, theme, onLoginSuccess }: K1PinLoginProps) {
             <div className="text-xs font-semibold uppercase tracking-widest text-[#D9A66C] mb-3">
               Pilih Kasir / Staf Aktif
             </div>
+
+            {openShiftOwnerName && (
+              <div className="mb-3 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-3.5 py-2.5 text-xs leading-relaxed">
+                Shift laci kas di perangkat ini masih terbuka atas nama{' '}
+                <strong className="font-semibold">{openShiftOwnerName}</strong>. Tutup shift di{' '}
+                <strong>K8</strong> bila ingin membuka shift baru atas nama kasir lain.
+              </div>
+            )}
 
             <div className="space-y-2.5">
               {activeUsers.map((u) => {

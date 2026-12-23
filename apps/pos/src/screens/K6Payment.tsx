@@ -14,13 +14,14 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { PaymentMethod } from '@coffee-and-cue/shared';
-import type { LocalOrder, LocalPayment, LocalUser } from '../lib/db.js';
+import type { LocalOrder, LocalOutletSettings, LocalPayment, LocalUser } from '../lib/db.js';
 import { formatRp, newUuid } from '../lib/sync.js';
-import { printThermalReceipt } from '../lib/receipt.js';
+import { printThermalReceipt, resolvePublicWebOrigin } from '../lib/receipt.js';
 
 interface K6PaymentProps {
   order: LocalOrder;
   activeUser: LocalUser;
+  outletSettings: LocalOutletSettings;
   theme: 'night' | 'day';
   isOffline?: boolean;
   onBack: () => void;
@@ -48,6 +49,7 @@ const NUMPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'B
 export function K6Payment({
   order,
   activeUser,
+  outletSettings,
   theme,
   isOffline = false,
   onBack,
@@ -158,7 +160,7 @@ export function K6Payment({
             <div className={`flex justify-between items-center text-xs pt-2 border-t ${dividerCls}`}>
               <span className={subtleText}>Struk Digital (QR)</span>
               <a
-                href={`http://localhost:5177/r/${encodeURIComponent(paidOrder.receiptToken)}`}
+                href={`${resolvePublicWebOrigin()}/r/${encodeURIComponent(paidOrder.receiptToken)}`}
                 target="_blank"
                 rel="noreferrer"
                 className="font-mono text-caramel-400 underline hover:opacity-80"
@@ -169,7 +171,7 @@ export function K6Payment({
             <div className="pt-2 flex justify-center">
               <img
                 src={`https://api.qrserver.com/v1/create-qr-code/?size=112x112&data=${encodeURIComponent(
-                  `http://localhost:5177/r/${paidOrder.receiptToken}`
+                  `${resolvePublicWebOrigin()}/r/${paidOrder.receiptToken}`
                 )}`}
                 alt={`QR Struk Digital ${paidOrder.receiptToken}`}
                 width={112}
@@ -180,36 +182,54 @@ export function K6Payment({
           </div>
 
           <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => void printThermalReceipt(paidOrder, '80mm', { cashier: activeUser, isOffline })}
-              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] px-5 py-2.5 text-xs font-bold text-[#1A100A] cursor-pointer"
-            >
-              <Printer className="h-4 w-4" />
-              <span>Cetak Thermal 80mm</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void printThermalReceipt(paidOrder, '58mm', { cashier: activeUser, isOffline })}
-              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
-            >
-              <Printer className="h-4 w-4" />
-              <span>58mm</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                void printThermalReceipt(paidOrder, '80mm', {
-                  cashier: activeUser,
-                  isOffline,
-                  isReprint: true,
-                })
-              }
-              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
-            >
-              <Printer className="h-4 w-4" />
-              <span>Cetak Ulang</span>
-            </button>
+            {(() => {
+              const primaryWidth = outletSettings.receiptWidthMm === 58 ? '58mm' : '80mm';
+              const altWidth = primaryWidth === '80mm' ? '58mm' : '80mm';
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void printThermalReceipt(paidOrder, primaryWidth, {
+                        cashier: activeUser,
+                        isOffline,
+                      })
+                    }
+                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] px-5 py-2.5 text-xs font-bold text-[#1A100A] cursor-pointer"
+                  >
+                    <Printer className="h-4 w-4" />
+                    <span>Cetak Thermal {primaryWidth}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void printThermalReceipt(paidOrder, altWidth, {
+                        cashier: activeUser,
+                        isOffline,
+                      })
+                    }
+                    className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
+                  >
+                    <Printer className="h-4 w-4" />
+                    <span>{altWidth}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void printThermalReceipt(paidOrder, primaryWidth, {
+                        cashier: activeUser,
+                        isOffline,
+                        isReprint: true,
+                      })
+                    }
+                    className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
+                  >
+                    <Printer className="h-4 w-4" />
+                    <span>Cetak Ulang</span>
+                  </button>
+                </>
+              );
+            })()}
           </div>
 
           <button

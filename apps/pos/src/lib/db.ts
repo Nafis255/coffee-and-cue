@@ -14,6 +14,40 @@ export interface LocalMeta {
   value: unknown;
 }
 
+export interface LocalOutletSettings {
+  outletName: string;
+  outletAddress: string;
+  serviceBps: number;
+  taxBpsFnb: number;
+  taxBpsHiburan: number;
+  taxBpsHiburanKhusus: number;
+  sessionRoundUpMinutes: number;
+  sessionMinimumMinutes: number;
+  cashVarianceNoteThreshold: number;
+  cashierMaxDiscountBps: number;
+  holidays: string[];
+  openTime: string;
+  closeTime: string;
+  receiptWidthMm: 58 | 80;
+}
+
+export const DEFAULT_OUTLET_SETTINGS: LocalOutletSettings = {
+  outletName: 'Coffee & Cue Makassar',
+  outletAddress: 'Jl. Penghibur No. 48, Losari, Makassar',
+  serviceBps: 500,
+  taxBpsFnb: 1000,
+  taxBpsHiburan: 1000,
+  taxBpsHiburanKhusus: 1500,
+  sessionRoundUpMinutes: 15,
+  sessionMinimumMinutes: 60,
+  cashVarianceNoteThreshold: 10_000,
+  cashierMaxDiscountBps: 1000,
+  holidays: ['2026-08-17', '2026-12-25'],
+  openTime: '10:00',
+  closeTime: '02:00',
+  receiptWidthMm: 80,
+};
+
 export interface LocalUser {
   id: string;
   name: string;
@@ -250,6 +284,81 @@ export async function getMeta<T>(key: string, fallback: T): Promise<T> {
 
 export async function setMeta(key: string, value: unknown): Promise<void> {
   await posDb.meta.put({ key, value });
+}
+
+export async function getOutletSettings(): Promise<LocalOutletSettings> {
+  const saved = await getMeta<Partial<LocalOutletSettings> | null>('outletSettings', null);
+  return {
+    ...DEFAULT_OUTLET_SETTINGS,
+    ...(saved ?? {}),
+    holidays: Array.isArray(saved?.holidays) ? saved.holidays : DEFAULT_OUTLET_SETTINGS.holidays,
+    receiptWidthMm: saved?.receiptWidthMm === 58 ? 58 : 80,
+  };
+}
+
+export async function saveOutletSettingsPatch(
+  rows: Array<{ key: string; value: unknown }>
+): Promise<LocalOutletSettings> {
+  const current = await getOutletSettings();
+  const next: LocalOutletSettings = { ...current };
+  const asNum = (v: unknown, fb: number): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fb;
+  };
+  for (const row of rows) {
+    switch (row.key) {
+      case 'outlet_name':
+      case 'store_name':
+        if (typeof row.value === 'string' && row.value.trim()) next.outletName = row.value.trim();
+        break;
+      case 'outlet_address':
+      case 'store_address':
+        if (typeof row.value === 'string' && row.value.trim()) next.outletAddress = row.value.trim();
+        break;
+      case 'service_bps':
+        next.serviceBps = Math.max(0, asNum(row.value, next.serviceBps));
+        break;
+      case 'tax_bps_fnb':
+        next.taxBpsFnb = Math.max(0, asNum(row.value, next.taxBpsFnb));
+        break;
+      case 'tax_bps_hiburan':
+        next.taxBpsHiburan = Math.max(0, asNum(row.value, next.taxBpsHiburan));
+        break;
+      case 'tax_bps_hiburan_khusus':
+        next.taxBpsHiburanKhusus = Math.max(0, asNum(row.value, next.taxBpsHiburanKhusus));
+        break;
+      case 'session_round_up_minutes':
+        next.sessionRoundUpMinutes = Math.max(1, asNum(row.value, next.sessionRoundUpMinutes));
+        break;
+      case 'session_minimum_minutes':
+        next.sessionMinimumMinutes = Math.max(1, asNum(row.value, next.sessionMinimumMinutes));
+        break;
+      case 'cash_variance_note_threshold':
+        next.cashVarianceNoteThreshold = Math.max(0, asNum(row.value, next.cashVarianceNoteThreshold));
+        break;
+      case 'cashier_max_discount_bps':
+        next.cashierMaxDiscountBps = Math.max(0, asNum(row.value, next.cashierMaxDiscountBps));
+        break;
+      case 'holidays':
+        if (Array.isArray(row.value)) {
+          next.holidays = row.value.filter((h): h is string => typeof h === 'string');
+        }
+        break;
+      case 'open_time':
+        if (typeof row.value === 'string' && row.value.trim()) next.openTime = row.value.trim();
+        break;
+      case 'close_time':
+        if (typeof row.value === 'string' && row.value.trim()) next.closeTime = row.value.trim();
+        break;
+      case 'receipt_width_mm':
+        next.receiptWidthMm = Number(row.value) === 58 ? 58 : 80;
+        break;
+      default:
+        break;
+    }
+  }
+  await setMeta('outletSettings', next);
+  return next;
 }
 
 // PRD POS-01 & TDD §6.3: 5 failed PIN attempts -> 5-minute offline lockout per user on device

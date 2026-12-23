@@ -1586,13 +1586,31 @@ export const P1Landing: React.FC<P1LandingProps> = ({
             >
               Panel Pengelola
             </button>
+            <a
+              href={
+                typeof window !== 'undefined' && window.location.port === '5177'
+                  ? `${window.location.protocol}//${window.location.hostname}:5176/`
+                  : '/pos/'
+              }
+              className="hover:text-[#F5ECE2] transition-colors"
+            >
+              Terminal Kasir POS
+            </a>
             <button
               type="button"
               onClick={onOpenReceiptDemo}
               className="hover:text-[#F5ECE2] transition-colors cursor-pointer"
             >
-              Contoh Struk Digital
+              Contoh Struk QR
             </button>
+            <a
+              href="https://github.com/Nafis255/coffee-and-cue"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-[#F5ECE2] transition-colors"
+            >
+              Repositori GitHub
+            </a>
           </div>
         </div>
       </footer>

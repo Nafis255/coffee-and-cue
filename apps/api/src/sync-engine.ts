@@ -987,6 +987,7 @@ export async function handleSyncPush(
     device: typeof devices.$inferSelect;
     deviceTime: Date;
     commands: IncomingSyncCommand[];
+    pendingCount?: number;
     now?: Date;
   }
 ): Promise<SyncPushOutput> {
@@ -1274,11 +1275,17 @@ export async function handleSyncPush(
       }
     }
 
+    const remainingPending =
+      params.pendingCount !== undefined
+        ? Math.max(0, params.pendingCount - results.length)
+        : undefined;
+
     await db
       .update(devices)
       .set({
         lastSeq: highestSeq,
         lastSeenAt: serverNow,
+        ...(remainingPending !== undefined ? { pendingCount: remainingPending } : {}),
       })
       .where(eq(devices.id, params.device.id));
 

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { calculateOrderTotals, calculateSessionCharge, type OrderType } from '@coffee-and-cue/shared';
 import {
+  DEFAULT_OUTLET_SETTINGS,
   ensureLocalSeed,
   getMeta,
+  getOutletSettings,
   posDb,
   setMeta,
   type LocalMenuItem,
   type LocalOrder,
+  type LocalOutletSettings,
   type LocalPayment,
   type LocalPlayTable,
   type LocalRatePlan,
@@ -33,15 +36,11 @@ import { K7OpenOrders } from './screens/K7OpenOrders.js';
 import { K8CloseShift } from './screens/K8CloseShift.js';
 import { K9SyncStatus } from './screens/K9SyncStatus.js';
 
-const TAX_CONFIG = {
-  serviceChargeBps: 500,
-  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 4000 },
-};
-
 function recomputeLocalOrderTotals(
   items: LocalOrder['items'],
   sessions: LocalTableSession[],
-  discount: number
+  discount: number,
+  outletSettings: LocalOutletSettings
 ) {
   const fnbLines = items
     .filter((it) => it.status === 'active')
@@ -63,7 +62,14 @@ function recomputeLocalOrderTotals(
     }));
   const allLines = [...sessionLines, ...fnbLines];
   const rawSub = allLines.reduce((s, l) => s + l.qty * l.unitPrice, 0);
-  return calculateOrderTotals(allLines, Math.min(discount, rawSub), TAX_CONFIG);
+  return calculateOrderTotals(allLines, Math.min(discount, rawSub), {
+    serviceChargeBps: outletSettings.serviceBps,
+    taxRatesBps: {
+      fnb: outletSettings.taxBpsFnb,
+      hiburan: outletSettings.taxBpsHiburan,
+      hiburan_khusus: outletSettings.taxBpsHiburanKhusus,
+    },
+  });
 }
 
 export function App() {
@@ -81,13 +87,19 @@ export function App() {
   const [payingOrder, setPayingOrder] = useState<LocalOrder | null>(null);
   const [theme, setTheme] = useState<'night' | 'day'>('night');
   const [simulateOffline, setSimulateOffline] = useState(false);
+  const [browserOnline, setBrowserOnline] = useState(
+    () => (typeof navigator === 'undefined' ? true : navigator.onLine)
+  );
+  const [outletSettings, setOutletSettings] = useState<LocalOutletSettings>(DEFAULT_OUTLET_SETTINGS);
   const [deviceToken, setDeviceToken] = useState('');
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
   const [clockWarning, setClockWarning] = useState<string | null>(null);
   const [runningTablesCount, setRunningTablesCount] = useState(0);
 
+  const isEffectivelyOffline = simulateOffline || !browserOnline;
+
   const refreshState = useCallback(async () => {
-    const [u, m, pt, rp, o, ob, openShift, savedTheme, savedOffline, savedToken] =
+    const [u, m, pt, rp, o, ob, openShift, savedTheme, savedOffline, savedToken, savedSettings] =
       await Promise.all([
         posDb.users.toArray(),
         posDb.menuItems.toArray(),
@@ -99,6 +111,7 @@ export function App() {
         getMeta<'night' | 'day'>('theme', 'night'),
         getMeta<boolean>('simulateOffline', false),
         getMeta<string>('deviceToken', ''),
+        getOutletSettings(),
       ]);
     setUsers(u);
     setMenus(m);
@@ -110,6 +123,7 @@ export function App() {
     setTheme(savedTheme);
     setSimulateOffline(savedOffline);
     setDeviceToken(savedToken);
+    setOutletSettings(savedSettings);
   }, []);
 
   useEffect(() => {
@@ -147,6 +161,33 @@ export function App() {
       setLastSyncMessage('Semua data sudah sinkron.');
     }
   }, [refreshState]);
+
+  // Monitor browser online/offline transitions + 15-second background auto-sync
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      setBrowserOnline(true);
+      void runSync();
+    };
+    const handleOffline = () => {
+      setBrowserOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [runSync]);
+
+  useEffect(() => {
+    if (!ready || isEffectivelyOffline || !deviceToken) return;
+    void runSync();
+    const timer = window.setInterval(() => {
+      void runSync();
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [ready, isEffectivelyOffline, deviceToken, runSync]);
 
   const handleLogin = async (user: LocalUser) => {
     setActiveUser(user);
@@ -231,7 +272,7 @@ export function App() {
       : [];
 
     const existingSessions = editingOrder?.sessions ?? [];
-    const totals = recomputeLocalOrderTotals(orderItems, existingSessions, data.discount);
+    const totals = recomputeLocalOrderTotals(orderItems, existingSessions, data.discount, outletSettings);
 
     const nowIso = new Date().toISOString();
     const orderId = editingOrder ? editingOrder.id : newUuid();
@@ -437,10 +478,11 @@ export function App() {
       startedAt,
       endedAt: safeEnd,
       ratePlans,
-      openTime: '10:00',
-      closeTime: '02:00',
-      roundUpMinutes: 15,
-      minimumMinutes: 60,
+      openTime: outletSettings.openTime,
+      closeTime: outletSettings.closeTime,
+      roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+      minimumMinutes: outletSettings.sessionMinimumMinutes,
+      holidays: outletSettings.holidays,
     });
 
     const toSessionId = newUuid();
@@ -472,7 +514,7 @@ export function App() {
       },
     ];
 
-    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount);
+    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount, outletSettings);
     const updatedOrder: LocalOrder = {
       ...ord,
       dineInTable: toTable.code,
@@ -511,10 +553,11 @@ export function App() {
       startedAt,
       endedAt: safeEnd,
       ratePlans,
-      openTime: '10:00',
-      closeTime: '02:00',
-      roundUpMinutes: 15,
-      minimumMinutes: 60,
+      openTime: outletSettings.openTime,
+      closeTime: outletSettings.closeTime,
+      roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+      minimumMinutes: outletSettings.sessionMinimumMinutes,
+      holidays: outletSettings.holidays,
     });
 
     const updatedSessions: LocalTableSession[] = ord.sessions.map((s) =>
@@ -533,7 +576,7 @@ export function App() {
         : s
     );
 
-    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount);
+    const totals = recomputeLocalOrderTotals(ord.items, updatedSessions, ord.discount, outletSettings);
     const updatedOrder: LocalOrder = {
       ...ord,
       sessions: updatedSessions,
@@ -581,7 +624,12 @@ export function App() {
     const updatedItems = ord.items.map((it) =>
       it.id === itemId ? { ...it, status: 'void' as const, voidReason: reason } : it
     );
-    const totals = recomputeLocalOrderTotals(updatedItems, ord.sessions ?? [], ord.discount);
+    const totals = recomputeLocalOrderTotals(
+      updatedItems,
+      ord.sessions ?? [],
+      ord.discount,
+      outletSettings
+    );
     await posDb.orders.put({
       ...ord,
       items: updatedItems,
@@ -685,8 +733,19 @@ export function App() {
     );
   }
 
+  const activeShiftOwnerName = activeShift
+    ? users.find((u) => u.id === activeShift.userId)?.name ?? activeShift.userName
+    : null;
+
   if (!activeUser) {
-    return <K1PinLogin users={users} theme={theme} onLoginSuccess={handleLogin} />;
+    return (
+      <K1PinLogin
+        users={users}
+        theme={theme}
+        openShiftOwnerName={activeShiftOwnerName}
+        onLoginSuccess={handleLogin}
+      />
+    );
   }
 
   if (!activeShift) {
@@ -724,11 +783,12 @@ export function App() {
         }}
         user={activeUser}
         shift={activeShift}
+        shiftOwnerName={activeShiftOwnerName ?? activeShift.userName}
         openOrdersCount={openOrdersCount}
         runningTablesCount={runningTablesCount}
         pendingSyncCount={pendingSyncCount}
         rejectedSyncCount={rejectedSyncCount}
-        isOffline={simulateOffline}
+        isOffline={isEffectivelyOffline}
         onToggleOffline={handleToggleOffline}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -742,6 +802,7 @@ export function App() {
             menus={menus}
             users={users}
             activeUser={activeUser}
+            outletSettings={outletSettings}
             theme={theme}
             editingOrder={editingOrder}
             onCancelEdit={() => setEditingOrder(null)}
@@ -754,7 +815,8 @@ export function App() {
             tables={playTables}
             ratePlans={ratePlans}
             orders={orders}
-            isOffline={simulateOffline}
+            outletSettings={outletSettings}
+            isOffline={isEffectivelyOffline}
             theme={theme}
             onRunningCountChange={setRunningTablesCount}
             onStartTable={handleStartTable}
@@ -776,8 +838,9 @@ export function App() {
           <K6Payment
             order={payingOrder}
             activeUser={activeUser}
+            outletSettings={outletSettings}
             theme={theme}
-            isOffline={simulateOffline}
+            isOffline={isEffectivelyOffline}
             onBack={() => {
               setPayingOrder(null);
               setScreen('K3');
@@ -791,7 +854,7 @@ export function App() {
             orders={orders.filter((o) => o.status === 'open' || o.shiftId === activeShift.id)}
             activeUser={activeUser}
             users={users}
-            isOffline={simulateOffline}
+            isOffline={isEffectivelyOffline}
             theme={theme}
             onEditOrder={(order) => {
               setEditingOrder(order);
@@ -809,7 +872,10 @@ export function App() {
         {screen === 'K8' && (
           <K8CloseShift
             shift={activeShift}
+            activeUser={activeUser}
+            shiftOwnerName={activeShiftOwnerName ?? activeShift.userName}
             orders={orders}
+            varianceNoteThreshold={outletSettings.cashVarianceNoteThreshold}
             theme={theme}
             onCloseShift={handleCloseShift}
           />
@@ -819,7 +885,7 @@ export function App() {
           <K9SyncStatus
             outbox={outbox}
             users={users}
-            isOffline={simulateOffline}
+            isOffline={isEffectivelyOffline}
             deviceToken={deviceToken}
             lastSyncMessage={lastSyncMessage}
             clockWarning={clockWarning}

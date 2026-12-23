@@ -11,6 +11,7 @@ import {
   payments,
   playTables,
   settings,
+  shifts,
   tableSessions,
   users,
 } from '@coffee-and-cue/db';
@@ -56,6 +57,7 @@ const syncCommandSchema = z.object({
 
 const syncPushBodySchema = z.object({
   commands: z.array(syncCommandSchema).min(1).max(100),
+  pendingCount: z.number().int().min(0).optional(),
 });
 
 const registerDeviceSchema = z.object({
@@ -505,6 +507,7 @@ export function createApp(options: CreateAppOptions) {
       device,
       deviceTime,
       commands: parsed.commands as IncomingSyncCommand[],
+      pendingCount: parsed.pendingCount,
       now: getNow(),
     });
     const applied = out.results.filter((r) => r.status === 'applied').length;
@@ -547,28 +550,55 @@ export function createApp(options: CreateAppOptions) {
       throw new ApiError('NOT_FOUND', 404, 'Struk tidak ditemukan');
     }
 
-    const [items, sessions, orderPayments, storeSettings] = await Promise.all([
-      db
-        .select()
-        .from(orderItems)
-        .where(and(eq(orderItems.orderId, order.id), eq(orderItems.status, 'active'))),
-      db.select().from(tableSessions).where(eq(tableSessions.orderId, order.id)),
-      db.select().from(payments).where(eq(payments.orderId, order.id)),
-      db.select().from(settings),
-    ]);
+    const [items, sessions, orderPayments, storeSettings, allTables, orderShiftRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(orderItems)
+          .where(and(eq(orderItems.orderId, order.id), eq(orderItems.status, 'active'))),
+        db.select().from(tableSessions).where(eq(tableSessions.orderId, order.id)),
+        db.select().from(payments).where(eq(payments.orderId, order.id)),
+        db.select().from(settings),
+        db.select({ id: playTables.id, code: playTables.code }).from(playTables),
+        order.shiftId
+          ? db
+              .select({ userId: shifts.userId })
+              .from(shifts)
+              .where(eq(shifts.id, order.shiftId))
+              .limit(1)
+          : Promise.resolve([]),
+      ]);
 
     const settingsMap = new Map(storeSettings.map((s) => [s.key, s.value]));
+    const tableCodeById = new Map(allTables.map((t) => [t.id, t.code]));
+    let cashierName: string | null = null;
+    const shiftUserId = orderShiftRows[0]?.userId;
+    if (shiftUserId) {
+      const [cashierRow] = await db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.id, shiftUserId))
+        .limit(1);
+      cashierName = cashierRow?.name ?? null;
+    }
 
     return c.json({
       store: {
-        name: settingsMap.get('store_name') ?? 'Coffee & Cue Makassar',
-        address: settingsMap.get('store_address') ?? 'Jl. Pettarani No. 88, Makassar',
+        name:
+          (settingsMap.get('outlet_name') as string | undefined) ??
+          (settingsMap.get('store_name') as string | undefined) ??
+          'Coffee & Cue Makassar',
+        address:
+          (settingsMap.get('outlet_address') as string | undefined) ??
+          (settingsMap.get('store_address') as string | undefined) ??
+          'Jl. Penghibur No. 48, Losari, Makassar',
       },
       receipt: {
         orderId: order.id,
         receiptToken: order.receiptToken,
         type: order.type,
         dineInTable: order.dineInTable,
+        cashierName,
         status: order.status,
         subtotal: order.subtotal,
         discount: order.discount,
@@ -588,6 +618,7 @@ export function createApp(options: CreateAppOptions) {
         sessions: sessions.map((s) => ({
           id: s.id,
           tableId: s.tableId,
+          tableCode: tableCodeById.get(s.tableId) ?? null,
           startedAt: s.startedAt.toISOString(),
           endedAt: s.endedAt ? s.endedAt.toISOString() : null,
           amount: s.amount,

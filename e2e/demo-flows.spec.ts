@@ -28,10 +28,14 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
     await page.goto('/');
     await expect(page.getByText('Lihat Menu').first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Panel Pengelola' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Terminal Kasir POS' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Repositori GitHub' })).toBeVisible();
 
     // P2 Demo Receipt via footer CTA + 80mm/58mm toggle
-    await page.getByRole('button', { name: 'Contoh Struk Digital' }).click();
+    await page.getByRole('button', { name: 'Contoh Struk QR' }).click();
     await expect(page).toHaveURL(/\/r\/demo$/);
+    await expect(page.getByText('Sari Dewi')).toBeVisible();
+    await expect(page.getByText('Sesi Meja Biliar (B1)')).toBeVisible();
     await expect(page.getByText('PBJT Makanan & Minuman')).toBeVisible();
     await expect(page.getByText('PBJT Hiburan Biliar')).toBeVisible();
     await page.getByRole('button', { name: '58mm' }).click();
@@ -116,6 +120,7 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
       // Verify synced receipt renders live on Public P2 Digital Receipt
       await page.goto(`${WEB_URL}/r/${receiptToken}`);
       await expect(page.getByText('Velvet Palm Espresso Latte').first()).toBeVisible();
+      await expect(page.getByText('Sari Dewi').first()).toBeVisible();
     } finally {
       await context.setOffline(false);
     }

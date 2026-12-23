@@ -8,10 +8,10 @@ import {
   type ReceiptPaperWidth,
   type ThermalPrinterAdapter,
 } from '@coffee-and-cue/shared';
-import { posDb, type LocalOrder, type LocalUser } from './db.js';
+import { getOutletSettings, posDb, type LocalOrder, type LocalUser } from './db.js';
 import { enqueueMutation, flushOutbox } from './sync.js';
 
-function resolvePublicWebOrigin(): string {
+export function resolvePublicWebOrigin(): string {
   const envUrl = (import.meta.env.VITE_PUBLIC_WEB_URL as string | undefined)?.trim();
   if (envUrl) return envUrl.replace(/\/$/, '');
   if (typeof window === 'undefined') return 'https://coffeecue.id';
@@ -50,9 +50,11 @@ export async function buildPosReceiptModel(
     .filter((p) => p.method === 'cash')
     .reduce((s, p) => s + p.amount, 0);
 
+  const outlet = await getOutletSettings();
+
   return {
-    storeName: 'Coffee & Cue Makassar',
-    storeAddress: 'Jl. Penghibur No. 48, Losari, Makassar',
+    storeName: outlet.outletName,
+    storeAddress: outlet.outletAddress,
     orderId: order.id,
     orderCode: formatOrderCode(order.id),
     receiptToken: order.receiptToken,
@@ -116,7 +118,7 @@ export { QzTrayPrinter, NetworkPrinter, renderReceiptEscPos, renderReceiptHtml }
 
 export async function printThermalReceipt(
   order: LocalOrder,
-  width: ReceiptPaperWidth = '80mm',
+  width?: ReceiptPaperWidth,
   opts?: {
     cashier?: LocalUser | null;
     isOffline?: boolean;
@@ -124,6 +126,9 @@ export async function printThermalReceipt(
     adapter?: ThermalPrinterAdapter;
   }
 ): Promise<ReceiptModel> {
+  const outlet = await getOutletSettings();
+  const effectiveWidth: ReceiptPaperWidth =
+    width ?? (outlet.receiptWidthMm === 58 ? '58mm' : '80mm');
   const model = await buildPosReceiptModel(order, {
     cashierName: opts?.cashier?.name,
     forceOfflineBadge: opts?.isOffline,
@@ -131,7 +136,7 @@ export async function printThermalReceipt(
   });
 
   const adapter = opts?.adapter ?? new ScreenPreviewPrinter();
-  await adapter.print(model, width);
+  await adapter.print(model, effectiveWidth);
 
   if (opts?.isReprint && opts?.cashier) {
     await enqueueMutation({
@@ -139,7 +144,7 @@ export async function printThermalReceipt(
       actor: opts.cashier,
       payload: {
         orderId: order.id,
-        width,
+        width: effectiveWidth,
         reason: 'Cetak ulang struk kasir',
       },
     });

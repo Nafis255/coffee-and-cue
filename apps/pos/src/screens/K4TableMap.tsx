@@ -14,13 +14,19 @@ import {
 } from 'lucide-react';
 import { calculateSessionCharge } from '@coffee-and-cue/shared';
 import { BilliardTableTopDown } from '../components/BilliardTableTopDown.js';
-import type { LocalOrder, LocalPlayTable, LocalRatePlan } from '../lib/db.js';
+import type {
+  LocalOrder,
+  LocalOutletSettings,
+  LocalPlayTable,
+  LocalRatePlan,
+} from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
 
 interface K4TableMapProps {
   tables: LocalPlayTable[];
   ratePlans: LocalRatePlan[];
   orders: LocalOrder[];
+  outletSettings: LocalOutletSettings;
   isOffline: boolean;
   theme: 'night' | 'day';
   onRunningCountChange?: (count: number) => void;
@@ -46,6 +52,7 @@ export function K4TableMap({
   tables,
   ratePlans,
   orders,
+  outletSettings,
   isOffline,
   theme,
   onRunningCountChange,
@@ -124,10 +131,11 @@ export function K4TableMap({
             startedAt: startDt,
             endedAt: endDt,
             ratePlans,
-            openTime: '10:00',
-            closeTime: '02:00',
-            roundUpMinutes: 15,
-            minimumMinutes: 60,
+            openTime: outletSettings.openTime,
+            closeTime: outletSettings.closeTime,
+            roundUpMinutes: outletSettings.sessionRoundUpMinutes,
+            minimumMinutes: outletSettings.sessionMinimumMinutes,
+            holidays: outletSettings.holidays,
           });
           liveEstimate = calc.totalAmount;
           liveBreakdown = calc.rows.map((r) => ({

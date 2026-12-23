@@ -23,6 +23,7 @@ interface PosTopBarProps {
   onNavigate: (screen: PosScreen) => void;
   user: LocalUser;
   shift: LocalShift;
+  shiftOwnerName?: string;
   openOrdersCount: number;
   runningTablesCount: number;
   pendingSyncCount: number;
@@ -41,6 +42,7 @@ export function PosTopBar({
   onNavigate,
   user,
   shift,
+  shiftOwnerName,
   openOrdersCount,
   runningTablesCount,
   pendingSyncCount,
@@ -103,7 +105,11 @@ export function PosTopBar({
               <div className="flex items-center gap-1.5 text-[11px] tracking-[0.08em] uppercase text-[#C4B2A2] font-medium mt-0.5">
                 <Clock className="w-3 h-3 text-[#D9A66C] shrink-0" aria-hidden="true" />
                 <span>
-                  Kasir · {user.name} ·{' '}
+                  Kasir · {user.name}
+                  {shift.userId !== user.id
+                    ? ` (Shift: ${shiftOwnerName ?? shift.userName})`
+                    : ''}{' '}
+                  ·{' '}
                   {new Date(shift.openedAt).toLocaleTimeString('id-ID', {
                     hour: '2-digit',
                     minute: '2-digit',

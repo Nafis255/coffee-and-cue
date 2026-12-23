@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { calculateOrderTotals, can, type OrderType } from '@coffee-and-cue/shared';
-import type { LocalMenuItem, LocalOrder, LocalUser } from '../lib/db.js';
+import type { LocalMenuItem, LocalOrder, LocalOutletSettings, LocalUser } from '../lib/db.js';
 import { posAsset } from '../lib/assets.js';
 import { formatRp } from '../lib/sync.js';
 import { ManagerPinModal } from '../components/ManagerPinModal.js';
@@ -27,6 +27,7 @@ interface K3PosHomeProps {
   menus: LocalMenuItem[];
   users: LocalUser[];
   activeUser: LocalUser;
+  outletSettings: LocalOutletSettings;
   theme: 'night' | 'day';
   editingOrder: LocalOrder | null;
   onCancelEdit: () => void;
@@ -41,11 +42,6 @@ interface K3PosHomeProps {
   }) => Promise<void>;
 }
 
-const TAX_CONFIG = {
-  serviceChargeBps: 500,
-  taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 4000 },
-};
-
 const TAX_LABELS: Record<string, string> = {
   fnb: 'PBJT Makanan & Minuman',
   hiburan: 'PBJT Jasa Hiburan',
@@ -56,6 +52,7 @@ export function K3PosHome({
   menus,
   users,
   activeUser,
+  outletSettings,
   theme,
   editingOrder,
   onCancelEdit,
@@ -170,8 +167,15 @@ export function K3PosHome({
         ? Math.round((rawSub * Math.min(100, rawDiscountInput)) / 100)
         : rawDiscountInput;
     const safeDiscount = Math.min(computedDiscount, rawSub);
-    return calculateOrderTotals(lines, safeDiscount, TAX_CONFIG);
-  }, [cart, rawDiscountInput, discountMode, attachedSessions]);
+    return calculateOrderTotals(lines, safeDiscount, {
+      serviceChargeBps: outletSettings.serviceBps,
+      taxRatesBps: {
+        fnb: outletSettings.taxBpsFnb,
+        hiburan: outletSettings.taxBpsHiburan,
+        hiburan_khusus: outletSettings.taxBpsHiburanKhusus,
+      },
+    });
+  }, [cart, rawDiscountInput, discountMode, attachedSessions, outletSettings]);
 
   const addItem = (menuItem: LocalMenuItem) => {
     setCart((prev) => {
@@ -230,7 +234,8 @@ export function K3PosHome({
       return;
     }
     const overLimit =
-      totals.subtotal > 0 && totals.discount > Math.floor(totals.subtotal * 0.1);
+      totals.subtotal > 0 &&
+      totals.discount > Math.floor((totals.subtotal * outletSettings.cashierMaxDiscountBps) / 10_000);
     if (overLimit && !can(activeUser.role, 'pos:discount_over_limit')) {
       setDiscountError(null);
       setPendingProceedToPay(proceedToPay);

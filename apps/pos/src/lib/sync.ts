@@ -2,9 +2,12 @@ import { signActorProofBrowser } from './crypto.js';
 import {
   getMeta,
   posDb,
+  saveOutletSettingsPatch,
   setMeta,
+  type LocalOrder,
   type LocalPlayTable,
   type LocalRatePlan,
+  type LocalTableSession,
   type LocalUser,
   type OutboxMutation,
 } from './db.js';
@@ -123,6 +126,7 @@ export async function flushOutbox(): Promise<SyncRunSummary> {
         'X-Device-Time': new Date().toISOString(),
       },
       body: JSON.stringify({
+        pendingCount: pending.length,
         commands: batch.map((m) => ({
           mutationId: m.mutationId,
           seq: m.seq,
@@ -215,92 +219,236 @@ export async function retryRejectedMutation(
 export async function pullMasterData(): Promise<{ updatedMenus: number; error?: string }> {
   const simulateOffline = await getMeta<boolean>('simulateOffline', false);
   const deviceToken = await getMeta<string>('deviceToken', '');
-  if (simulateOffline || !deviceToken) return { updatedMenus: 0 };
+  if (simulateOffline || !deviceToken || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return { updatedMenus: 0 };
+  }
 
-  const cursor = await getMeta<number>('pullCursor', 0);
+  let cursor = await getMeta<number>('pullCursor', 0);
+  let totalUpdatedMenus = 0;
+
   try {
-    const res = await fetch(`/api/v1/sync/pull?cursor=${cursor}`, {
-      headers: { 'X-Device-Token': deviceToken },
-    });
-    if (!res.ok) return { updatedMenus: 0, error: `HTTP ${res.status}` };
-    const data = (await res.json()) as {
-      nextCursor: number;
-      changes: {
-        menuItems: Array<{
-          id: string;
-          category: string;
-          name: string;
-          price: number;
-          taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
-          active: boolean;
-          deletedAt?: string | null;
-        }>;
-        playTables?: Array<{
-          id: string;
-          code: string;
-          type: 'regular' | 'vip';
-          taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
-          active: boolean;
-          deletedAt?: string | null;
-        }>;
-        ratePlans?: Array<{
-          id: string;
-          name: string;
-          tableType: 'regular' | 'vip';
-          dayType: 'weekday' | 'weekend' | 'all';
-          startTime: string;
-          endTime: string;
-          pricePerHour: number;
-          deletedAt?: string | null;
-        }>;
-      };
-    };
+    let pages = 0;
+    let hasMore = true;
+    let lastActiveSessions: Array<{
+      id: string;
+      orderId: string;
+      tableId: string;
+      startedAt: string;
+      endedAt: string | null;
+      amount: number;
+      rateBreakdown?: Array<{ label?: string; planName?: string; minutes?: number; amount?: number }>;
+    }> = [];
+    let lastOpenOrders: Array<{
+      id: string;
+      shiftId: string;
+      type: LocalOrder['type'];
+      dineInTable: string | null;
+      status: 'open' | 'paid' | 'void';
+      subtotal: number;
+      discount: number;
+      discountReason: string | null;
+      service: number;
+      tax: number;
+      total: number;
+      taxBreakdown?: LocalOrder['taxBreakdown'];
+      receiptToken: string;
+      createdAt: string;
+      paidAt: string | null;
+      voidReason: string | null;
+    }> = [];
 
-    if (data.changes.menuItems.length > 0) {
-      const existingById = new Map((await posDb.menuItems.toArray()).map((m) => [m.id, m]));
-      await posDb.menuItems.bulkPut(
-        data.changes.menuItems.map((m) => ({
-          id: m.id,
-          category: m.category,
-          name: m.name,
-          price: m.price,
-          taxCategory: m.taxCategory,
-          active: m.deletedAt ? false : m.active,
-          image: existingById.get(m.id)?.image,
-        }))
-      );
-    }
-    if (data.changes.playTables && data.changes.playTables.length > 0) {
-      const tableRows: LocalPlayTable[] = data.changes.playTables.map((t) => ({
-        id: t.id,
-        code: t.code,
-        type: t.type,
-        taxCategory: t.taxCategory,
-        active: t.deletedAt ? false : t.active,
-      }));
-      await posDb.playTables.bulkPut(tableRows);
-    }
-    if (data.changes.ratePlans && data.changes.ratePlans.length > 0) {
-      for (const rp of data.changes.ratePlans) {
-        if (rp.deletedAt) {
-          await posDb.ratePlans.delete(rp.id);
-        } else {
-          const row: LocalRatePlan = {
-            id: rp.id,
-            name: rp.name,
-            tableType: rp.tableType,
-            dayType: rp.dayType,
-            startTime: rp.startTime,
-            endTime: rp.endTime,
-            pricePerHour: rp.pricePerHour,
-          };
-          await posDb.ratePlans.put(row);
+    while (hasMore && pages < 10) {
+      pages += 1;
+      const res = await fetch(`/api/v1/sync/pull?cursor=${cursor}`, {
+        headers: { 'X-Device-Token': deviceToken },
+      });
+      if (!res.ok) return { updatedMenus: totalUpdatedMenus, error: `HTTP ${res.status}` };
+      const data = (await res.json()) as {
+        nextCursor: number;
+        hasMore?: boolean;
+        changes: {
+          menuItems: Array<{
+            id: string;
+            category: string;
+            name: string;
+            price: number;
+            taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+            active: boolean;
+            deletedAt?: string | null;
+          }>;
+          playTables?: Array<{
+            id: string;
+            code: string;
+            type: 'regular' | 'vip';
+            taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+            active: boolean;
+            deletedAt?: string | null;
+          }>;
+          ratePlans?: Array<{
+            id: string;
+            name: string;
+            tableType: 'regular' | 'vip';
+            dayType: 'weekday' | 'weekend' | 'all';
+            startTime: string;
+            endTime: string;
+            pricePerHour: number;
+            deletedAt?: string | null;
+          }>;
+          users?: Array<{
+            id: string;
+            name: string;
+            role: LocalUser['role'];
+            active: boolean;
+            deactivatedAt?: string | null;
+          }>;
+          settings?: Array<{
+            key: string;
+            value: unknown;
+          }>;
+        };
+        activeSessions?: typeof lastActiveSessions;
+        openOrders?: typeof lastOpenOrders;
+      };
+
+      if (data.changes.menuItems.length > 0) {
+        totalUpdatedMenus += data.changes.menuItems.length;
+        const existingById = new Map((await posDb.menuItems.toArray()).map((m) => [m.id, m]));
+        await posDb.menuItems.bulkPut(
+          data.changes.menuItems.map((m) => ({
+            id: m.id,
+            category: m.category,
+            name: m.name,
+            price: m.price,
+            taxCategory: m.taxCategory,
+            active: m.deletedAt ? false : m.active,
+            image: existingById.get(m.id)?.image,
+          }))
+        );
+      }
+      if (data.changes.playTables && data.changes.playTables.length > 0) {
+        const tableRows: LocalPlayTable[] = data.changes.playTables.map((t) => ({
+          id: t.id,
+          code: t.code,
+          type: t.type,
+          taxCategory: t.taxCategory,
+          active: t.deletedAt ? false : t.active,
+        }));
+        await posDb.playTables.bulkPut(tableRows);
+      }
+      if (data.changes.ratePlans && data.changes.ratePlans.length > 0) {
+        for (const rp of data.changes.ratePlans) {
+          if (rp.deletedAt) {
+            await posDb.ratePlans.delete(rp.id);
+          } else {
+            const row: LocalRatePlan = {
+              id: rp.id,
+              name: rp.name,
+              tableType: rp.tableType,
+              dayType: rp.dayType,
+              startTime: rp.startTime,
+              endTime: rp.endTime,
+              pricePerHour: rp.pricePerHour,
+            };
+            await posDb.ratePlans.put(row);
+          }
         }
       }
+      if (data.changes.users && data.changes.users.length > 0) {
+        const existingUsers = new Map((await posDb.users.toArray()).map((u) => [u.id, u]));
+        for (const u of data.changes.users) {
+          const prev = existingUsers.get(u.id);
+          await posDb.users.put({
+            id: u.id,
+            name: u.name,
+            role: u.role,
+            pin: prev?.pin ?? '',
+            pinProofKey: prev?.pinProofKey ?? '',
+            active: u.deactivatedAt ? false : u.active,
+          });
+        }
+      }
+      if (data.changes.settings && data.changes.settings.length > 0) {
+        await saveOutletSettingsPatch(data.changes.settings);
+      }
+
+      lastActiveSessions = data.activeSessions ?? [];
+      lastOpenOrders = data.openOrders ?? [];
+
+      const nextCursor = data.nextCursor;
+      await setMeta('pullCursor', nextCursor);
+      hasMore = Boolean(data.hasMore) && nextCursor > cursor;
+      cursor = nextCursor;
     }
-    await setMeta('pullCursor', data.nextCursor);
-    return { updatedMenus: data.changes.menuItems.length };
+
+    // Reconcile server live running sessions & open orders without overwriting pending local edits
+    const pendingMutations = await posDb.outbox.where('status').equals('pending').toArray();
+    const pendingOrderIds = new Set<string>();
+    for (const m of pendingMutations) {
+      const p = m.payload as { orderId?: string };
+      if (p?.orderId) pendingOrderIds.add(p.orderId);
+    }
+
+    const tablesById = new Map((await posDb.playTables.toArray()).map((t) => [t.id, t]));
+    const sessionsByOrderId = new Map<string, LocalTableSession[]>();
+    for (const s of lastActiveSessions) {
+      const tbl = tablesById.get(s.tableId);
+      const list = sessionsByOrderId.get(s.orderId) ?? [];
+      list.push({
+        id: s.id,
+        tableId: s.tableId,
+        tableCode: tbl?.code ?? s.tableId.slice(0, 6),
+        taxCategory: tbl?.taxCategory ?? 'hiburan',
+        startedAt: s.startedAt,
+        endedAt: s.endedAt,
+        amount: s.amount,
+        rateBreakdown: (s.rateBreakdown ?? []).map((rb) => ({
+          label: rb.label ?? rb.planName ?? 'Tarif',
+          minutes: rb.minutes ?? 0,
+          amount: rb.amount ?? 0,
+        })),
+      });
+      sessionsByOrderId.set(s.orderId, list);
+    }
+
+    for (const ord of lastOpenOrders) {
+      if (pendingOrderIds.has(ord.id)) continue;
+      const existing = await posDb.orders.get(ord.id);
+      const liveSessions = sessionsByOrderId.get(ord.id);
+      if (!existing) {
+        await posDb.orders.put({
+          id: ord.id,
+          shiftId: ord.shiftId,
+          type: ord.type,
+          dineInTable: ord.dineInTable,
+          status: ord.status,
+          items: [],
+          ...(liveSessions && liveSessions.length > 0 ? { sessions: liveSessions } : {}),
+          subtotal: ord.subtotal,
+          discount: ord.discount,
+          discountReason: ord.discountReason,
+          service: ord.service,
+          tax: ord.tax,
+          total: ord.total,
+          taxBreakdown: Array.isArray(ord.taxBreakdown) ? ord.taxBreakdown : [],
+          payments: [],
+          receiptToken: ord.receiptToken,
+          createdAt: ord.createdAt,
+          paidAt: ord.paidAt,
+          voidReason: ord.voidReason,
+        });
+      } else if (liveSessions && liveSessions.length > 0) {
+        const mergedSessions = [...(existing.sessions ?? [])];
+        for (const ls of liveSessions) {
+          const idx = mergedSessions.findIndex((x) => x.id === ls.id);
+          if (idx >= 0) mergedSessions[idx] = { ...mergedSessions[idx], ...ls };
+          else mergedSessions.push(ls);
+        }
+        await posDb.orders.put({ ...existing, sessions: mergedSessions });
+      }
+    }
+
+    return { updatedMenus: totalUpdatedMenus };
   } catch {
-    return { updatedMenus: 0, error: 'Gagal menarik master data (offline)' };
+    return { updatedMenus: totalUpdatedMenus, error: 'Gagal menarik master data (offline)' };
   }
 }

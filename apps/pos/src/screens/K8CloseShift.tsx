@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Wallet } from 'lucide-react';
-import type { LocalOrder, LocalShift } from '../lib/db.js';
+import type { LocalOrder, LocalShift, LocalUser } from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
 
 interface K8CloseShiftProps {
   shift: LocalShift;
+  activeUser: LocalUser;
+  shiftOwnerName?: string;
   orders: LocalOrder[];
   theme: 'night' | 'day';
   varianceNoteThreshold?: number;
@@ -13,12 +15,16 @@ interface K8CloseShiftProps {
 
 export function K8CloseShift({
   shift,
+  activeUser,
+  shiftOwnerName,
   orders,
   theme,
   varianceNoteThreshold = 10_000,
   onCloseShift,
 }: K8CloseShiftProps) {
   const isNight = theme === 'night';
+  const ownerName = shiftOwnerName ?? shift.userName;
+  const isDifferentCloser = shift.userId !== activeUser.id;
   const openOrders = useMemo(() => orders.filter((o) => o.status === 'open'), [orders]);
   const openCount = openOrders.length;
   const runningTableCount = useMemo(
@@ -105,11 +111,24 @@ export function K8CloseShift({
           <Wallet className="h-3.5 w-3.5" />
           <span>K8 · Tutup Shift &amp; Rekonsiliasi Kas</span>
         </div>
-        <h1 className="mt-2 font-display text-3xl font-semibold">Ringkasan Shift {shift.userName}</h1>
+        <h1 className="mt-2 font-display text-3xl font-semibold">Ringkasan Shift {ownerName}</h1>
         <p className="text-xs opacity-70 mt-1">
-          Dibuka pukul {new Date(shift.openedAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
+          Dibuka oleh {ownerName} pukul{' '}
+          {new Date(shift.openedAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
+          {isDifferentCloser ? ` · Ditutup oleh ${activeUser.name}` : ''}
         </p>
       </div>
+
+      {isDifferentCloser && (
+        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-[#D9A66C]/40 bg-[#D9A66C]/12 p-4 text-xs leading-relaxed">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-[#D9A66C] mt-0.5" />
+          <div>
+            Shift laci kas ini dibuka oleh <strong>{ownerName}</strong> dan belum ditutup saat ganti kasir.
+            Anda saat ini masuk sebagai <strong>{activeUser.name}</strong>. Setelah shift ini ditutup,
+            Anda dapat membuka shift baru atas nama Anda sendiri.
+          </div>
+        </div>
+      )}
 
       {openCount > 0 && (
         <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[#D9A66C]/40 bg-[#D9A66C]/12 p-4 text-xs">

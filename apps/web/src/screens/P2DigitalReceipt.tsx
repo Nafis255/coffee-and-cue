@@ -22,6 +22,7 @@ interface PublicReceiptResponse {
     receiptToken: string;
     type: string;
     dineInTable: string | null;
+    cashierName?: string | null;
     status: string;
     subtotal: number;
     discount: number;
@@ -48,6 +49,7 @@ interface PublicReceiptResponse {
     sessions: Array<{
       id: string;
       tableId: string;
+      tableCode?: string | null;
       startedAt: string;
       endedAt: string | null;
       amount: number;
@@ -96,6 +98,7 @@ const DEMO_RECEIPT: PublicReceiptResponse = {
     receiptToken: 'demo',
     type: 'table_play',
     dineInTable: 'Meja B1 (Reguler)',
+    cashierName: 'Sari Dewi',
     status: 'paid',
     subtotal: 215000,
     discount: 10000,
@@ -128,6 +131,7 @@ const DEMO_RECEIPT: PublicReceiptResponse = {
       {
         id: 'ses-1',
         tableId: 'B1',
+        tableCode: 'B1',
         startedAt: '2026-11-29T16:10:00+08:00',
         endedAt: '2026-11-29T18:25:00+08:00',
         amount: 105000,
@@ -152,6 +156,7 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
   const [loading, setLoading] = useState(token !== 'demo');
   const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [qrFailed, setQrFailed] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const feedbackTimerRef = useRef<number | null>(null);
 
@@ -369,6 +374,12 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
                   <span className="font-semibold text-[#1E130D]">{receipt.dineInTable}</span>
                 </div>
               )}
+              {receipt.cashierName && (
+                <div className="flex justify-between">
+                  <span>Kasir</span>
+                  <span className="font-semibold text-[#1E130D]">{receipt.cashierName}</span>
+                </div>
+              )}
             </div>
 
             {/* Line Items + Billiard Sessions */}
@@ -376,7 +387,9 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
               {receipt.sessions.map((s) => (
                 <div key={s.id} className="space-y-1">
                   <div className="flex justify-between font-semibold text-[#1E130D]">
-                    <span>Sesi Meja Biliar</span>
+                    <span>
+                      Sesi Meja Biliar{s.tableCode ? ` (${s.tableCode})` : ''}
+                    </span>
                     <span>{formatRp(s.amount)}</span>
                   </div>
                   {Array.isArray(s.rateBreakdown) &&
@@ -467,14 +480,30 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
 
             {/* QR Footer */}
             <footer className="pt-4 text-center space-y-2">
-              <div className="w-16 h-16 mx-auto rounded-xl bg-[#1E130D] text-[#FBF7F1] grid place-items-center">
-                <QrCode className="w-10 h-10" aria-hidden="true" />
-              </div>
+              {(() => {
+                const origin =
+                  typeof window !== 'undefined' ? window.location.origin : 'https://coffeecue.id';
+                const receiptUrl = `${origin}/r/${encodeURIComponent(receipt.receiptToken)}`;
+                return qrFailed ? (
+                  <div className="w-24 h-24 mx-auto rounded-xl bg-[#1E130D] text-[#FBF7F1] grid place-items-center">
+                    <QrCode className="w-12 h-12" aria-hidden="true" />
+                  </div>
+                ) : (
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=128x128&data=${encodeURIComponent(receiptUrl)}`}
+                    alt={`QR Struk Digital ${receipt.receiptToken}`}
+                    width={104}
+                    height={104}
+                    onError={() => setQrFailed(true)}
+                    className="w-[104px] h-[104px] mx-auto rounded-xl bg-white p-1.5 border border-[#594336]/20"
+                  />
+                );
+              })()}
               <div className="font-mono text-[10px] text-[#594336]">
                 /r/{receipt.receiptToken}
               </div>
               <p className="text-[11px] text-[#594336]">
-                Terima kasih telah berkunjung ke Coffee &amp; Cue Makassar.
+                Terima kasih telah berkunjung ke {data.store.name}.
               </p>
             </footer>
           </motion.article>
