@@ -537,7 +537,11 @@ export function K6Payment({
                 type="button"
                 whileTap={{ scale: 0.97 }}
                 onClick={() => setInputDigits(String(remainingDue))}
-                className="col-span-8 min-h-[42px] px-4 rounded-2xl bg-caramel-400/18 hover:bg-caramel-400/25 border border-caramel-400/40 text-xs font-bold text-caramel-400 transition-colors cursor-pointer tabular-nums"
+                className={`col-span-8 min-h-[42px] px-4 rounded-2xl text-xs font-bold transition-colors cursor-pointer tabular-nums ${subSurface} ${
+                  isDark
+                    ? 'text-[#F5ECE2] hover:bg-white/10 hover:border-caramel-400/45'
+                    : 'text-[#1E130D] hover:bg-[#1A100A]/6 hover:border-caramel-600/45'
+                }`}
               >
                 Uang Pas ({formatRp(remainingDue)})
               </motion.button>
