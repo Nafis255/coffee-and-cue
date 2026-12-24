@@ -661,7 +661,7 @@ export function createApp(options: CreateAppOptions) {
     });
   });
 
-  registerAdminStockRoutes(app, { db, requireAdminAuth, getNow });
+  registerAdminStockRoutes(app, { db, requireAdminAuth, getNow, realtimeBus });
   registerTablesRatesRoutes(app, { db, realtimeBus, requireAdminAuth, getNow });
   registerReportsRoutes(app, { db, realtimeBus, requireAdminAuth, getNow });
 

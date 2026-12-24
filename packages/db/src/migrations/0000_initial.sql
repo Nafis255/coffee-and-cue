@@ -49,6 +49,7 @@ CREATE TABLE menu_items (
   name TEXT NOT NULL,
   price INTEGER NOT NULL CHECK (price >= 0),
   tax_category tax_category NOT NULL DEFAULT 'fnb',
+  image_url TEXT,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   version INTEGER NOT NULL DEFAULT 1,
   deleted_at TIMESTAMPTZ,

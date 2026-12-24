@@ -186,7 +186,22 @@ export function App() {
     const timer = window.setInterval(() => {
       void runSync();
     }, 15_000);
-    return () => window.clearInterval(timer);
+
+    // Instant realtime sync (< 1s) when Admin updates menu, rates, tables, users, or settings
+    let es: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      es = new EventSource('/api/v1/events');
+      const onRealtimeChange = () => {
+        void runSync();
+      };
+      es.addEventListener('master.changed', onRealtimeChange);
+      es.addEventListener('table.updated', onRealtimeChange);
+    }
+
+    return () => {
+      window.clearInterval(timer);
+      es?.close();
+    };
   }, [ready, isEffectivelyOffline, deviceToken, runSync]);
 
   const handleLogin = async (user: LocalUser) => {

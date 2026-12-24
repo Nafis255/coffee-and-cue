@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300" role="img" aria-label="Ilustrasi Makanan Coffee &amp; Cue">
+  <defs>
+    <radialGradient id="latteBgFood" cx="50%" cy="42%" r="72%">
+      <stop offset="0%" stop-color="#FBF3E7" />
+      <stop offset="58%" stop-color="#EED8BA" />
+      <stop offset="100%" stop-color="#D5B185" />
+    </radialGradient>
+    <linearGradient id="clocheGrad" x1="15%" y1="10%" x2="85%" y2="95%">
+      <stop offset="0%" stop-color="#533423" />
+      <stop offset="52%" stop-color="#311D13" />
+      <stop offset="100%" stop-color="#1E110A" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F0C690" />
+      <stop offset="55%" stop-color="#CC8A4B" />
+      <stop offset="100%" stop-color="#9A5C25" />
+    </linearGradient>
+    <filter id="softShadowFood" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#3A1F0E" flood-opacity="0.22" />
+    </filter>
+  </defs>
+
+  <!-- Warm bright parchment latte background -->
+  <rect width="400" height="300" fill="url(#latteBgFood)" />
+
+  <!-- Decorative subtle bistro halo & border -->
+  <circle cx="200" cy="150" r="106" fill="#FFF9F0" fill-opacity="0.52" />
+  <circle cx="200" cy="150" r="96" fill="none" stroke="#B77B43" stroke-opacity="0.32" stroke-width="1.5" stroke-dasharray="5 6" />
+  <rect x="16" y="16" width="368" height="268" rx="18" fill="none" stroke="#8C572A" stroke-opacity="0.22" stroke-width="1.5" />
+
+  <!-- Ground shadow -->
+  <ellipse cx="200" cy="214" rx="88" ry="12" fill="#4B2B17" fill-opacity="0.2" />
+
+  <!-- Main layered bistro cloche & serving platter -->
+  <g filter="url(#softShadowFood)">
+    <!-- Top golden handle knob -->
+    <rect x="195" y="102" width="10" height="10" rx="3" fill="url(#goldGrad)" />
+    <circle cx="200" cy="96" r="10" fill="url(#goldGrad)" />
+    <circle cx="197" cy="93" r="3" fill="#FFF7EB" opacity="0.7" />
+
+    <!-- Cloche dome body -->
+    <path d="M126 186 C126 140, 159 108, 200 108 C241 108, 274 140, 274 186 Z" fill="url(#clocheGrad)" />
+
+    <!-- Dome inner glossy highlight -->
+    <path d="M146 172 C150 144, 168 124, 192 120" fill="none" stroke="#F8E7D1" stroke-width="6" stroke-linecap="round" opacity="0.24" />
+    <path d="M140 179 C141 174, 143 169, 145 165" fill="none" stroke="#F8E7D1" stroke-width="4" stroke-linecap="round" opacity="0.18" />
+
+    <!-- Decorative gold rim at bottom of dome -->
+    <rect x="122" y="180" width="156" height="9" rx="4.5" fill="url(#goldGrad)" />
+
+    <!-- Serving platter tray -->
+    <path d="M108 192 H292 C292 203, 276 210, 256 210 H144 C124 210, 108 203, 108 192 Z" fill="#F8E7D1" stroke="#B77B43" stroke-width="2" />
+    <path d="M132 202 H268" stroke="#D5A674" stroke-width="3" stroke-linecap="round" opacity="0.7" />
+  </g>
+</svg>

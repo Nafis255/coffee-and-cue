@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300" role="img" aria-label="Ilustrasi Minuman Coffee &amp; Cue">
+  <defs>
+    <radialGradient id="latteBgDrink" cx="50%" cy="42%" r="72%">
+      <stop offset="0%" stop-color="#FBF3E7" />
+      <stop offset="58%" stop-color="#EED8BA" />
+      <stop offset="100%" stop-color="#D5B185" />
+    </radialGradient>
+    <linearGradient id="cupGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4A2E1F" />
+      <stop offset="55%" stop-color="#2E1B11" />
+      <stop offset="100%" stop-color="#1E110A" />
+    </linearGradient>
+    <linearGradient id="cremaGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E8B87E" />
+      <stop offset="50%" stop-color="#C98646" />
+      <stop offset="100%" stop-color="#9A5D27" />
+    </linearGradient>
+    <linearGradient id="saucerGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D99B5E" />
+      <stop offset="100%" stop-color="#A86832" />
+    </linearGradient>
+    <filter id="softShadowDrink" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#3A1F0E" flood-opacity="0.22" />
+    </filter>
+  </defs>
+
+  <!-- Warm bright parchment latte background -->
+  <rect width="400" height="300" fill="url(#latteBgDrink)" />
+
+  <!-- Decorative subtle cafe sunburst & arches -->
+  <circle cx="200" cy="148" r="106" fill="#FFF9F0" fill-opacity="0.52" />
+  <circle cx="200" cy="148" r="96" fill="none" stroke="#B77B43" stroke-opacity="0.32" stroke-width="1.5" stroke-dasharray="5 6" />
+  <rect x="16" y="16" width="368" height="268" rx="18" fill="none" stroke="#8C572A" stroke-opacity="0.22" stroke-width="1.5" />
+
+  <!-- Ground shadow -->
+  <ellipse cx="196" cy="218" rx="74" ry="12" fill="#4B2B17" fill-opacity="0.2" />
+
+  <!-- Main layered coffee cup illustration -->
+  <g filter="url(#softShadowDrink)">
+    <!-- Rising warm steam curls -->
+    <g fill="none" stroke="#B77338" stroke-width="4" stroke-linecap="round">
+      <path d="M172 106 C165 92, 180 82, 174 66" opacity="0.65" />
+      <path d="M196 98 C189 82, 206 72, 199 54" opacity="0.9" />
+      <path d="M220 106 C214 92, 228 82, 222 66" opacity="0.65" />
+    </g>
+
+    <!-- Saucer -->
+    <ellipse cx="196" cy="206" rx="72" ry="14" fill="url(#saucerGrad)" />
+    <ellipse cx="196" cy="203" rx="64" ry="10" fill="#F6E3C8" />
+    <ellipse cx="196" cy="203" rx="44" ry="6" fill="#DEC09A" />
+
+    <!-- Cup handle -->
+    <path d="M242 132 H256 C272 132, 282 142, 282 156 C282 170, 272 180, 256 180 H238" fill="none" stroke="#2F1C12" stroke-width="11" stroke-linecap="round" />
+    <path d="M242 132 H256 C270 132, 279 141, 279 156 C279 170, 270 180, 256 180 H238" fill="none" stroke="#D99F66" stroke-width="3" stroke-linecap="round" opacity="0.55" />
+
+    <!-- Cup body -->
+    <path d="M144 120 H248 V162 C248 188, 225 204, 196 204 C167 204, 144 188, 144 162 Z" fill="url(#cupGrad)" />
+
+    <!-- Gold decorative band on cup -->
+    <path d="M145 144 H247 V156 H145 Z" fill="url(#cremaGrad)" opacity="0.92" />
+    <path d="M145 144 H247" stroke="#FBE9D2" stroke-width="1.2" opacity="0.6" />
+
+    <!-- Soft vertical highlight on cup -->
+    <path d="M158 128 V164 C158 178, 166 189, 178 195" fill="none" stroke="#F8E7D1" stroke-width="4" stroke-linecap="round" opacity="0.22" />
+
+    <!-- Top rim & crema surface -->
+    <ellipse cx="196" cy="120" rx="52" ry="12" fill="#F8E9D6" />
+    <ellipse cx="196" cy="120" rx="45" ry="9" fill="url(#cremaGrad)" />
+  </g>
+</svg>

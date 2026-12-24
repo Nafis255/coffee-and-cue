@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChefHat, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ChefHat, ImagePlus, Pencil, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { api, formatRp, type ApiMenuItem } from '../lib/api.js';
 
 interface A3MenuManagerProps {
@@ -15,6 +15,47 @@ const TAX_LABELS: Record<'fnb' | 'hiburan' | 'hiburan_khusus', string> = {
   hiburan_khusus: 'PBJT Hiburan Khusus',
 };
 
+function resolveFallbackMenuImage(category: string): string {
+  const c = category.toLowerCase();
+  if (
+    c.includes('makan') ||
+    c.includes('cemil') ||
+    c.includes('snack') ||
+    c.includes('food') ||
+    c.includes('platter') ||
+    c.includes('toast') ||
+    c.includes('dessert') ||
+    c.includes('pastry')
+  ) {
+    return '/images/v2/fallback-food.svg';
+  }
+  return '/images/v2/fallback-drink.svg';
+}
+
+async function compressImageToDataUrl(file: File, maxDim = 480): Promise<string> {
+  const bitmapUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Gagal membaca file gambar'));
+      el.src = bitmapUrl;
+    });
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas tidak tersedia');
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } finally {
+    URL.revokeObjectURL(bitmapUrl);
+  }
+}
+
 export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerProps) {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('Semua');
@@ -24,6 +65,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
   const [customCategory, setCustomCategory] = useState('');
   const [priceText, setPriceText] = useState('32000');
   const [taxCategory, setTaxCategory] = useState<'fnb' | 'hiburan' | 'hiburan_khusus'>('fnb');
+  const [imageUrl, setImageUrl] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Edit state
@@ -33,6 +75,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
   const [editCustomCategory, setEditCustomCategory] = useState('');
   const [editPriceText, setEditPriceText] = useState('');
   const [editTaxCategory, setEditTaxCategory] = useState<'fnb' | 'hiburan' | 'hiburan_khusus'>('fnb');
+  const [editImageUrl, setEditImageUrl] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -77,10 +120,12 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
         category: resolvedCategory,
         price,
         taxCategory,
+        imageUrl: imageUrl.trim() || null,
         active: true,
       });
       setName('');
       setCustomCategory('');
+      setImageUrl('');
       if (category === '__custom__') setCategory(resolvedCategory);
       setShowAdd(false);
       await onRefresh();
@@ -98,7 +143,22 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
     setEditCustomCategory('');
     setEditPriceText(String(item.price));
     setEditTaxCategory(item.taxCategory);
+    setEditImageUrl(item.imageUrl ?? '');
     setErrorMsg(null);
+  };
+
+  const handleImageFileChange = async (
+    file: File | undefined,
+    setter: (val: string) => void
+  ) => {
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setter(dataUrl);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memproses gambar');
+    }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -116,6 +176,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
         category: resolvedCategory,
         price,
         taxCategory: editTaxCategory,
+        imageUrl: editImageUrl.trim() || null,
       });
       setEditingId(null);
       await onRefresh();
@@ -284,6 +345,45 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               Simpan
             </button>
           </div>
+          <div className="sm:col-span-6 pt-2 border-t border-[#2a1d15]/10 flex flex-wrap items-center gap-3">
+            <img
+              src={imageUrl.trim() || resolveFallbackMenuImage(category === '__custom__' ? customCategory : category)}
+              alt="Pratinjau menu baru"
+              className="w-12 h-12 rounded-xl object-cover border border-[#2a1d15]/15 shrink-0"
+            />
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+                Foto Menu (Opsional, kosong = fallback studio otomatis)
+              </label>
+              <input
+                type="text"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder="Tempel URL gambar atau klik Unggah Foto..."
+                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 rounded-xl bg-[#2a1d15]/8 hover:bg-[#2a1d15]/15 text-[#2a1d15] px-3.5 py-2 text-xs font-semibold cursor-pointer self-end">
+              <ImagePlus className="w-3.5 h-3.5" />
+              <span>Unggah Foto</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleImageFileChange(e.target.files?.[0], setImageUrl)}
+              />
+            </label>
+            {imageUrl && (
+              <button
+                type="button"
+                onClick={() => setImageUrl('')}
+                className="inline-flex items-center gap-1 rounded-xl bg-rose-600/12 text-rose-800 px-3 py-2 text-xs font-semibold cursor-pointer self-end"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Hapus Foto</span>
+              </button>
+            )}
+          </div>
         </form>
       )}
 
@@ -378,6 +478,45 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               {savingEdit ? 'Menyimpan...' : 'Perbarui'}
             </button>
           </div>
+          <div className="sm:col-span-6 pt-2 border-t border-[#2a1d15]/10 flex flex-wrap items-center gap-3">
+            <img
+              src={editImageUrl.trim() || resolveFallbackMenuImage(editCategory === '__custom__' ? editCustomCategory : editCategory)}
+              alt="Pratinjau ubah foto menu"
+              className="w-12 h-12 rounded-xl object-cover border border-[#2a1d15]/15 shrink-0"
+            />
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+                Foto Menu (Opsional)
+              </label>
+              <input
+                type="text"
+                value={editImageUrl}
+                onChange={(e) => setEditImageUrl(e.target.value)}
+                placeholder="Tempel URL gambar atau klik Unggah Foto..."
+                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 rounded-xl bg-[#2a1d15]/8 hover:bg-[#2a1d15]/15 text-[#2a1d15] px-3.5 py-2 text-xs font-semibold cursor-pointer self-end">
+              <ImagePlus className="w-3.5 h-3.5" />
+              <span>Unggah Foto</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleImageFileChange(e.target.files?.[0], setEditImageUrl)}
+              />
+            </label>
+            {editImageUrl && (
+              <button
+                type="button"
+                onClick={() => setEditImageUrl('')}
+                className="inline-flex items-center gap-1 rounded-xl bg-rose-600/12 text-rose-800 px-3 py-2 text-xs font-semibold cursor-pointer self-end"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Hapus Foto</span>
+              </button>
+            )}
+          </div>
         </form>
       )}
 
@@ -446,9 +585,22 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               {filtered.map((m) => (
                 <tr key={m.id} className="hover:bg-white/50">
                   <td className="px-5 py-3.5 font-semibold text-[#2a1d15]">
-                    <div>{m.name}</div>
-                    <div className="text-[10px] font-normal text-[#8a786b]">
-                      {TAX_LABELS[m.taxCategory]}
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={m.imageUrl || resolveFallbackMenuImage(m.category)}
+                        alt={m.name}
+                        className="w-9 h-9 rounded-lg object-cover border border-[#2a1d15]/12 shrink-0"
+                        onError={(e) => {
+                          const fb = resolveFallbackMenuImage(m.category);
+                          if (!e.currentTarget.src.endsWith(fb)) e.currentTarget.src = fb;
+                        }}
+                      />
+                      <div>
+                        <div>{m.name}</div>
+                        <div className="text-[10px] font-normal text-[#8a786b]">
+                          {TAX_LABELS[m.taxCategory]}
+                        </div>
+                      </div>
                     </div>
                   </td>
                   <td className="px-5 py-3.5 text-[#594336]">{m.category}</td>

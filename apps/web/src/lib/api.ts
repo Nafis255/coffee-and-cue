@@ -19,6 +19,7 @@ export interface ApiMenuItem {
   name: string;
   price: number;
   taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+  imageUrl?: string | null;
   active: boolean;
   version: number;
   hpp: number;
@@ -371,6 +372,7 @@ export const api = {
     name: string;
     price: number;
     taxCategory?: 'fnb' | 'hiburan' | 'hiburan_khusus';
+    imageUrl?: string | null;
     active?: boolean;
   }) =>
     apiFetch<{ menuItem: ApiMenuItem }>('/api/v1/menu-items', {
@@ -384,6 +386,7 @@ export const api = {
       name: string;
       price: number;
       taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+      imageUrl: string | null;
       active: boolean;
     }>
   ) =>

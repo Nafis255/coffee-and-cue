@@ -81,6 +81,7 @@ export async function connectPostgresDatabase(
         await client.query(
           `ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS planned_minutes INTEGER CHECK (planned_minutes IS NULL OR planned_minutes > 0)`
         );
+        await client.query(`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT`);
       }
     }
   } finally {

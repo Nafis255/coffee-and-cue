@@ -70,6 +70,7 @@ export const menuItems = pgTable(
     name: text('name').notNull(),
     price: integer('price').notNull(),
     taxCategory: taxCategoryEnum('tax_category').notNull().default('fnb'),
+    imageUrl: text('image_url'),
     active: boolean('active').notNull().default(true),
     version: integer('version').notNull().default(1),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),

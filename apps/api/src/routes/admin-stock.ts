@@ -23,11 +23,13 @@ import {
 import { ApiError } from '../errors.js';
 import { hashToken } from '../crypto.js';
 import { nextMasterVersion, type AppDb } from '../sync-engine.js';
+import type { RealtimeEventBus } from '../realtime.js';
 
 export interface AdminRoutesDeps {
   db: AppDb;
   requireAdminAuth: (authHeader: string | undefined) => Promise<typeof users.$inferSelect>;
   getNow: () => Date;
+  realtimeBus?: RealtimeEventBus;
 }
 
 const createMenuSchema = z.object({
@@ -35,6 +37,7 @@ const createMenuSchema = z.object({
   name: z.string().trim().min(1).max(120),
   price: z.number().int().min(0),
   taxCategory: z.enum(['fnb', 'hiburan', 'hiburan_khusus']).default('fnb'),
+  imageUrl: z.string().trim().max(500_000).nullable().optional(),
   active: z.boolean().default(true),
 });
 
@@ -141,7 +144,10 @@ async function getIngredientBalance(db: AppDb, ingredientId: string): Promise<nu
 }
 
 export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void {
-  const { db, requireAdminAuth, getNow } = deps;
+  const { db, requireAdminAuth, getNow, realtimeBus } = deps;
+  const emitMasterChanged = (entity: string, entityId: string) => {
+    realtimeBus?.publish('master.changed', { entity, entityId });
+  };
 
   async function requirePermission(authHeader: string | undefined, perm: PermissionAction) {
     const actor = await requireAdminAuth(authHeader);
@@ -207,6 +213,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         name: body.name,
         price: body.price,
         taxCategory: body.taxCategory,
+        imageUrl: body.imageUrl || null,
         active: body.active,
         version,
       })
@@ -218,9 +225,10 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       action: 'menu.create',
       entity: 'menu_item',
       entityId: id,
-      payload: body,
+      payload: { ...body, imageUrl: body.imageUrl ? '[image]' : null },
       createdAt: getNow(),
     });
+    emitMasterChanged('menu_item', id);
 
     return c.json({ menuItem: { ...created, hpp: 0, marginPercent: 100 } }, 201);
   });
@@ -242,7 +250,11 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     const version = await nextMasterVersion(db);
     const [updated] = await db
       .update(menuItems)
-      .set({ ...fields, version })
+      .set({
+        ...fields,
+        ...(fields.imageUrl !== undefined ? { imageUrl: fields.imageUrl || null } : {}),
+        version,
+      })
       .where(eq(menuItems.id, id))
       .returning();
 
@@ -252,9 +264,10 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       action: 'menu.update',
       entity: 'menu_item',
       entityId: id,
-      payload: body,
+      payload: { ...body, ...(body.imageUrl !== undefined ? { imageUrl: body.imageUrl ? '[image]' : null } : {}) },
       createdAt: getNow(),
     });
+    emitMasterChanged('menu_item', id);
 
     return c.json({ menuItem: updated });
   });
@@ -283,6 +296,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       payload: { name: existing.name },
       createdAt: now,
     });
+    emitMasterChanged('menu_item', id);
 
     return c.json({ id, deletedAt: now.toISOString() });
   });
@@ -311,6 +325,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       payload: { name: existing.name },
       createdAt: getNow(),
     });
+    emitMasterChanged('menu_item', id);
 
     return c.json({ menuItem: restored });
   });
@@ -831,6 +846,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       payload: { name: body.name, role: body.role },
       createdAt: getNow(),
     });
+    emitMasterChanged('user', id);
 
     return c.json({ user: created }, 201);
   });
@@ -894,6 +910,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         deactivatedAt: users.deactivatedAt,
         version: users.version,
       });
+    emitMasterChanged('user', id);
 
     return c.json({ user: updated });
   });
@@ -934,6 +951,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       payload: { key: body.key, value: body.value },
       createdAt: getNow(),
     });
+    emitMasterChanged('settings', body.key);
 
     return c.json({ key: body.key, value: body.value, version });
   });

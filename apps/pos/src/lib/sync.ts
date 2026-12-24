@@ -274,6 +274,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
             name: string;
             price: number;
             taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+            imageUrl?: string | null;
             active: boolean;
             deletedAt?: string | null;
           }>;
@@ -315,15 +316,23 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
         totalUpdatedMenus += data.changes.menuItems.length;
         const existingById = new Map((await posDb.menuItems.toArray()).map((m) => [m.id, m]));
         await posDb.menuItems.bulkPut(
-          data.changes.menuItems.map((m) => ({
-            id: m.id,
-            category: m.category,
-            name: m.name,
-            price: m.price,
-            taxCategory: m.taxCategory,
-            active: m.deletedAt ? false : m.active,
-            image: existingById.get(m.id)?.image,
-          }))
+          data.changes.menuItems.map((m) => {
+            const prevImg = existingById.get(m.id)?.image;
+            const resolvedImg = m.imageUrl
+              ? m.imageUrl
+              : prevImg && prevImg.startsWith('/images/')
+                ? prevImg
+                : undefined;
+            return {
+              id: m.id,
+              category: m.category,
+              name: m.name,
+              price: m.price,
+              taxCategory: m.taxCategory,
+              active: m.deletedAt ? false : m.active,
+              image: resolvedImg,
+            };
+          })
         );
       }
       if (data.changes.playTables && data.changes.playTables.length > 0) {

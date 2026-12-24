@@ -48,6 +48,23 @@ const TAX_LABELS: Record<string, string> = {
   hiburan_khusus: 'PBJT Hiburan Khusus',
 };
 
+function resolveFallbackMenuImage(category: string): string {
+  const c = category.toLowerCase();
+  if (
+    c.includes('makan') ||
+    c.includes('cemil') ||
+    c.includes('snack') ||
+    c.includes('food') ||
+    c.includes('platter') ||
+    c.includes('toast') ||
+    c.includes('dessert') ||
+    c.includes('pastry')
+  ) {
+    return '/images/v2/fallback-food.svg';
+  }
+  return '/images/v2/fallback-drink.svg';
+}
+
 export function K3PosHome({
   menus,
   users,
@@ -378,12 +395,18 @@ export function K3PosHome({
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden bg-surface-elevated">
                     <img
-                      src={posAsset(item.image ?? '/images/v2/hero-iced-palm-latte.jpg')}
+                      src={posAsset(item.image || resolveFallbackMenuImage(item.category))}
                       alt={item.name}
                       width={320}
                       height={240}
                       loading={idx >= 4 ? 'lazy' : undefined}
                       decoding="async"
+                      onError={(e) => {
+                        const fallback = posAsset(resolveFallbackMenuImage(item.category));
+                        if (e.currentTarget.src !== fallback) {
+                          e.currentTarget.src = fallback;
+                        }
+                      }}
                       className="w-full h-full object-cover object-[center_26%] group-hover:scale-[1.03] transition-transform duration-300"
                     />
                     {inCartQty > 0 && (
