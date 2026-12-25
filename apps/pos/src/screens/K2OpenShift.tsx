@@ -51,7 +51,7 @@ export function K2OpenShift({
         <div className="flex items-center justify-between mb-6">
           <div className="inline-flex items-center gap-2 rounded-full bg-[#D9A66C]/15 px-3 py-1 text-xs font-semibold text-[#D9A66C]">
             <Banknote className="h-3.5 w-3.5" />
-            <span>K2 · Buka Shift Kasir</span>
+            <span>Buka Shift Kasir</span>
           </div>
           <button
             type="button"
@@ -70,7 +70,7 @@ export function K2OpenShift({
 
         {(carryOverOrdersCount > 0 || carryOverTablesCount > 0) && (
           <div className="mt-4 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-4 py-3 text-xs">
-            <strong className="text-[#D9A66C]">Serah Terima Shift (POS-10):</strong> Terdapat{' '}
+            <strong className="text-[#D9A66C]">Serah Terima Shift:</strong> Terdapat{' '}
             <strong>{carryOverOrdersCount} pesanan terbuka</strong>
             {carryOverTablesCount > 0 ? (
               <>

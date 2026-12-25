@@ -239,7 +239,7 @@ export function A8TablesRates() {
       <section className="admin-hero p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            A8 · Master Meja Biliar &amp; Paket Tarif Anti-Tumpang-Tindih
+            Meja Biliar &amp; Paket Tarif Jam Main
           </div>
           <h1 className="mt-1 text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
             Konfigurasi meja &amp;{' '}

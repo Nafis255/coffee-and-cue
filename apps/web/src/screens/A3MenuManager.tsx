@@ -237,7 +237,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
       <section className="admin-hero relative overflow-hidden p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            A3 · Katalog Menu &amp; Sinkronisasi Master
+            Katalog Menu &amp; Harga Jual
           </div>
           <h1 className="text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
             Kelola daftar{' '}
@@ -245,7 +245,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
             &amp; harga jual
           </h1>
           <p className="text-xs text-[#faecdc]/65">
-            Setiap perubahan otomatis menaikkan versi master untuk ditarik oleh perangkat POS kasir.
+            Setiap perubahan menu langsung terbarui otomatis di layar kasir.
           </p>
         </div>
 
@@ -353,7 +353,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
             />
             <div className="flex-1 min-w-[200px]">
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
-                Foto Menu (Opsional, kosong = fallback studio otomatis)
+                Foto Menu (Opsional, bila kosong memakai gambar bawaan)
               </label>
               <input
                 type="text"

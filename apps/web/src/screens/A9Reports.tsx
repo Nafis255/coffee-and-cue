@@ -183,7 +183,7 @@ export const A9Reports: React.FC = () => {
       <div className="admin-hero p-5 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            A9 · Laporan &amp; Ekspor (Hari Operasional 06.00 WITA)
+            Laporan &amp; Ekspor (Hari Operasional 06.00 WITA)
           </div>
           <h1 className="font-display text-3xl font-semibold text-[#fbf1e6] mt-0.5">
             Analitik Penjualan, Meja &amp; Pajak PBJT

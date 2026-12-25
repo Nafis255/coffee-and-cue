@@ -350,7 +350,7 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
                   {receipt.status === 'paid'
                     ? 'Lunas · Terverifikasi Server'
                     : receipt.status === 'void'
-                      ? 'Dibatalkan (Void)'
+                      ? 'Dibatalkan'
                       : 'Pesanan Terbuka'}
                 </span>
               </div>

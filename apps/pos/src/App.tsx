@@ -149,16 +149,22 @@ export function App() {
     await pullMasterData();
     await refreshState();
     setClockWarning(res.clockWarning?.message ?? null);
+    const currentOutbox = await posDb.outbox.toArray();
+    const rejectedCount = currentOutbox.filter((m) => m.status === 'rejected').length;
     if (res.error) {
       setLastSyncMessage(res.error);
     } else if (res.offline) {
-      setLastSyncMessage('Mode Offline aktif. Seluruh mutasi tersimpan aman di IndexedDB.');
+      setLastSyncMessage('Sedang Offline. Seluruh transaksi tersimpan aman di perangkat ini.');
     } else if (res.pushed > 0) {
       setLastSyncMessage(
-        `Sinkronisasi selesai: ${res.applied} berhasil, ${res.rejected} ditolak.`
+        `Sinkronisasi selesai: ${res.applied} berhasil terkirim${res.rejected > 0 ? `, ${res.rejected} gagal dan perlu diperiksa` : ''}.`
+      );
+    } else if (rejectedCount > 0) {
+      setLastSyncMessage(
+        `Tidak ada antrean baru yang menunggu kirim. Masih ada ${rejectedCount} aktivitas gagal yang perlu diperiksa atau dibersihkan.`
       );
     } else {
-      setLastSyncMessage('Semua data sudah sinkron.');
+      setLastSyncMessage('Semua data sudah terbaru dan tersinkron.');
     }
   }, [refreshState]);
 
@@ -916,6 +922,14 @@ export function App() {
     await runSync();
   };
 
+  const handleClearRejected = async () => {
+    const rejectedIds = outbox.filter((m) => m.status === 'rejected').map((m) => m.mutationId);
+    if (rejectedIds.length === 0) return;
+    await posDb.outbox.bulkDelete(rejectedIds);
+    setLastSyncMessage(`${rejectedIds.length} catatan gagal telah dibersihkan dari daftar.`);
+    await refreshState();
+  };
+
   if (!ready) {
     return (
       <div className="min-h-screen bg-[#120C09] text-[#F5EFE6] flex items-center justify-center text-sm">
@@ -1085,6 +1099,7 @@ export function App() {
             onSaveDeviceToken={handleSaveDeviceToken}
             onSyncNow={runSync}
             onRetryMutation={handleRetryMutation}
+            onClearRejected={handleClearRejected}
             onForceDiscardDevice={handleForceDiscardDevice}
           />
         )}

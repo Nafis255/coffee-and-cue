@@ -112,7 +112,7 @@ export async function flushOutbox(): Promise<SyncRunSummary> {
       applied: 0,
       rejected: 0,
       offline: false,
-      error: 'Perangkat belum dipasangkan (token perangkat kosong). Transaksi tetap aman di IndexedDB.',
+      error: 'Perangkat belum dihubungkan ke server (kode perangkat kosong). Transaksi tetap aman tersimpan di perangkat ini.',
     };
   }
 

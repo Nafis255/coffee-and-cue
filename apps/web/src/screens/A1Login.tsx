@@ -106,7 +106,7 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
               className="h-11 w-auto object-contain mb-5"
             />
             <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-              A1 · Panel Pengelola
+              Panel Pengelola
             </div>
             <h1 className="mt-2 text-3xl font-medium leading-tight text-[#fbf1e6]">
               Kendali penuh{' '}
@@ -116,7 +116,7 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
               outlet Anda
             </h1>
             <p className="mt-3 text-xs text-[#faecdc]/70 leading-relaxed">
-              Masuk menggunakan email dan kata sandi (sesi aman 12 jam, cookie HttpOnly + HMAC) atau
+              Masuk menggunakan email dan kata sandi (sesi aman selama 12 jam) atau
               gunakan pintasan peran demo di bawah.
             </p>
           </div>

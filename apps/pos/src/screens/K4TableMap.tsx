@@ -262,8 +262,8 @@ export function K4TableMap({
       if (!payUpfront) {
         setNotice(
           plannedMinutes
-            ? `Sesi paket ${plannedMinutes} menit meja ${table.code} dimulai (timer mundur).`
-            : `Sesi Open Time meja ${table.code} dimulai (${isOffline ? 'offline' : 'tersinkron'}).`
+            ? `Sesi paket ${plannedMinutes} menit meja ${table.code} dimulai.`
+            : `Sesi Main Bebas meja ${table.code} dimulai.`
         );
       }
     } catch (err) {
@@ -344,11 +344,11 @@ export function K4TableMap({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-3xl font-semibold leading-none">
-            K4 · Denah Meja Biliar 9-Feet
+            Denah Meja Biliar 9-Feet
           </h1>
           <p className={`text-xs mt-1 ${subtleText}`}>
-            {runningCount} dari {tableViews.length} meja sedang bermain · Berjalan 100% offline-first
-            via /sync/push.
+            {runningCount} dari {tableViews.length} meja sedang bermain · Tetap bisa dipakai saat
+            internet mati
           </p>
         </div>
 
@@ -399,7 +399,7 @@ export function K4TableMap({
               className="rounded-full bg-[#D9A66C] text-[#1A100A] px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <CreditCard className="w-3.5 h-3.5" />
-              <span>Bayar Tagihan Meja (K6)</span>
+              <span>Bayar Tagihan Meja</span>
             </button>
           )}
         </div>
@@ -527,7 +527,7 @@ export function K4TableMap({
               <div className="flex items-start justify-between gap-2 pb-3 border-b border-border-subtle">
                 <div>
                   <div className="text-[11px] uppercase tracking-wider font-semibold text-caramel-400">
-                    K5 · Detail Meja
+                    Detail Meja
                   </div>
                   <h2 className="font-display text-3xl font-semibold mt-0.5">
                     Meja {selected.code}
@@ -553,8 +553,8 @@ export function K4TableMap({
                   <div className={`grid grid-cols-2 gap-1 p-1 rounded-full ${subCls}`}>
                     {(
                       [
-                        { id: 'countdown', label: 'Timer Mundur' },
-                        { id: 'open', label: 'Open Time' },
+                        { id: 'countdown', label: 'Paket Jam' },
+                        { id: 'open', label: 'Main Bebas' },
                       ] as const
                     ).map((m) => {
                       const active = startMode === m.id;
@@ -663,7 +663,7 @@ export function K4TableMap({
                           className={`w-full min-h-[44px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-2 border border-[#D9A66C]/45 text-[#D9A66C] hover:bg-[#D9A66C]/15 transition-colors disabled:opacity-40 cursor-pointer ${subCls}`}
                         >
                           <CreditCard className="w-4 h-4" />
-                          <span>Mulai &amp; Bayar di Awal (Prepaid)</span>
+                          <span>Mulai &amp; Bayar di Awal</span>
                         </motion.button>
                       </motion.div>
                     ) : (
@@ -676,9 +676,9 @@ export function K4TableMap({
                         className="space-y-4"
                       >
                         <div className={`rounded-2xl p-4 text-xs leading-relaxed ${subCls}`}>
-                          Mode Open Time (timer maju). Tarif dihitung otomatis per menit saat sesi
-                          diakhiri, dengan pembulatan {outletSettings.sessionRoundUpMinutes} menit
-                          dan durasi minimum {outletSettings.sessionMinimumMinutes} menit.
+                          Mode Main Bebas (waktu berjalan maju). Tarif dihitung otomatis per menit
+                          saat sesi diakhiri, dengan pembulatan {outletSettings.sessionRoundUpMinutes}{' '}
+                          menit dan durasi minimum {outletSettings.sessionMinimumMinutes} menit.
                         </div>
 
                         <motion.button
@@ -690,7 +690,7 @@ export function K4TableMap({
                         >
                           <Play className="w-4 h-4" />
                           <span>
-                            {busyAction ? 'Memulai...' : `Mulai Open Time ${selected.code}`}
+                            {busyAction ? 'Memulai...' : `Mulai Main Bebas ${selected.code}`}
                           </span>
                         </motion.button>
                       </motion.div>
@@ -706,8 +706,8 @@ export function K4TableMap({
                         <span className={subtleText}>Mode Sesi</span>
                         <span className="font-semibold">
                           {selected.runningSession.plannedMinutes
-                            ? `Timer Mundur · ${selected.runningSession.plannedMinutes} mnt`
-                            : 'Open Time (Timer Maju)'}
+                            ? `Paket ${selected.runningSession.plannedMinutes} menit`
+                            : 'Main Bebas'}
                         </span>
                       </div>
                       <div className="flex justify-between text-xs">
@@ -766,8 +766,8 @@ export function K4TableMap({
                     {/* Prepaid status OR Extend & Pay Upfront controls for Countdown mode */}
                     {selected.runningOrder.status === 'paid' ? (
                       <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2.5 text-xs text-emerald-200 leading-relaxed">
-                        <strong>Sudah Lunas (Prepaid).</strong> Biaya paket telah dibayar di awal.
-                        Akhiri sesi saat tamu selesai bermain untuk mengosongkan meja.
+                        <strong>Sudah Lunas di Awal.</strong> Biaya paket sudah dibayar. Akhiri
+                        sesi saat tamu selesai bermain untuk mengosongkan meja.
                       </div>
                     ) : (
                       selected.countdown && (
@@ -796,7 +796,7 @@ export function K4TableMap({
                             className={`w-full min-h-[40px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border border-[#D9A66C]/45 text-[#D9A66C] hover:bg-[#D9A66C]/15 cursor-pointer ${subCls}`}
                           >
                             <CreditCard className="w-3.5 h-3.5" />
-                            <span>Bayar di Awal Sekarang (K6)</span>
+                            <span>Bayar di Awal Sekarang</span>
                           </button>
                         </div>
                       )

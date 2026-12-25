@@ -16,7 +16,7 @@ interface A5IngredientsStockProps {
 const TYPE_LABELS: Record<ApiStockMovement['type'], string> = {
   purchase: 'Pembelian',
   sale: 'Penjualan',
-  void_return: 'Retur Void',
+  void_return: 'Pengembalian Batal',
   waste: 'Waste',
   adjustment: 'Opname',
 };
@@ -159,7 +159,7 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
       <section className="admin-hero p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            A5 · Bahan Baku &amp; Kartu Stok Real-Time
+            Bahan Baku &amp; Kartu Stok
           </div>
           <h1 className="text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
             Saldo bahan &amp;{' '}

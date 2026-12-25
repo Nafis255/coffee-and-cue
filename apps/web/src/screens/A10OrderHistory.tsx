@@ -17,7 +17,7 @@ import {
 const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
   paid: { label: 'Lunas', cls: 'bg-[#163B28]/12 text-[#163B28]' },
   open: { label: 'Terbuka', cls: 'bg-amber-500/15 text-amber-800' },
-  void: { label: 'Void', cls: 'bg-rose-600/15 text-rose-700' },
+  void: { label: 'Dibatalkan', cls: 'bg-rose-600/15 text-rose-700' },
 };
 
 const TYPE_LABELS: Record<string, string> = {
@@ -105,7 +105,7 @@ export const A10OrderHistory: React.FC = () => {
     if (!detail) return;
     const trimmed = voidReason.trim();
     if (!trimmed) {
-      setError('Alasan void wajib diisi sebelum membatalkan pesanan.');
+      setError('Alasan pembatalan wajib diisi sebelum membatalkan pesanan.');
       return;
     }
     if (!confirmVoidArmed) {
@@ -136,7 +136,7 @@ export const A10OrderHistory: React.FC = () => {
       <div className="admin-hero p-5 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            A10 · Riwayat Pesanan &amp; Void Berwenang
+            Riwayat Pesanan &amp; Pembatalan
           </div>
           <h1 className="font-display text-3xl font-semibold text-[#fbf1e6] mt-0.5">
             Daftar Transaksi, Struk &amp; Pembatalan
@@ -188,7 +188,7 @@ export const A10OrderHistory: React.FC = () => {
           <option value="">Semua Status</option>
           <option value="paid">Lunas</option>
           <option value="open">Terbuka</option>
-          <option value="void">Void</option>
+          <option value="void">Dibatalkan</option>
         </select>
         <select
           value={typeFilter}
@@ -282,7 +282,7 @@ export const A10OrderHistory: React.FC = () => {
             <div className="py-10 text-center text-xs text-[#8a786b]">Memuat detail pesanan...</div>
           ) : !detail ? (
             <div className="py-10 text-center text-xs text-[#8a786b]">
-              Pilih salah satu pesanan untuk melihat rincian struk &amp; aksi void.
+              Pilih salah satu pesanan untuk melihat rincian struk atau membatalkan pesanan.
             </div>
           ) : (
             <>
@@ -414,7 +414,7 @@ export const A10OrderHistory: React.FC = () => {
                 <div className="rounded-2xl bg-rose-600/10 border border-rose-600/20 p-3.5 text-xs text-rose-900 space-y-1">
                   <div className="font-semibold inline-flex items-center gap-1.5">
                     <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Pesanan Dibatalkan (Void)</span>
+                    <span>Pesanan Dibatalkan</span>
                   </div>
                   <div>Alasan: {detail.voidReason ?? '-'}</div>
                   <div className="text-[11px] text-rose-800/80">
@@ -425,12 +425,12 @@ export const A10OrderHistory: React.FC = () => {
               ) : (
                 <div className="pt-3 border-t border-[#2a1d15]/10 space-y-2.5">
                   <label className="block text-xs font-semibold text-[#2a1d15]">
-                    Batalkan Pesanan (Void Berwenang)
+                    Batalkan Pesanan
                     <input
                       type="text"
                       value={voidReason}
                       onChange={(e) => setVoidReason(e.target.value)}
-                      placeholder="Wajib isi alasan void (mis. salah input kasir)..."
+                      placeholder="Wajib isi alasan pembatalan (mis. salah input kasir)..."
                       className="mt-1.5 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-normal text-[#2a1d15]"
                     />
                   </label>
@@ -447,10 +447,10 @@ export const A10OrderHistory: React.FC = () => {
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>
                       {voiding
-                        ? 'Memproses Void...'
+                        ? 'Memproses Pembatalan...'
                         : confirmVoidArmed
-                          ? 'Klik Sekali Lagi untuk Konfirmasi Void'
-                          : 'Void Pesanan & Kembalikan Stok'}
+                          ? 'Klik Sekali Lagi untuk Konfirmasi Batal'
+                          : 'Batalkan Pesanan & Kembalikan Stok'}
                     </span>
                   </button>
                 </div>

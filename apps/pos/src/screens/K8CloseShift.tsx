@@ -91,7 +91,7 @@ export function K8CloseShift({
     e.preventDefault();
     if (requiresNote && !note.trim()) {
       setNoteError(
-        `Selisih kas melampaui ${formatRp(varianceNoteThreshold)}. Catatan penjelasan wajib diisi (PRD §8.4).`
+        `Selisih kas melampaui ${formatRp(varianceNoteThreshold)}. Catatan penjelasan wajib diisi.`
       );
       return;
     }
@@ -109,7 +109,7 @@ export function K8CloseShift({
       <div className="mb-5">
         <div className="inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C]/15 px-3 py-1 text-xs font-semibold text-[#D9A66C]">
           <Wallet className="h-3.5 w-3.5" />
-          <span>K8 · Tutup Shift &amp; Rekonsiliasi Kas</span>
+          <span>Tutup Shift &amp; Hitung Kas</span>
         </div>
         <h1 className="mt-2 font-display text-3xl font-semibold">Ringkasan Shift {ownerName}</h1>
         <p className="text-xs opacity-70 mt-1">
@@ -135,9 +135,9 @@ export function K8CloseShift({
           <AlertTriangle className="h-5 w-5 shrink-0 text-[#D9A66C]" />
           <span>
             Masih ada <strong>{openCount} pesanan terbuka</strong>
-            {runningTableCount > 0 ? ` (${runningTableCount} meja biliar berjalan)` : ''}. Sesuai
-            kebijakan serah-terima shift (ADR-10), Anda tetap dapat menutup shift ini dan seluruh
-            pesanan terbuka akan diteruskan ke kasir shift berikutnya.
+            {runningTableCount > 0 ? ` (${runningTableCount} meja biliar berjalan)` : ''}. Anda tetap
+            dapat menutup shift ini dan seluruh pesanan terbuka akan diteruskan ke kasir shift
+            berikutnya.
           </span>
         </div>
       )}
@@ -148,9 +148,9 @@ export function K8CloseShift({
           <h2 className="font-display text-2xl font-semibold">Rekap Sistem</h2>
           <div className="space-y-2 text-xs pt-2 border-t border-white/10">
             <div className="flex justify-between">
-              <span className="opacity-70">Transaksi Lunas / Void</span>
+              <span className="opacity-70">Transaksi Lunas / Dibatalkan</span>
               <span className="tabular-nums font-semibold">
-                {summary.paidCount} lunas · {summary.voidCount} void
+                {summary.paidCount} lunas · {summary.voidCount} batal
               </span>
             </div>
             <div className="flex justify-between">

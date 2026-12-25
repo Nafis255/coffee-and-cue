@@ -6,9 +6,47 @@ import {
   KeyRound,
   RefreshCw,
   RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import type { LocalUser, OutboxMutation } from '../lib/db.js';
 import { ManagerPinModal } from '../components/ManagerPinModal.js';
+
+const ACTIVITY_LABELS: Record<string, string> = {
+  'shift.open': 'Buka Shift',
+  'shift.close': 'Tutup Shift',
+  'order.create': 'Buat Pesanan',
+  'order.addItems': 'Tambah Item Pesanan',
+  'order.voidItem': 'Batalkan Item',
+  'order.applyDiscount': 'Terapkan Diskon',
+  'order.pay': 'Pembayaran Pesanan',
+  'order.void': 'Batalkan Pesanan',
+  'table.start': 'Mulai Meja Biliar',
+  'table.extend': 'Perpanjang Waktu Meja',
+  'table.move': 'Pindah Meja Biliar',
+  'table.end': 'Akhiri Meja Biliar',
+  'receipt.reprint': 'Cetak Ulang Struk',
+};
+
+function friendlySyncError(code?: string, message?: string): string {
+  switch (code) {
+    case 'SHIFT_NOT_OPEN':
+      return 'Shift ini sudah ditutup atau belum dibuka di server.';
+    case 'DEPENDENCY_REJECTED':
+      return 'Menunggu aktivitas sebelumnya berhasil terkirim terlebih dahulu.';
+    case 'TABLE_BUSY':
+      return 'Meja sedang dipakai oleh sesi lain.';
+    case 'ORDER_NOT_OPEN':
+      return 'Pesanan sudah selesai atau dibatalkan sebelumnya.';
+    case 'FORBIDDEN':
+      return 'Memerlukan izin atau PIN Manajer/Pemilik.';
+    case 'USER_INACTIVE':
+      return 'Akun kasir sudah dinonaktifkan.';
+    case 'PAYMENT_MISMATCH':
+      return 'Nominal pembayaran tidak sesuai dengan total tagihan.';
+    default:
+      return message ?? 'Gagal dikirim ke server. Silakan coba kirim ulang.';
+  }
+}
 
 interface K9SyncStatusProps {
   outbox: OutboxMutation[];
@@ -21,6 +59,7 @@ interface K9SyncStatusProps {
   onSaveDeviceToken: (token: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onRetryMutation: (mutationId: string) => Promise<void>;
+  onClearRejected: () => Promise<void>;
   onForceDiscardDevice: (approver: LocalUser) => Promise<void>;
 }
 
@@ -35,12 +74,14 @@ export function K9SyncStatus({
   onSaveDeviceToken,
   onSyncNow,
   onRetryMutation,
+  onClearRejected,
   onForceDiscardDevice,
 }: K9SyncStatusProps) {
   const isNight = theme === 'night';
   const [tokenInput, setTokenInput] = useState(deviceToken);
   const [syncing, setSyncing] = useState(false);
   const [showDiscardModal, setShowDiscardModal] = useState(false);
+  const [confirmClearRejected, setConfirmClearRejected] = useState(false);
 
   const pending = outbox.filter((m) => m.status === 'pending');
   const applied = outbox.filter((m) => m.status === 'applied' || m.status === 'duplicate');
@@ -59,9 +100,9 @@ export function K9SyncStatus({
     <div className="mx-auto max-w-6xl p-4 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="font-display text-3xl font-semibold">K9 · Status Sinkronisasi Offline</h1>
+          <h1 className="font-display text-3xl font-semibold">Status Sinkronisasi Data</h1>
           <p className="text-xs opacity-70 mt-1">
-            Seluruh transaksi disimpan lokal di IndexedDB (Dexie) dan dikirim berurutan ke <code>/api/v1/sync/push</code>.
+            Seluruh transaksi disimpan aman di perangkat ini dan dikirim otomatis ke server saat terhubung ke internet.
           </p>
         </div>
 
@@ -81,21 +122,21 @@ export function K9SyncStatus({
         <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
           <div className="flex items-center gap-2 text-xs text-amber-400 font-semibold">
             <Clock className="h-4 w-4" />
-            <span>Menunggu Kirim (Pending)</span>
+            <span>Menunggu Dikirim</span>
           </div>
           <div className="mt-2 text-3xl font-bold tabular-nums">{pending.length}</div>
         </div>
         <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
           <div className="flex items-center gap-2 text-xs text-emerald-400 font-semibold">
             <CheckCircle2 className="h-4 w-4" />
-            <span>Tersinkron (Applied)</span>
+            <span>Berhasil Terkirim</span>
           </div>
           <div className="mt-2 text-3xl font-bold tabular-nums">{applied.length}</div>
         </div>
         <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
           <div className="flex items-center gap-2 text-xs text-red-400 font-semibold">
             <AlertCircle className="h-4 w-4" />
-            <span>Ditolak (Perlu Aksi)</span>
+            <span>Gagal (Perlu Diperiksa)</span>
           </div>
           <div className="mt-2 text-3xl font-bold tabular-nums">{rejected.length}</div>
         </div>
@@ -118,14 +159,14 @@ export function K9SyncStatus({
       <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
         <div className="flex items-center gap-2 text-xs font-semibold text-[#D9A66C] mb-2">
           <KeyRound className="h-4 w-4" />
-          <span>Token Perangkat (X-Device-Token)</span>
+          <span>Kode Penghubung Perangkat</span>
         </div>
         <div className="flex flex-wrap gap-2">
           <input
             type="text"
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
-            placeholder="Tempel token dari POST /api/v1/auth/devices untuk sinkronisasi ke backend..."
+            placeholder="Tempel kode perangkat dari menu Perangkat Kasir di Panel Pengelola..."
             className={`flex-1 min-w-[240px] rounded-xl px-3.5 py-2 text-xs font-mono outline-none ${
               isNight ? 'bg-black/35 border border-white/15' : 'bg-white border border-[#1A100A]/15'
             }`}
@@ -137,28 +178,28 @@ export function K9SyncStatus({
               isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
             }`}
           >
-            Simpan Token
+            Simpan Kode
           </button>
           <button
             type="button"
             disabled={isOffline}
             title={
               isOffline
-                ? 'Paksa keluar perangkat hanya dapat dilakukan saat online (TDD §2.7)'
-                : 'Buang antrean tertunda & cabut perangkat dengan PIN Manajer'
+                ? 'Hanya dapat dilakukan saat terhubung ke internet'
+                : 'Putuskan perangkat ini & buang antrean dengan PIN Manajer'
             }
             onClick={() => setShowDiscardModal(true)}
             className="rounded-full bg-red-500/15 hover:bg-red-500/25 text-red-400 px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
           >
-            Paksa Keluar &amp; Buang Antrean
+            Putuskan Perangkat &amp; Buang Antrean
           </button>
         </div>
       </div>
 
       <ManagerPinModal
         open={showDiscardModal}
-        title="Paksa Keluar Perangkat (Buang Antrean)"
-        description={`Aksi ini membuang ${pending.length} mutasi tertunda, mencabut token perangkat ini di server (device.discard), dan keluar ke layar K1. Wajib PIN Manajer/Pemilik.`}
+        title="Putuskan Perangkat & Buang Antrean"
+        description={`Aksi ini membuang ${pending.length} transaksi yang belum terkirim, memutus sambungan perangkat ini dari server, dan keluar ke layar masuk kasir. Wajib PIN Manajer atau Pemilik.`}
         requiredPermission="admin:devices"
         users={users}
         theme={theme}
@@ -171,26 +212,54 @@ export function K9SyncStatus({
 
       {/* Outbox Table */}
       <div className={`rounded-3xl overflow-hidden ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-        <div className="px-5 py-4 border-b border-white/10 font-semibold text-sm">
-          Antrean Mutasi Perangkat ({outbox.length})
+        <div className="px-5 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-sm">
+            Riwayat Pengiriman Data ({outbox.length})
+          </span>
+          {rejected.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmClearRejected) {
+                  setConfirmClearRejected(true);
+                  window.setTimeout(() => setConfirmClearRejected(false), 4000);
+                  return;
+                }
+                setConfirmClearRejected(false);
+                void onClearRejected();
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                confirmClearRejected
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+              }`}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>
+                {confirmClearRejected
+                  ? `Yakin Hapus ${rejected.length} Data Gagal?`
+                  : `Bersihkan Data Gagal (${rejected.length})`}
+              </span>
+            </button>
+          )}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="opacity-65 border-b border-white/10">
               <tr>
-                <th className="px-5 py-3">Seq</th>
-                <th className="px-5 py-3">Perintah</th>
-                <th className="px-5 py-3">Aktor</th>
+                <th className="px-5 py-3">No.</th>
+                <th className="px-5 py-3">Aktivitas</th>
+                <th className="px-5 py-3">Kasir</th>
                 <th className="px-5 py-3">Waktu</th>
                 <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3 text-right">Aksi</th>
+                <th className="px-5 py-3 text-right">Tindakan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
               {outbox.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-5 py-8 text-center opacity-60">
-                    Belum ada mutasi tercatat di perangkat ini.
+                    Belum ada aktivitas yang tercatat di perangkat ini.
                   </td>
                 </tr>
               ) : (
@@ -198,13 +267,11 @@ export function K9SyncStatus({
                   .sort((a, b) => b.seq - a.seq)
                   .map((m) => (
                     <tr key={m.mutationId}>
-                      <td className="px-5 py-3 font-mono tabular-nums">#{m.seq}</td>
+                      <td className="px-5 py-3 tabular-nums opacity-75">#{m.seq}</td>
                       <td className="px-5 py-3 font-semibold">
-                        <div>{m.type}</div>
+                        <div>{ACTIVITY_LABELS[m.type] ?? m.type}</div>
                         {m.retryOf && (
-                          <div className="text-[10px] opacity-60 font-mono">
-                            retryOf: {m.retryOf.slice(0, 8)}
-                          </div>
+                          <div className="text-[10px] opacity-60">Pengiriman ulang</div>
                         )}
                       </td>
                       <td className="px-5 py-3">{m.actorName}</td>
@@ -224,12 +291,12 @@ export function K9SyncStatus({
                           {m.status === 'pending'
                             ? 'Menunggu'
                             : m.status === 'rejected'
-                              ? 'Ditolak'
-                              : 'Tersinkron'}
+                              ? 'Gagal'
+                              : 'Terkirim'}
                         </span>
-                        {m.errorCode && (
-                          <div className="mt-1 text-[11px] text-red-300">
-                            {m.errorCode}: {m.errorMessage}
+                        {(m.errorCode || m.errorMessage) && (
+                          <div className="mt-1 text-[11px] text-rose-400">
+                            {friendlySyncError(m.errorCode, m.errorMessage)}
                           </div>
                         )}
                       </td>

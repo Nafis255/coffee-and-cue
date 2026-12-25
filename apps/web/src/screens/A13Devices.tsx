@@ -67,7 +67,7 @@ export function A13Devices() {
     <div className="space-y-4">
       <section className="admin-hero p-5 sm:px-6">
         <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-          A13 · Manajemen Perangkat Kasir POS
+          Perangkat Kasir POS
         </div>
         <h1 className="mt-1 text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
           Pairing &amp; pencabutan{' '}
@@ -77,7 +77,7 @@ export function A13Devices() {
           kasir
         </h1>
         <p className="mt-1 text-xs text-[#faecdc]/65">
-          Daftarkan tablet/PC kasir baru untuk mendapatkan <code>X-Device-Token</code> yang dipasang di
+          Daftarkan tablet/PC kasir baru untuk mendapatkan kode penghubung yang dipasang di
           layar K9 aplikasi POS (apps/pos).
         </p>
       </section>

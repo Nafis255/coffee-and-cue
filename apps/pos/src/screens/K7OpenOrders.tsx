@@ -79,9 +79,9 @@ export function K7OpenOrders({
     <div className="mx-auto max-w-6xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="font-display text-3xl font-semibold">K7 · Pesanan Terbuka &amp; Riwayat Shift</h1>
+          <h1 className="font-display text-3xl font-semibold">Pesanan Terbuka &amp; Riwayat Shift</h1>
           <p className="text-xs opacity-70 mt-1">
-            Termasuk pesanan lintas shift (POS-10), cetak ulang tercatat (POS-09), dan void lunas berizin (POS-12).
+            Kelola pesanan yang masih berjalan, cetak ulang struk, dan pembatalan pesanan dengan izin manajer.
           </p>
         </div>
         <div className="inline-flex rounded-full bg-white/10 p-1 text-xs font-bold">
@@ -168,7 +168,7 @@ export function K7OpenOrders({
                                   setVoidReason('');
                                   setVoidItemTarget({ order, item: it });
                                 }}
-                                title="Batalkan item ini (POS-05)"
+                                title="Batalkan item ini"
                                 aria-label={`Batal item ${it.name}`}
                                 className="rounded-full bg-red-500/15 text-red-400 hover:bg-red-500/30 p-0.5 cursor-pointer"
                               >
@@ -268,7 +268,7 @@ export function K7OpenOrders({
               Batalkan Item: {voidItemTarget.item.name}
             </h2>
             <p className="mt-1 text-xs opacity-75">
-              Item batal tetap tampil tercoret di pesanan &amp; tercatat di log audit (POS-05).
+              Item batal tetap tampil tercoret di pesanan &amp; tercatat di riwayat aktivitas.
             </p>
             <div className="mt-3 flex flex-wrap gap-1.5">
               {VOID_REASON_PRESETS.map((preset) => (
@@ -391,8 +391,8 @@ export function K7OpenOrders({
         }
         description={
           voidTarget?.status === 'paid'
-            ? 'Void pesanan yang sudah dibayar wajib disetujui PIN Manajer atau Pemilik (POS-12).'
-            : 'Pesanan masih memiliki item aktif. Batalkan item satu per satu atau minta otorisasi PIN Manajer (PRD §10).'
+            ? 'Pembatalan pesanan yang sudah dibayar wajib disetujui PIN Manajer atau Pemilik.'
+            : 'Pesanan masih memiliki item aktif. Batalkan item satu per satu atau minta persetujuan PIN Manajer.'
         }
         requiredPermission="pos:void_paid_order"
         users={users}

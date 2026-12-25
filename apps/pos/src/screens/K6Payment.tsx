@@ -256,7 +256,7 @@ export function K6Payment({
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Kembali ke Pesanan</span>
         </motion.button>
-        <span className={`text-xs font-bold ${subtleText}`}>K6 · Pembayaran Kasir</span>
+        <span className={`text-xs font-bold ${subtleText}`}>Pembayaran Kasir</span>
       </div>
 
       <div className="grid lg:grid-cols-12 gap-5">
@@ -425,7 +425,7 @@ export function K6Payment({
               }`}
             >
               <WifiOff className="w-4 h-4 shrink-0" />
-              <span>Sedang Offline: pembayaran disimpan ke antrean IndexedDB dan disinkronkan saat online.</span>
+              <span>Sedang Offline: pembayaran disimpan aman di perangkat ini dan akan terkirim otomatis saat internet kembali menyala.</span>
             </div>
           )}
 

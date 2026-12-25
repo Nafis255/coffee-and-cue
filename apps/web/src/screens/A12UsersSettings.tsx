@@ -313,7 +313,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
     <div className="space-y-4">
       <section className="admin-hero p-5 sm:px-6">
         <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-          A12 · Pengguna, PIN &amp; Pengaturan Outlet
+          Pengguna, PIN &amp; Pengaturan Outlet
         </div>
         <h1 className="mt-1 text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
           Tim operasional &amp;{' '}

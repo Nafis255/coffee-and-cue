@@ -4,7 +4,7 @@ import { api, type ApiActivityLog } from '../lib/api.js';
 
 const ACTION_FILTERS: Array<{ value: string; label: string }> = [
   { value: '', label: 'Semua Aksi' },
-  { value: 'order.void', label: 'Void Pesanan' },
+  { value: 'order.void', label: 'Batalkan Pesanan' },
   { value: 'order.item_void', label: 'Batal Item' },
   { value: 'discount', label: 'Diskon' },
   { value: 'receipt.reprint', label: 'Cetak Ulang' },
@@ -100,7 +100,7 @@ export const A11ActivityLogs: React.FC = () => {
       <div className="admin-hero p-5 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            A11 · Jejak Audit &amp; Keamanan
+            Riwayat Aktivitas &amp; Keamanan
           </div>
           <h1 className="font-display text-3xl font-semibold text-[#fbf1e6] mt-0.5">
             Log Aktivitas Sistem (Terbaru Dulu)

@@ -190,7 +190,7 @@ export function A4RecipeEditor({
           </h1>
           <p className="text-xs text-[#faecdc]/65 max-w-lg leading-relaxed">
             Setiap perubahan gramasi bahan atau harga jual langsung menghitung ulang HPP tertimbang
-            dan menyinkronkan versi master ke perangkat POS.
+            dan langsung terbarui otomatis di layar kasir.
           </p>
         </div>
 

@@ -58,7 +58,7 @@ export function K1PinLogin({
       setPin('');
       if (res.locked) {
         setLockRemainingSec(res.remainingSeconds);
-        setError('5 kali salah PIN. Akun dikunci selama 5 menit (POS-01).');
+        setError('5 kali salah PIN. Akun dikunci sementara selama 5 menit.');
       } else {
         setError(`PIN tidak sesuai (${res.fails}/5 percobaan).`);
       }
@@ -118,7 +118,7 @@ export function K1PinLogin({
               <div className="mb-3 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-3.5 py-2.5 text-xs leading-relaxed">
                 Shift laci kas di perangkat ini masih terbuka atas nama{' '}
                 <strong className="font-semibold">{openShiftOwnerName}</strong>. Tutup shift di{' '}
-                <strong>K8</strong> bila ingin membuka shift baru atas nama kasir lain.
+                <strong>Tutup Shift</strong> bila ingin membuka shift baru atas nama kasir lain.
               </div>
             )}
 
@@ -176,7 +176,7 @@ export function K1PinLogin({
           <div className="text-center">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C]/15 px-3 py-1 text-xs font-semibold text-[#D9A66C]">
               <KeyRound className="h-3.5 w-3.5" />
-              <span>K1 · Masuk PIN Kasir</span>
+              <span>Masuk Kasir</span>
             </div>
             <h2 className="font-display text-2xl font-semibold mt-3">
               {selectedUser ? `Halo, ${selectedUser.name}` : 'Masukkan PIN 4-6 Digit'}

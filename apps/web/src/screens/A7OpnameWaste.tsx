@@ -126,7 +126,7 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
       <section className="admin-hero p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            A7 · Stok Opname Massal &amp; Pencatatan Waste
+            Stok Opname &amp; Catatan Bahan Rusak
           </div>
           <h1 className="mt-1 text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
             Audit fisik{' '}

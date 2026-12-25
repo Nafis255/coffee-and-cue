@@ -213,7 +213,7 @@ export function K3PosHome({
           const nextQty = c.qty + delta;
           if (editingOrder && nextQty < minSavedQty) {
             setDiscountError(
-              'Item yang sudah tersimpan tidak bisa dikurangi di K3. Gunakan tombol Batal Item di layar K7 (POS-05).'
+              'Item yang sudah tersimpan tidak bisa dikurangi di sini. Gunakan tombol Batal Item di menu Terbuka.'
             );
             return c;
           }
@@ -247,7 +247,7 @@ export function K3PosHome({
   const handleAction = async (proceedToPay: boolean) => {
     if (cart.length === 0 && !hasBillableSession) return;
     if (totals.discount > 0 && !discountReason.trim()) {
-      setDiscountError('Alasan diskon wajib diisi (POS-06).');
+      setDiscountError('Alasan diskon wajib diisi.');
       return;
     }
     const overLimit =

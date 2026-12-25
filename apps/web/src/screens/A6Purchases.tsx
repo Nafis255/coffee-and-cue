@@ -76,7 +76,7 @@ export function A6Purchases({ ingredients, onRefresh }: A6PurchasesProps) {
     <div className="space-y-4">
       <section className="admin-hero p-5 sm:px-6">
         <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-          A6 · Pembelian Bahan &amp; Kalkulasi HPP Tertimbang
+          Pembelian Bahan &amp; Hitung Modal Bahan
         </div>
         <h1 className="mt-1 text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
           Catat pembelian &amp; perbarui{' '}
@@ -86,7 +86,7 @@ export function A6Purchases({ ingredients, onRefresh }: A6PurchasesProps) {
         </h1>
         <p className="mt-1 text-xs text-[#faecdc]/65 max-w-xl">
           Sistem otomatis menghitung harga rata-rata tertimbang baru (stok negatif dari transaksi offline
-          diperlakukan sebagai 0 sesuai PRD §8.3) dan langsung memperbarui margin semua resep terkait.
+          diperlakukan sebagai 0) dan langsung memperbarui margin semua resep terkait.
         </p>
       </section>
 

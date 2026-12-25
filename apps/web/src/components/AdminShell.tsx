@@ -161,20 +161,20 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const allNavLinks: Array<{ id: AdminScreenId; label: string; icon: React.ReactNode; ownerOnly?: boolean }> = [
     {
       id: 'A2',
-      label: user.role === 'owner' ? 'A2 · Dashboard Pemilik' : 'A2 · Dashboard Manajer',
+      label: user.role === 'owner' ? 'Dashboard Pemilik' : 'Dashboard Manajer',
       icon: <LayoutDashboard className="w-[18px] h-[18px]" />,
     },
-    { id: 'A3', label: 'A3 · Kelola Menu', icon: <UtensilsCrossed className="w-[18px] h-[18px]" /> },
-    { id: 'A4', label: 'A4 · Editor Resep & HPP', icon: <ChefHat className="w-[18px] h-[18px]" /> },
-    { id: 'A5', label: 'A5 · Bahan & Kartu Stok', icon: <Package className="w-[18px] h-[18px]" /> },
-    { id: 'A6', label: 'A6 · Pembelian Bahan', icon: <Truck className="w-[18px] h-[18px]" /> },
-    { id: 'A7', label: 'A7 · Opname & Waste', icon: <ClipboardCheck className="w-[18px] h-[18px]" /> },
-    { id: 'A8', label: 'A8 · Meja & Tarif', icon: <Timer className="w-[18px] h-[18px]" /> },
-    { id: 'A9', label: 'A9 · Laporan & Ekspor', icon: <BarChart3 className="w-[18px] h-[18px]" /> },
-    { id: 'A10', label: 'A10 · Riwayat Pesanan', icon: <ReceiptText className="w-[18px] h-[18px]" /> },
-    { id: 'A11', label: 'A11 · Log Aktivitas', icon: <ShieldAlert className="w-[18px] h-[18px]" /> },
-    { id: 'A12', label: 'A12 · Pengguna & Pengaturan', icon: <Users className="w-[18px] h-[18px]" />, ownerOnly: true },
-    { id: 'A13', label: 'A13 · Perangkat Kasir', icon: <MonitorSmartphone className="w-[18px] h-[18px]" /> },
+    { id: 'A3', label: 'Kelola Menu', icon: <UtensilsCrossed className="w-[18px] h-[18px]" /> },
+    { id: 'A4', label: 'Editor Resep & HPP', icon: <ChefHat className="w-[18px] h-[18px]" /> },
+    { id: 'A5', label: 'Bahan & Kartu Stok', icon: <Package className="w-[18px] h-[18px]" /> },
+    { id: 'A6', label: 'Pembelian Bahan', icon: <Truck className="w-[18px] h-[18px]" /> },
+    { id: 'A7', label: 'Stok Opname & Bahan Rusak', icon: <ClipboardCheck className="w-[18px] h-[18px]" /> },
+    { id: 'A8', label: 'Meja & Tarif', icon: <Timer className="w-[18px] h-[18px]" /> },
+    { id: 'A9', label: 'Laporan & Ekspor', icon: <BarChart3 className="w-[18px] h-[18px]" /> },
+    { id: 'A10', label: 'Riwayat Pesanan', icon: <ReceiptText className="w-[18px] h-[18px]" /> },
+    { id: 'A11', label: 'Riwayat Aktivitas', icon: <ShieldAlert className="w-[18px] h-[18px]" /> },
+    { id: 'A12', label: 'Pengguna & Pengaturan', icon: <Users className="w-[18px] h-[18px]" />, ownerOnly: true },
+    { id: 'A13', label: 'Perangkat Kasir', icon: <MonitorSmartphone className="w-[18px] h-[18px]" /> },
   ];
   const navLinks = allNavLinks.filter((item) => !item.ownerOnly || user.role === 'owner');
 
