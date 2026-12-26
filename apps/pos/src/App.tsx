@@ -900,10 +900,11 @@ export function App() {
     reason: string;
   }) => {
     if (!activeUser || !activeShift) return;
+    const movementId = newUuid();
     const nextList = [
       ...(activeShift.cashMovements ?? []),
       {
-        id: newUuid(),
+        id: movementId,
         shiftId: activeShift.id,
         type: entry.type,
         amount: entry.amount,
@@ -914,14 +915,37 @@ export function App() {
       },
     ];
     await posDb.shifts.update(activeShift.id, { cashMovements: nextList });
+    await enqueueMutation({
+      type: 'shift.cashMovement',
+      actor: activeUser,
+      payload: {
+        action: 'add',
+        movementId,
+        shiftId: activeShift.id,
+        movementType: entry.type,
+        amount: entry.amount,
+        reason: entry.reason,
+      },
+    });
     await refreshState();
+    void runSync();
   };
 
   const handleDeleteCashMovement = async (movementId: string) => {
-    if (!activeShift) return;
+    if (!activeUser || !activeShift) return;
     const nextList = (activeShift.cashMovements ?? []).filter((m) => m.id !== movementId);
     await posDb.shifts.update(activeShift.id, { cashMovements: nextList });
+    await enqueueMutation({
+      type: 'shift.cashMovement',
+      actor: activeUser,
+      payload: {
+        action: 'delete',
+        movementId,
+        shiftId: activeShift.id,
+      },
+    });
     await refreshState();
+    void runSync();
   };
 
   const handleCloseShift = async (
@@ -940,7 +964,13 @@ export function App() {
     await enqueueMutation({
       type: 'shift.close',
       actor: activeUser,
-      payload: { shiftId: activeShift.id, closingCash, closeNote: closeNote || undefined },
+      payload: {
+        shiftId: activeShift.id,
+        closingCash,
+        leftInDrawer: handover.leftInDrawer,
+        cashDrop: handover.cashDrop,
+        closeNote: closeNote || undefined,
+      },
     });
     setActiveShift(null);
     setActiveUser(null);

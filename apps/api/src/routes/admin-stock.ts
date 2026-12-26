@@ -892,7 +892,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       updates.deactivatedAt = body.active ? null : getNow();
     }
     if (body.pin !== undefined) {
-      const salt = existing.pinProofSalt ?? randomBytes(8).toString('hex');
+      const salt = randomBytes(8).toString('hex');
       updates.pinProofSalt = salt;
       updates.pinVerifier = hashToken(`${salt}:${body.pin}`);
     }

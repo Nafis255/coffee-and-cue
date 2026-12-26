@@ -13,6 +13,7 @@ import {
   ratePlans,
   recipeLines,
   settings,
+  shiftCashMovements,
   shifts,
   stockMovements,
   syncMutations,
@@ -37,6 +38,7 @@ export type AppDb = PgDatabase<any, any, any>;
 
 export const MVP_COMMAND_TYPES = [
   'shift.open',
+  'shift.cashMovement',
   'shift.close',
   'order.create',
   'order.addItems',
@@ -262,7 +264,12 @@ function extractCreatedEntityIds(type: MvpCommandType, payload: Record<string, u
 
 function extractReferencedEntityIds(type: MvpCommandType, payload: Record<string, unknown>): string[] {
   const ids: string[] = [];
-  if (type === 'shift.close' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
+  if (
+    (type === 'shift.close' || type === 'shift.cashMovement') &&
+    typeof payload.shiftId === 'string'
+  ) {
+    ids.push(payload.shiftId);
+  }
   if (type === 'order.create' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
   if (
     (type === 'order.addItems' ||
@@ -431,12 +438,91 @@ async function applyCommand(
       return { shiftId, openedAt: effectiveAt.toISOString() };
     }
 
+    case 'shift.cashMovement': {
+      const shiftId = String(p.shiftId ?? '');
+      const movementId = String(p.movementId ?? '');
+      const action = p.action === 'delete' ? 'delete' : 'add';
+      if (!shiftId || !movementId) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'shiftId dan movementId wajib valid');
+      }
+      const [shiftRow] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
+      if (!shiftRow) {
+        throw new ApiError('NOT_FOUND', 404, 'Shift tidak ditemukan');
+      }
+      if (shiftRow.closedAt) {
+        throw new ApiError('SHIFT_NOT_OPEN', 422, 'Shift sudah ditutup');
+      }
+
+      if (action === 'delete') {
+        await db
+          .update(shiftCashMovements)
+          .set({ deletedAt: effectiveAt })
+          .where(and(eq(shiftCashMovements.id, movementId), eq(shiftCashMovements.shiftId, shiftId)));
+        return { shiftId, movementId, deleted: true };
+      }
+
+      const movementType = p.movementType === 'in' || p.movementType === 'out' ? p.movementType : null;
+      const amount = Number(p.amount);
+      const reason = typeof p.reason === 'string' ? p.reason.trim() : '';
+      if (!movementType || !Number.isInteger(amount) || amount <= 0 || !reason) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'movementType (in/out), amount > 0, dan reason wajib diisi'
+        );
+      }
+
+      const [existingMv] = await db
+        .select({ id: shiftCashMovements.id })
+        .from(shiftCashMovements)
+        .where(eq(shiftCashMovements.id, movementId))
+        .limit(1);
+      if (!existingMv) {
+        await db.insert(shiftCashMovements).values({
+          id: movementId,
+          shiftId,
+          userId: actor.id,
+          type: movementType,
+          amount,
+          reason,
+          createdAt: effectiveAt,
+        });
+        await db.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'shift.cash_movement',
+          entity: 'shift',
+          entityId: shiftId,
+          payload: {
+            movementType: movementType === 'in' ? 'Kas Masuk' : 'Kas Keluar',
+            amount,
+            reason,
+          },
+          createdAt: effectiveAt,
+        });
+      }
+      return { shiftId, movementId, movementType, amount };
+    }
+
     case 'shift.close': {
       const shiftId = String(p.shiftId ?? '');
       const closingCash = Number(p.closingCash);
       const closeNote = typeof p.closeNote === 'string' ? p.closeNote : null;
+      const rawLeftInDrawer = p.leftInDrawer;
+      const rawCashDrop = p.cashDrop;
+      const leftInDrawer =
+        rawLeftInDrawer !== undefined && rawLeftInDrawer !== null ? Number(rawLeftInDrawer) : null;
+      const cashDrop =
+        rawCashDrop !== undefined && rawCashDrop !== null ? Number(rawCashDrop) : null;
+
       if (!shiftId || !Number.isInteger(closingCash) || closingCash < 0) {
         throw new ApiError('VALIDATION_FAILED', 400, 'shiftId dan closingCash wajib valid');
+      }
+      if (leftInDrawer !== null && (!Number.isInteger(leftInDrawer) || leftInDrawer < 0)) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'leftInDrawer harus bilangan bulat >= 0');
+      }
+      if (cashDrop !== null && (!Number.isInteger(cashDrop) || cashDrop < 0)) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'cashDrop harus bilangan bulat >= 0');
       }
       const [shiftRow] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
       if (!shiftRow) {
@@ -450,10 +536,12 @@ async function applyCommand(
         .set({
           closedAt: effectiveAt,
           closingCash,
+          leftInDrawer,
+          cashDrop,
           closeNote,
         })
         .where(eq(shifts.id, shiftId));
-      return { shiftId, closedAt: effectiveAt.toISOString() };
+      return { shiftId, closedAt: effectiveAt.toISOString(), leftInDrawer, cashDrop };
     }
 
     case 'order.create': {

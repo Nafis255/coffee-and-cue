@@ -125,11 +125,11 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Batch 1 — Perapian Bahasa, Pintasan Lintas Layar & Realtime Panel Pengelola (Selesai & Pushed):**
   - Menambahkan `apps/web/src/lib/activityFormatter.ts` & `apps/web/src/lib/useRealtimeEvents.ts`.
   - Menerjemahkan aksi/entitas/payload `A11ActivityLogs.tsx` & ringkasan `A2Dashboard.tsx`, menyeragamkan istilah non-teknis di `A5`, `A8` (lipatan `Opsi Lanjutan` untuk `relayId`), `A9`, `A12`, dan `A13`, menambahkan pintasan 1-klik `+ Beli Stok` (`A2`/`A5` -> `A6`), serta auto-refresh SSE pada `App.tsx`, `A5`, `A10`, dan `A11`. Lulus `typecheck` (9/9), `build` (6/6), `test:e2e` (5/5), dan verifikasi browser live.
-- **Rencana Kerja Sesi Berikutnya (Batch 2 & Batch 3 Menuju Standar Komersial & Production-Ready):**
+- **Batch 2 — Tutup 2 Celah Integrasi Admin <-> POS (Selesai & Pushed):**
+  - Staf Baru / Reset PIN (`A12` -> `K1`/`ManagerPinModal`): rotasi `pinProofSalt` saat reset PIN, `verifyStaffPin()` online-first + cache hash SHA-256 salted & `pinProofKey` di IndexedDB POS, dukungan PIN 4-6 digit.
+  - Sinkronisasi Kas Masuk/Keluar & Serah Terima Laci (`K8` -> DB -> `A9`): tabel `shift_cash_movements` + kolom `left_in_drawer`/`cash_drop` pada `shifts`, command `shift.cashMovement` (`add`/`delete`) & `shift.close` handover, pembaruan rumus `expectedCash` + rincian kas & setoran brankas di `reports.ts` & `A9Reports.tsx`. Lulus `typecheck` (9/9), `api test` (31/31), `build` (6/6), `test:e2e` (5/5), dan verifikasi browser live.
+- **Rencana Kerja Sesi Berikutnya (Batch 3 — Fase A Keamanan Sebelum Go-Live Komersial):**
   - **Audit Lengkap Tersimpan di:** `production_readiness_audit.md` (skor saat ini ~78%: UI/UX 8.8, DB 8.5, Backend 8.0, Frontend 7.8, Hygiene 7.2, Security 5.5).
-  - **Batch 2 — Tutup 2 Celah Integrasi Admin <-> POS:**
-    1. **Staf Baru / Reset PIN (`A12` -> `K1` POS):** Perbaiki `apps/pos/src/lib/sync.ts` (`pullMasterData`) & `apps/api/src/app.ts` agar kasir baru yang dibuat di `A12` atau staf yang di-reset PIN-nya langsung bisa login di `K1` POS (verifikasi online `/api/v1/auth/pin` saat online + cache hash verifier aman untuk offline).
-    2. **Sinkronisasi Kas Masuk/Keluar & Serah Terima Laci (`K8` POS -> DB -> `A9` Admin):** Tambah tabel `shift_cash_movements` + kolom `left_in_drawer`/`cash_drop` pada `shifts`, command sinkronisasi `shift.cashMovement`, dan perbarui rumus `expectedCash` pada laporan shift di `apps/api/src/routes/reports.ts` agar cocok 100% antara POS dan Admin `A9`.
   - **Batch 3 — Fase A Keamanan (6 Blocker Wajib Sebelum Go-Live Komersial):**
     1. **`SEC-01` (Critical):** Pasang autentikasi pada `POST /api/v1/tables/:id/{start,move,end}` (`apps/api/src/routes/tables-rates.ts#L314-L525`) dan hapus auto-buat shift fallback.
     2. **`SEC-02` (Critical):** Hapus variabel closure mutable `let currentRequestCookie` (`apps/api/src/app.ts#L148-L209`); baca `Cookie` langsung dari konteks request `c`.

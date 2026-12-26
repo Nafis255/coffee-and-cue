@@ -357,8 +357,12 @@ export function createApp(options: CreateAppOptions) {
     if (!user.active) {
       throw new ApiError('USER_INACTIVE', 403, 'Akun pengguna tidak aktif');
     }
+    if (!user.pinVerifier) {
+      recordAuthFailure(lockKey, nowMs);
+      throw new ApiError('UNAUTHENTICATED', 401, 'Akun ini belum memiliki PIN kasir');
+    }
     const hashedPin = hashToken(`${user.pinProofSalt ?? ''}:${body.pin}`);
-    if (user.pinVerifier && user.pinVerifier !== hashedPin && user.pinVerifier !== body.pin) {
+    if (user.pinVerifier !== hashedPin && user.pinVerifier !== body.pin) {
       recordAuthFailure(lockKey, nowMs);
       throw new ApiError('UNAUTHENTICATED', 401, 'PIN tidak valid');
     }
@@ -377,6 +381,7 @@ export function createApp(options: CreateAppOptions) {
         name: user.name,
         role: user.role,
         pinProofKey: user.pinProofKey,
+        pinProofSalt: user.pinProofSalt,
       },
     });
   });

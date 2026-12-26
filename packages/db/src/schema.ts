@@ -140,6 +140,8 @@ export const shifts = pgTable(
     closedAt: timestamp('closed_at', { withTimezone: true }),
     openingCash: integer('opening_cash').notNull(),
     closingCash: integer('closing_cash'),
+    leftInDrawer: integer('left_in_drawer'),
+    cashDrop: integer('cash_drop'),
     closeNote: text('close_note'),
   },
   (t) => [
@@ -147,6 +149,25 @@ export const shifts = pgTable(
       .on(t.deviceId)
       .where(sql`${t.closedAt} IS NULL`),
   ]
+);
+
+export const shiftCashMovements = pgTable(
+  'shift_cash_movements',
+  {
+    id: uuid('id').primaryKey(),
+    shiftId: uuid('shift_id')
+      .notNull()
+      .references(() => shifts.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    type: text('type').notNull(),
+    amount: integer('amount').notNull(),
+    reason: text('reason').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (t) => [index('shift_cash_movements_shift_idx').on(t.shiftId, t.createdAt)]
 );
 
 export const orders = pgTable(

@@ -54,6 +54,9 @@ export interface LocalUser {
   role: UserRole;
   pin: string;
   pinProofKey: string;
+  pinProofSalt?: string | null;
+  pinVerifier?: string;
+  version?: number;
   active: boolean;
 }
 
@@ -223,6 +226,7 @@ const DEFAULT_USERS: LocalUser[] = [
     role: 'cashier',
     pin: '3344',
     pinProofKey: 'demo-kasir-proof-key',
+    pinProofSalt: 'cc-salt-cashier1',
     active: true,
   },
   {
@@ -231,6 +235,7 @@ const DEFAULT_USERS: LocalUser[] = [
     role: 'cashier',
     pin: '4455',
     pinProofKey: 'demo-kasir2-proof-key',
+    pinProofSalt: 'cc-salt-cashier2',
     active: true,
   },
   {
@@ -239,6 +244,7 @@ const DEFAULT_USERS: LocalUser[] = [
     role: 'manager',
     pin: '2233',
     pinProofKey: 'demo-manajer-proof-key',
+    pinProofSalt: 'cc-salt-manager',
     active: true,
   },
   {
@@ -247,6 +253,7 @@ const DEFAULT_USERS: LocalUser[] = [
     role: 'owner',
     pin: '1122',
     pinProofKey: 'demo-owner-proof-key',
+    pinProofSalt: 'cc-salt-owner',
     active: true,
   },
 ];

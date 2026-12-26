@@ -175,7 +175,18 @@ export interface ApiShiftSummary {
   closedAt: string | null;
   openingCash: number;
   closingCash: number | null;
+  leftInDrawer?: number | null;
+  cashDrop?: number | null;
   closeNote: string | null;
+}
+
+export interface ApiShiftCashMovement {
+  id: string;
+  type: 'in' | 'out';
+  amount: number;
+  reason: string;
+  userName: string;
+  createdAt: string;
 }
 
 export interface ApiShiftReportDetail {
@@ -185,6 +196,9 @@ export interface ApiShiftReportDetail {
   voidCount: number;
   totalSales: number;
   cashSales: number;
+  cashInTotal?: number;
+  cashOutTotal?: number;
+  cashMovements?: ApiShiftCashMovement[];
   expectedCash: number;
   actualCash: number | null;
   cashVariance: number | null;

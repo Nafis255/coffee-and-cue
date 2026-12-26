@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, Delete, KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import { posAsset } from '../lib/assets.js';
 import { checkPinLockout, recordPinAttempt, type LocalUser } from '../lib/db.js';
+import { verifyStaffPin } from '../lib/sync.js';
 
 interface K1PinLoginProps {
   users: LocalUser[];
@@ -26,12 +27,16 @@ export function K1PinLogin({
   const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id ?? '');
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
   const [lockRemainingSec, setLockRemainingSec] = useState<number>(0);
 
   const isNight = theme === 'night';
   const activeUsers = users.filter((u) => u.active);
   const selectedUser = activeUsers.find((u) => u.id === selectedUserId) ?? activeUsers[0];
-  const targetPinLen = Math.min(6, Math.max(4, selectedUser?.pin.length ?? 4));
+  const hasKnownDemoPin = Boolean(selectedUser?.pin && selectedUser.pin.length >= 4);
+  const targetPinLen = hasKnownDemoPin
+    ? Math.min(6, Math.max(4, selectedUser!.pin.length))
+    : Math.min(6, Math.max(4, pin.length));
 
   useEffect(() => {
     let active = true;
@@ -49,7 +54,7 @@ export function K1PinLogin({
   }, [selectedUser]);
 
   const verifyPin = async (candidate: string) => {
-    if (!selectedUser) return;
+    if (!selectedUser || verifying) return;
     const lock = await checkPinLockout(selectedUser.id);
     if (lock.locked) {
       setLockRemainingSec(lock.remainingSeconds);
@@ -57,28 +62,40 @@ export function K1PinLogin({
       setPin('');
       return;
     }
-    if (candidate === selectedUser.pin) {
-      await recordPinAttempt(selectedUser.id, true);
-      onLoginSuccess(selectedUser);
-    } else {
-      const res = await recordPinAttempt(selectedUser.id, false);
-      setPin('');
-      if (res.locked) {
-        setLockRemainingSec(res.remainingSeconds);
-        setError('5 kali salah PIN. Akun dikunci sementara selama 5 menit.');
+    setVerifying(true);
+    try {
+      const result = await verifyStaffPin(selectedUser, candidate);
+      if (result.ok) {
+        await recordPinAttempt(selectedUser.id, true);
+        onLoginSuccess(result.user);
       } else {
-        setError(`PIN tidak sesuai (${res.fails}/5 percobaan).`);
+        const res = await recordPinAttempt(selectedUser.id, false);
+        setPin('');
+        if (res.locked) {
+          setLockRemainingSec(res.remainingSeconds);
+          setError('5 kali salah PIN. Akun dikunci sementara selama 5 menit.');
+        } else if (result.serverRejected) {
+          setError(`${result.message} (${res.fails}/5 percobaan).`);
+        } else {
+          setError(
+            result.message === 'PIN tidak sesuai.'
+              ? `PIN tidak sesuai (${res.fails}/5 percobaan).`
+              : result.message
+          );
+        }
       }
+    } finally {
+      setVerifying(false);
     }
   };
 
   const handleDigit = (digit: string) => {
-    if (lockRemainingSec > 0) return;
+    if (lockRemainingSec > 0 || verifying) return;
     setError(null);
     if (pin.length >= 6) return;
     const next = pin + digit;
     setPin(next);
-    if (selectedUser && next.length === targetPinLen) {
+    if (hasKnownDemoPin && selectedUser && next.length === selectedUser.pin.length) {
       void verifyPin(next);
     }
   };
@@ -177,7 +194,11 @@ export function K1PinLogin({
                             : 'bg-[#1A100A]/10 text-[#5C4A3B]'
                       }`}
                     >
-                      Demo PIN: {u.pin}
+                      {u.pin
+                        ? `Demo PIN: ${u.pin}`
+                        : u.pinVerifier
+                          ? 'PIN Aktif'
+                          : 'PIN Staf'}
                     </span>
                   </button>
                 );
@@ -281,10 +302,11 @@ export function K1PinLogin({
           {pin.length >= 4 && lockRemainingSec === 0 && (
             <button
               type="button"
+              disabled={verifying}
               onClick={() => void verifyPin(pin)}
-              className="mt-3 w-full h-11 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="mt-3 w-full h-11 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
-              <span>Masuk Kasir</span>
+              <span>{verifying ? 'Memverifikasi...' : 'Masuk Kasir'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           )}

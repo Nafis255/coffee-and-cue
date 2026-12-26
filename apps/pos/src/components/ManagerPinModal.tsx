@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { can, type PermissionAction } from '@coffee-and-cue/shared';
 import { KeyRound, ShieldAlert, X } from 'lucide-react';
 import { checkPinLockout, recordPinAttempt, type LocalUser } from '../lib/db.js';
+import { verifyStaffPin } from '../lib/sync.js';
 
 interface ManagerPinModalProps {
   open: boolean;
@@ -53,16 +54,21 @@ export function ManagerPinModal({
       setError(`PIN ${selected.name} dikunci sementara (${Math.ceil(lock.remainingSeconds / 60)} menit).`);
       return;
     }
-    if (pin === selected.pin) {
+    const result = await verifyStaffPin(selected, pin);
+    if (result.ok) {
       await recordPinAttempt(selected.id, true);
-      onApprove(selected);
+      onApprove(result.user);
     } else {
       const res = await recordPinAttempt(selected.id, false);
       setPin('');
       if (res.locked) {
         setError(`5x salah PIN. Akun ${selected.name} dikunci selama 5 menit.`);
       } else {
-        setError(`PIN manajer tidak sesuai (${res.fails}/5 percobaan).`);
+        setError(
+          result.message === 'PIN tidak sesuai.'
+            ? `PIN manajer tidak sesuai (${res.fails}/5 percobaan).`
+            : `${result.message} (${res.fails}/5 percobaan).`
+        );
       }
     }
   };
@@ -121,7 +127,8 @@ export function ManagerPinModal({
             >
               {approvers.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.name} ({u.role === 'owner' ? 'Pemilik' : 'Manajer'} · Demo PIN: {u.pin})
+                  {u.name} ({u.role === 'owner' ? 'Pemilik' : 'Manajer'}
+                  {u.pin ? ` · Demo PIN: ${u.pin}` : ''})
                 </option>
               ))}
             </select>

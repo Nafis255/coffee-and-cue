@@ -1,4 +1,4 @@
-import { signActorProofBrowser } from './crypto.js';
+import { sha256HexBrowser, signActorProofBrowser } from './crypto.js';
 import {
   getMeta,
   posDb,
@@ -216,6 +216,100 @@ export async function retryRejectedMutation(
   });
 }
 
+export type VerifyPinResult =
+  | { ok: true; user: LocalUser }
+  | { ok: false; message: string; serverRejected?: boolean };
+
+/**
+ * Verifies a staff PIN against /api/v1/auth/pin when online (refreshing pinProofKey
+ * and caching a salted SHA-256 verifier for offline login), with seamless offline fallback.
+ */
+export async function verifyStaffPin(
+  user: LocalUser,
+  candidatePin: string
+): Promise<VerifyPinResult> {
+  const simulateOffline = await getMeta<boolean>('simulateOffline', false);
+  const isOnline = !simulateOffline && (typeof navigator === 'undefined' || navigator.onLine);
+
+  if (isOnline) {
+    try {
+      const deviceToken = await getMeta<string>('deviceToken', '');
+      const res = await fetch('/api/v1/auth/pin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(deviceToken ? { 'X-Device-Token': deviceToken } : {}),
+        },
+        body: JSON.stringify({ userId: user.id, pin: candidatePin }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          user: {
+            id: string;
+            name: string;
+            role: LocalUser['role'];
+            pinProofKey?: string | null;
+            pinProofSalt?: string | null;
+          };
+        };
+        const salt = data.user.pinProofSalt ?? user.pinProofSalt ?? null;
+        const proofKey = data.user.pinProofKey ?? user.pinProofKey;
+        const verifier = salt ? await sha256HexBrowser(`${salt}:${candidatePin}`) : user.pinVerifier;
+        const updated: LocalUser = {
+          ...user,
+          name: data.user.name || user.name,
+          role: data.user.role || user.role,
+          pin: user.pin && user.pin === candidatePin ? user.pin : '',
+          pinProofKey: proofKey,
+          pinProofSalt: salt,
+          ...(verifier ? { pinVerifier: verifier } : {}),
+          active: true,
+        };
+        await posDb.users.put(updated);
+        return { ok: true, user: updated };
+      }
+
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        const errBody = (await res.json().catch(() => null)) as {
+          error?: { code?: string; message?: string };
+        } | null;
+        if (res.status === 403 && errBody?.error?.code === 'USER_INACTIVE') {
+          await posDb.users.update(user.id, { active: false });
+        }
+        return {
+          ok: false,
+          message: errBody?.error?.message ?? 'PIN tidak valid.',
+          serverRejected: true,
+        };
+      }
+    } catch {
+      // Network unreachable: continue to offline verification path below
+    }
+  }
+
+  if (user.pinVerifier && user.pinProofSalt) {
+    const candidateHash = await sha256HexBrowser(`${user.pinProofSalt}:${candidatePin}`);
+    if (candidateHash === user.pinVerifier) {
+      return { ok: true, user };
+    }
+    return { ok: false, message: 'PIN tidak sesuai.' };
+  }
+
+  if (user.pin) {
+    if (candidatePin === user.pin) {
+      return { ok: true, user };
+    }
+    return { ok: false, message: 'PIN tidak sesuai.' };
+  }
+
+  return {
+    ok: false,
+    message:
+      'Staf baru atau PIN yang baru direset memerlukan 1x login saat online untuk aktivasi offline di perangkat ini.',
+  };
+}
+
 export async function pullMasterData(): Promise<{ updatedMenus: number; error?: string }> {
   const simulateOffline = await getMeta<boolean>('simulateOffline', false);
   const deviceToken = await getMeta<string>('deviceToken', '');
@@ -300,6 +394,8 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
             id: string;
             name: string;
             role: LocalUser['role'];
+            pinProofSalt?: string | null;
+            version?: number;
             active: boolean;
             deactivatedAt?: string | null;
           }>;
@@ -367,12 +463,18 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
         const existingUsers = new Map((await posDb.users.toArray()).map((u) => [u.id, u]));
         for (const u of data.changes.users) {
           const prev = existingUsers.get(u.id);
+          const saltChanged = Boolean(
+            prev?.pinProofSalt && u.pinProofSalt && prev.pinProofSalt !== u.pinProofSalt
+          );
           await posDb.users.put({
             id: u.id,
             name: u.name,
             role: u.role,
-            pin: prev?.pin ?? '',
-            pinProofKey: prev?.pinProofKey ?? '',
+            pin: saltChanged ? '' : (prev?.pin ?? ''),
+            pinProofKey: saltChanged ? '' : (prev?.pinProofKey ?? ''),
+            pinProofSalt: u.pinProofSalt ?? prev?.pinProofSalt ?? null,
+            pinVerifier: saltChanged ? undefined : prev?.pinVerifier,
+            version: u.version ?? prev?.version,
             active: u.deactivatedAt ? false : u.active,
           });
         }

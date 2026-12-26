@@ -13,6 +13,7 @@ import { ManagerPinModal } from '../components/ManagerPinModal.js';
 
 const ACTIVITY_LABELS: Record<string, string> = {
   'shift.open': 'Buka Shift',
+  'shift.cashMovement': 'Kas Masuk / Keluar Shift',
   'shift.close': 'Tutup Shift',
   'order.create': 'Buat Pesanan',
   'order.addItems': 'Tambah Item Pesanan',

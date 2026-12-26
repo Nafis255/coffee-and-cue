@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { and, desc, eq, gte, inArray, isNull, lt, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte } from 'drizzle-orm';
 import {
   activityLogs,
   devices,
@@ -12,6 +12,7 @@ import {
   payments,
   playTables,
   settings,
+  shiftCashMovements,
   shifts,
   stockMovements,
   tableSessions,
@@ -722,6 +723,8 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
         closedAt: s.closedAt ? s.closedAt.toISOString() : null,
         openingCash: s.openingCash,
         closingCash: s.closingCash,
+        leftInDrawer: s.leftInDrawer,
+        cashDrop: s.cashDrop,
         closeNote: s.closeNote,
       })),
     });
@@ -735,14 +738,37 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       throw new ApiError('NOT_FOUND', 404, 'Shift tidak ditemukan');
     }
 
-    const [[cashier], [device], shiftOrders, shiftPayments] = await Promise.all([
-      db.select().from(users).where(eq(users.id, shift.userId)).limit(1),
+    const [allUsers, [device], shiftOrders, shiftPayments, cashMovementRows] = await Promise.all([
+      db.select({ id: users.id, name: users.name }).from(users),
       db.select().from(devices).where(eq(devices.id, shift.deviceId)).limit(1),
       db.select().from(orders).where(eq(orders.shiftId, shiftId)),
       db.select().from(payments).where(eq(payments.shiftId, shiftId)),
+      db
+        .select()
+        .from(shiftCashMovements)
+        .where(and(eq(shiftCashMovements.shiftId, shiftId), isNull(shiftCashMovements.deletedAt)))
+        .orderBy(asc(shiftCashMovements.createdAt)),
     ]);
 
+    const userNameById = new Map(allUsers.map((u) => [u.id, u.name]));
     const paidOrderIds = new Set(shiftOrders.filter((o) => o.status === 'paid').map((o) => o.id));
+    const externalOrderIds = Array.from(
+      new Set(
+        shiftPayments
+          .map((pm) => pm.orderId)
+          .filter((oid) => !shiftOrders.some((o) => o.id === oid))
+      )
+    );
+    if (externalOrderIds.length > 0) {
+      const extOrders = await db
+        .select({ id: orders.id, status: orders.status })
+        .from(orders)
+        .where(inArray(orders.id, externalOrderIds));
+      for (const eo of extOrders) {
+        if (eo.status === 'paid') paidOrderIds.add(eo.id);
+      }
+    }
+
     const voidCount = shiftOrders.filter((o) => o.status === 'void').length;
     const openCount = shiftOrders.filter((o) => o.status === 'open').length;
 
@@ -760,7 +786,22 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       if (pm.method === 'cash') cashSales += pm.amount;
     }
 
-    const expectedCash = shift.openingCash + cashSales;
+    let cashInTotal = 0;
+    let cashOutTotal = 0;
+    const cashMovements = cashMovementRows.map((mv) => {
+      if (mv.type === 'in') cashInTotal += mv.amount;
+      else cashOutTotal += mv.amount;
+      return {
+        id: mv.id,
+        type: mv.type as 'in' | 'out',
+        amount: mv.amount,
+        reason: mv.reason,
+        userName: userNameById.get(mv.userId) ?? 'Kasir',
+        createdAt: mv.createdAt.toISOString(),
+      };
+    });
+
+    const expectedCash = shift.openingCash + cashSales + cashInTotal - cashOutTotal;
     const actualCash = shift.closingCash;
     const cashVariance = actualCash !== null ? actualCash - expectedCash : null;
     const paymentsByMethod = Array.from(methodMap.values()).sort((a, b) => b.amount - a.amount);
@@ -771,9 +812,13 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
         [
           ...paymentsByMethod.map((m) => [m.method, m.count, m.amount]),
           ['Kas Awal', '', shift.openingCash],
+          ['Kas Masuk Shift', '', cashInTotal],
+          ['Kas Keluar Shift', '', -cashOutTotal],
           ['Kas Seharusnya', '', expectedCash],
           ['Kas Aktual', '', actualCash ?? ''],
           ['Selisih Kas', '', cashVariance ?? ''],
+          ['Setor Brankas', '', shift.cashDrop ?? ''],
+          ['Ditinggal di Laci', '', shift.leftInDrawer ?? ''],
         ]
       );
       return c.body(csv, 200, {
@@ -786,13 +831,15 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       shift: {
         id: shift.id,
         userId: shift.userId,
-        cashierName: cashier?.name ?? 'Kasir',
+        cashierName: userNameById.get(shift.userId) ?? 'Kasir',
         deviceId: shift.deviceId,
         deviceName: device?.name ?? 'Perangkat',
         openedAt: shift.openedAt.toISOString(),
         closedAt: shift.closedAt ? shift.closedAt.toISOString() : null,
         openingCash: shift.openingCash,
         closingCash: shift.closingCash,
+        leftInDrawer: shift.leftInDrawer,
+        cashDrop: shift.cashDrop,
         closeNote: shift.closeNote,
       },
       orderCount: paidOrderIds.size,
@@ -800,6 +847,9 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       voidCount,
       totalSales,
       cashSales,
+      cashInTotal,
+      cashOutTotal,
+      cashMovements,
       expectedCash,
       actualCash,
       cashVariance,

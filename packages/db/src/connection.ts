@@ -82,6 +82,27 @@ export async function connectPostgresDatabase(
           `ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS planned_minutes INTEGER CHECK (planned_minutes IS NULL OR planned_minutes > 0)`
         );
         await client.query(`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT`);
+        await client.query(
+          `ALTER TABLE shifts ADD COLUMN IF NOT EXISTS left_in_drawer INTEGER CHECK (left_in_drawer IS NULL OR left_in_drawer >= 0)`
+        );
+        await client.query(
+          `ALTER TABLE shifts ADD COLUMN IF NOT EXISTS cash_drop INTEGER CHECK (cash_drop IS NULL OR cash_drop >= 0)`
+        );
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS shift_cash_movements (
+            id UUID PRIMARY KEY,
+            shift_id UUID NOT NULL REFERENCES shifts(id),
+            user_id UUID NOT NULL REFERENCES users(id),
+            type TEXT NOT NULL CHECK (type IN ('in', 'out')),
+            amount INTEGER NOT NULL CHECK (amount > 0),
+            reason TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            deleted_at TIMESTAMPTZ
+          )
+        `);
+        await client.query(
+          `CREATE INDEX IF NOT EXISTS shift_cash_movements_shift_idx ON shift_cash_movements(shift_id, created_at)`
+        );
       }
     }
   } finally {
@@ -119,6 +140,7 @@ export async function resetDemoDatabase(db: AnyPgDb, days = 90): Promise<SeedSum
   await db.delete(schema.payments);
   await db.delete(schema.orderItems);
   await db.delete(schema.orders);
+  await db.delete(schema.shiftCashMovements);
   await db.delete(schema.shifts);
   await db.delete(schema.recipeLines);
   await db.delete(schema.ratePlans);

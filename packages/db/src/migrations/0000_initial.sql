@@ -105,10 +105,24 @@ CREATE TABLE shifts (
   closed_at TIMESTAMPTZ,
   opening_cash INTEGER NOT NULL CHECK (opening_cash >= 0),
   closing_cash INTEGER CHECK (closing_cash IS NULL OR closing_cash >= 0),
+  left_in_drawer INTEGER CHECK (left_in_drawer IS NULL OR left_in_drawer >= 0),
+  cash_drop INTEGER CHECK (cash_drop IS NULL OR cash_drop >= 0),
   close_note TEXT,
   CONSTRAINT shifts_closed_after_opened CHECK (closed_at IS NULL OR closed_at >= opened_at)
 );
 CREATE UNIQUE INDEX shifts_one_open_per_device_uidx ON shifts(device_id) WHERE closed_at IS NULL;
+
+CREATE TABLE shift_cash_movements (
+  id UUID PRIMARY KEY,
+  shift_id UUID NOT NULL REFERENCES shifts(id),
+  user_id UUID NOT NULL REFERENCES users(id),
+  type TEXT NOT NULL CHECK (type IN ('in', 'out')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  reason TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+CREATE INDEX shift_cash_movements_shift_idx ON shift_cash_movements(shift_id, created_at);
 
 CREATE TABLE orders (
   id UUID PRIMARY KEY,

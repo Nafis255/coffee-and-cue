@@ -663,6 +663,22 @@ export const A9Reports: React.FC = () => {
                 <span className="text-[#8a786b]">Penjualan Tunai</span>
                 <span className="font-semibold">{formatRp(shiftDetail.cashSales)}</span>
               </div>
+              {(shiftDetail.cashInTotal ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-[#8a786b]">Kas Masuk Shift</span>
+                  <span className="font-semibold text-[#163B28]">
+                    +{formatRp(shiftDetail.cashInTotal ?? 0)}
+                  </span>
+                </div>
+              )}
+              {(shiftDetail.cashOutTotal ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-[#8a786b]">Kas Keluar Shift</span>
+                  <span className="font-semibold text-rose-700">
+                    -{formatRp(shiftDetail.cashOutTotal ?? 0)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between font-semibold text-sm pt-1 border-t border-[#2a1d15]/10">
                 <span>Kas Seharusnya</span>
                 <span>{formatRp(shiftDetail.expectedCash)}</span>
@@ -686,6 +702,30 @@ export const A9Reports: React.FC = () => {
                   </span>
                 </div>
               )}
+              {(shiftDetail.shift.cashDrop !== null && shiftDetail.shift.cashDrop !== undefined) ||
+              (shiftDetail.shift.leftInDrawer !== null &&
+                shiftDetail.shift.leftInDrawer !== undefined) ? (
+                <div className="pt-2 border-t border-[#2a1d15]/10 space-y-1.5">
+                  {shiftDetail.shift.cashDrop !== null &&
+                    shiftDetail.shift.cashDrop !== undefined && (
+                      <div className="flex justify-between">
+                        <span className="text-[#8a786b]">Setor Brankas</span>
+                        <span className="font-semibold text-[#7a4a2b]">
+                          {formatRp(shiftDetail.shift.cashDrop)}
+                        </span>
+                      </div>
+                    )}
+                  {shiftDetail.shift.leftInDrawer !== null &&
+                    shiftDetail.shift.leftInDrawer !== undefined && (
+                      <div className="flex justify-between">
+                        <span className="text-[#8a786b]">Ditinggal di Laci (Modal Shift Berikutnya)</span>
+                        <span className="font-semibold text-[#2a1d15]">
+                          {formatRp(shiftDetail.shift.leftInDrawer)}
+                        </span>
+                      </div>
+                    )}
+                </div>
+              ) : null}
               {shiftDetail.shift.closeNote && (
                 <div className="pt-2 border-t border-[#2a1d15]/10">
                   <div className="text-[11px] font-semibold text-[#8a786b]">Catatan Tutup Shift / Selisih Kas</div>
@@ -697,23 +737,60 @@ export const A9Reports: React.FC = () => {
             </div>
           </div>
 
-          <div className="admin-card p-5 space-y-3">
-            <h2 className="text-base font-semibold text-[#2a1d15]">Penjualan per Metode</h2>
-            <div className="space-y-2 tabular-nums text-xs">
-              {shiftDetail.paymentsByMethod.map((pm) => (
-                <div
-                  key={pm.method}
-                  className="flex items-center justify-between rounded-2xl bg-white/80 px-3.5 py-2.5 border border-[#2a1d15]/8"
-                >
-                  <span className="font-semibold uppercase text-[#2a1d15]">{pm.method}</span>
-                  <span className="text-[#8a786b]">{pm.count} transaksi</span>
-                  <span className="font-semibold text-[#7a4a2b]">{formatRp(pm.amount)}</span>
-                </div>
-              ))}
-              {shiftDetail.paymentsByMethod.length === 0 && (
-                <div className="text-[#8a786b] py-4 text-center">Belum ada pembayaran di shift ini.</div>
-              )}
+          <div className="space-y-4">
+            <div className="admin-card p-5 space-y-3">
+              <h2 className="text-base font-semibold text-[#2a1d15]">Penjualan per Metode</h2>
+              <div className="space-y-2 tabular-nums text-xs">
+                {shiftDetail.paymentsByMethod.map((pm) => (
+                  <div
+                    key={pm.method}
+                    className="flex items-center justify-between rounded-2xl bg-white/80 px-3.5 py-2.5 border border-[#2a1d15]/8"
+                  >
+                    <span className="font-semibold uppercase text-[#2a1d15]">{pm.method}</span>
+                    <span className="text-[#8a786b]">{pm.count} transaksi</span>
+                    <span className="font-semibold text-[#7a4a2b]">{formatRp(pm.amount)}</span>
+                  </div>
+                ))}
+                {shiftDetail.paymentsByMethod.length === 0 && (
+                  <div className="text-[#8a786b] py-4 text-center">Belum ada pembayaran di shift ini.</div>
+                )}
+              </div>
             </div>
+
+            {(shiftDetail.cashMovements?.length ?? 0) > 0 && (
+              <div className="admin-card p-5 space-y-3">
+                <h2 className="text-base font-semibold text-[#2a1d15]">
+                  Rincian Kas Masuk / Keluar ({shiftDetail.cashMovements!.length})
+                </h2>
+                <div className="space-y-2 text-xs">
+                  {shiftDetail.cashMovements!.map((mv) => (
+                    <div
+                      key={mv.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-white/80 px-3.5 py-2.5 border border-[#2a1d15]/8"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[#2a1d15] truncate">{mv.reason}</div>
+                        <div className="text-[11px] text-[#8a786b]">
+                          {mv.userName} ·{' '}
+                          {new Date(mv.createdAt).toLocaleTimeString('id-ID', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                      </div>
+                      <span
+                        className={`font-bold tabular-nums shrink-0 ${
+                          mv.type === 'in' ? 'text-[#163B28]' : 'text-rose-700'
+                        }`}
+                      >
+                        {mv.type === 'in' ? '+' : '-'}
+                        {formatRp(mv.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

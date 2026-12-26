@@ -25,7 +25,7 @@ import {
 } from '@coffee-and-cue/db';
 import { calculateOrderTotals } from '@coffee-and-cue/shared';
 import { createApp } from '../app.js';
-import { hashToken } from '../crypto.js';
+import { hashToken, signActorProof } from '../crypto.js';
 import { RealtimeEventBus, type RealtimeEvent } from '../realtime.js';
 import type { AppDb } from '../sync-engine.js';
 
@@ -615,5 +615,178 @@ describe('M4 Reports, Orders & Audit Log API', () => {
     expect(logBody.logs).toHaveLength(1);
     expect(logBody.logs[0]?.entityId).toBe(ctx.paidOrderId);
     expect(logBody.logs[0]?.userName).toBe('Owner M4');
+  });
+
+  it('Batch 2: supports new staff PIN auth, PIN reset salt rotation, and synced shift cash movements & handover in A9 shift report', async () => {
+    // 1. Register a POS device
+    const regDevRes = await ctx.app.request('/api/v1/auth/devices', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ctx.ownerToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Tablet Kasir Batch 2' }),
+    });
+    expect(regDevRes.status).toBe(201);
+    const { deviceToken } = (await regDevRes.json()) as { deviceToken: string };
+
+    // 2. Create a brand-new cashier via A12 endpoint with 6-digit PIN
+    const createStaffRes = await ctx.app.request('/api/v1/users', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ctx.ownerToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Dina Barista', role: 'cashier', pin: '654321' }),
+    });
+    expect(createStaffRes.status).toBe(201);
+    const { user: newStaff } = (await createStaffRes.json()) as { user: { id: string } };
+
+    // 3. New staff logs in via /api/v1/auth/pin and receives pinProofKey + pinProofSalt
+    const pinLogin1 = await ctx.app.request('/api/v1/auth/pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({ userId: newStaff.id, pin: '654321' }),
+    });
+    expect(pinLogin1.status).toBe(200);
+    const pinData1 = (await pinLogin1.json()) as {
+      user: { id: string; pinProofKey: string; pinProofSalt: string };
+    };
+    expect(pinData1.user.pinProofKey).toBeTruthy();
+    expect(pinData1.user.pinProofSalt).toBeTruthy();
+
+    // 4. Owner resets PIN -> salt rotates, old PIN rejected, new PIN accepted
+    const resetRes = await ctx.app.request(`/api/v1/users/${newStaff.id}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${ctx.ownerToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ pin: '987654' }),
+    });
+    expect(resetRes.status).toBe(200);
+
+    const oldPinRes = await ctx.app.request('/api/v1/auth/pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({ userId: newStaff.id, pin: '654321' }),
+    });
+    expect(oldPinRes.status).toBe(401);
+
+    const newPinRes = await ctx.app.request('/api/v1/auth/pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': deviceToken },
+      body: JSON.stringify({ userId: newStaff.id, pin: '987654' }),
+    });
+    expect(newPinRes.status).toBe(200);
+    const pinData2 = (await newPinRes.json()) as {
+      user: { id: string; pinProofKey: string; pinProofSalt: string };
+    };
+    expect(pinData2.user.pinProofSalt).not.toBe(pinData1.user.pinProofSalt);
+
+    // 5. Sync shift.open -> shift.cashMovement (add in, add out, add+delete out) -> shift.close with handover
+    const newShiftId = randomUUID();
+    const mvInId = randomUUID();
+    const mvOutId = randomUUID();
+    const mvDelId = randomUUID();
+    const proofKey = pinData2.user.pinProofKey;
+    const occurredAt = '2026-06-11T04:00:00.000Z';
+
+    const makeCmd = (seq: number, type: string, payload: Record<string, unknown>) => {
+      const mutationId = randomUUID();
+      return {
+        mutationId,
+        seq,
+        type,
+        actorUserId: newStaff.id,
+        actorProof: signActorProof(proofKey, {
+          mutationId,
+          seq,
+          type,
+          actorUserId: newStaff.id,
+        }),
+        occurredAt,
+        payload,
+      };
+    };
+
+    const pushRes = await ctx.app.request('/api/v1/sync/push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': deviceToken,
+        'X-Device-Time': occurredAt,
+      },
+      body: JSON.stringify({
+        commands: [
+          makeCmd(1, 'shift.open', { shiftId: newShiftId, openingCash: 200000 }),
+          makeCmd(2, 'shift.cashMovement', {
+            action: 'add',
+            movementId: mvInId,
+            shiftId: newShiftId,
+            movementType: 'in',
+            amount: 100000,
+            reason: 'Tambah uang receh kembalian',
+          }),
+          makeCmd(3, 'shift.cashMovement', {
+            action: 'add',
+            movementId: mvOutId,
+            shiftId: newShiftId,
+            movementType: 'out',
+            amount: 35000,
+            reason: 'Beli es batu kristal',
+          }),
+          makeCmd(4, 'shift.cashMovement', {
+            action: 'add',
+            movementId: mvDelId,
+            shiftId: newShiftId,
+            movementType: 'out',
+            amount: 15000,
+            reason: 'Salah ketik',
+          }),
+          makeCmd(5, 'shift.cashMovement', {
+            action: 'delete',
+            movementId: mvDelId,
+            shiftId: newShiftId,
+          }),
+          makeCmd(6, 'shift.close', {
+            shiftId: newShiftId,
+            closingCash: 265000,
+            leftInDrawer: 100000,
+            cashDrop: 165000,
+            closeNote: 'Setor Brankas: Rp 165.000 | Ditinggal di Laci: Rp 100.000',
+          }),
+        ],
+      }),
+    });
+    expect(pushRes.status).toBe(200);
+    const pushBody = (await pushRes.json()) as {
+      results: Array<{ status: string; error?: { code: string; message: string } }>;
+    };
+    expect(pushBody.results.every((r) => r.status === 'applied')).toBe(true);
+
+    // 6. Verify A9 shift report computes expectedCash = openingCash + cashSales + cashIn - cashOut
+    const shiftReportRes = await ctx.app.request(`/api/v1/reports/shifts/${newShiftId}`, {
+      headers: { Authorization: `Bearer ${ctx.ownerToken}` },
+    });
+    expect(shiftReportRes.status).toBe(200);
+    const shiftReport = (await shiftReportRes.json()) as {
+      shift: { leftInDrawer: number | null; cashDrop: number | null; cashierName: string };
+      cashInTotal: number;
+      cashOutTotal: number;
+      expectedCash: number;
+      actualCash: number | null;
+      cashVariance: number | null;
+      cashMovements: Array<{ id: string; type: string; amount: number; reason: string }>;
+    };
+    expect(shiftReport.shift.cashierName).toBe('Dina Barista');
+    expect(shiftReport.shift.leftInDrawer).toBe(100000);
+    expect(shiftReport.shift.cashDrop).toBe(165000);
+    expect(shiftReport.cashInTotal).toBe(100000);
+    expect(shiftReport.cashOutTotal).toBe(35000);
+    expect(shiftReport.expectedCash).toBe(265000);
+    expect(shiftReport.actualCash).toBe(265000);
+    expect(shiftReport.cashVariance).toBe(0);
+    expect(shiftReport.cashMovements).toHaveLength(2);
   });
 });
