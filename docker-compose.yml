@@ -2,6 +2,8 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
     ports:
       - "80:80"
       - "443:443"
@@ -34,10 +36,12 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3001
+      APP_URL: ${APP_URL:-http://localhost}
       DATABASE_URL: ${DATABASE_URL:-postgres://coffeecue:coffeecue_secret@postgres:5432/coffeecue}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       SESSION_SECRET: ${SESSION_SECRET:-change-me-in-production}
       DEMO_MODE: ${DEMO_MODE:-true}
+      DEMO_SEED_DAYS: ${DEMO_SEED_DAYS:-14}
       SENTRY_DSN: ${SENTRY_DSN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:

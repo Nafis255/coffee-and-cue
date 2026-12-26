@@ -2,9 +2,16 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json turbo.json ./
-COPY packages ./packages
-COPY apps/web ./apps/web
+COPY packages/shared/package.json ./packages/shared/
+COPY packages/db/package.json ./packages/db/
+COPY packages/ui/package.json ./packages/ui/
+COPY apps/api/package.json ./apps/api/
+COPY apps/web/package.json ./apps/web/
+COPY apps/pos/package.json ./apps/pos/
 RUN pnpm install --frozen-lockfile
+COPY packages/shared ./packages/shared
+COPY packages/ui ./packages/ui
+COPY apps/web ./apps/web
 RUN pnpm --filter @coffee-and-cue/shared build \
   && pnpm --filter @coffee-and-cue/ui build \
   && pnpm --filter @coffee-and-cue/web build

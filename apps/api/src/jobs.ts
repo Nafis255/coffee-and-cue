@@ -1,4 +1,5 @@
-import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
+import { Queue, Worker, type Job } from 'bullmq';
+import { Redis } from 'ioredis';
 import { and, eq, gte, isNull, lt } from 'drizzle-orm';
 import { ingredients, orders, stockMovements } from '@coffee-and-cue/db';
 import { resetDemoDatabase } from '@coffee-and-cue/db';
@@ -29,18 +30,12 @@ export interface JobQueueController {
   close: () => Promise<void>;
 }
 
-function parseRedisConnection(redisUrl: string): ConnectionOptions {
-  const parsed = new URL(redisUrl);
-  return {
-    host: parsed.hostname || '127.0.0.1',
-    port: parsed.port ? Number(parsed.port) : 6379,
-    ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
-    ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
-    ...(parsed.protocol === 'rediss:' ? { tls: {} } : {}),
+function createRedisClient(redisUrl: string): Redis {
+  return new Redis(redisUrl, {
     maxRetriesPerRequest: null,
     enableReadyCheck: false,
     retryStrategy: (times: number) => Math.min(times * 500, 5000),
-  };
+  });
 }
 
 export async function executeJobLogic(
@@ -175,8 +170,21 @@ export function createJobQueue(deps: {
   }
 
   let healthy = true;
-  const connection = parseRedisConnection(deps.redisUrl);
-  const queue = new Queue(QUEUE_NAME, { connection });
+  const queueConnection = createRedisClient(deps.redisUrl);
+  const workerConnection = createRedisClient(deps.redisUrl);
+  queueConnection.on('error', (err) => {
+    healthy = false;
+    logger.warn({ err: err.message }, 'redis_queue_connection_error');
+  });
+  workerConnection.on('error', (err) => {
+    healthy = false;
+    logger.warn({ err: err.message }, 'redis_worker_connection_error');
+  });
+  queueConnection.on('ready', () => {
+    healthy = true;
+  });
+
+  const queue = new Queue(QUEUE_NAME, { connection: queueConnection });
   queue.on('error', (err) => {
     healthy = false;
     logger.warn({ err: err.message }, 'bullmq_queue_error');
@@ -188,7 +196,7 @@ export function createJobQueue(deps: {
       healthy = true;
       return runDirect(job.name as JobName, (job.data as Record<string, unknown>) ?? {});
     },
-    { connection, concurrency: 2 }
+    { connection: workerConnection, concurrency: 2 }
   );
 
   worker.on('error', (err) => {
@@ -252,6 +260,8 @@ export function createJobQueue(deps: {
     close: async () => {
       await worker.close().catch(() => {});
       await queue.close().catch(() => {});
+      await workerConnection.quit().catch(() => {});
+      await queueConnection.quit().catch(() => {});
     },
   };
 }

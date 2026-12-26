@@ -1,0 +1,39 @@
+# Git & CI
+.git
+.github
+
+# Dependencies & build caches
+node_modules
+**/node_modules
+dist
+**/dist
+.turbo
+**/.turbo
+.cache
+*.log
+
+# Secrets (loaded at runtime via docker-compose / env)
+.env
+.env.*
+!.env.example
+
+# Non-production prototypes, docs, tests & backups
+ui-prototype
+ui-prototype-v2
+ui-prototype-backup-*
+docs
+e2e
+playwright-report
+test-results
+backups
+
+# Agent & OS metadata
+.agent
+.agents
+.antislop-pixel
+.impeccable
+agent
+.DS_Store
+Thumbs.db
+desktop.ini
+*.md
