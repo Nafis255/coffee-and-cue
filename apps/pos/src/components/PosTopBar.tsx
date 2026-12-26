@@ -1,5 +1,8 @@
-import { motion } from 'motion/react';
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeftRight,
+  ChevronDown,
   Clock,
   CloudUpload,
   LayoutGrid,
@@ -9,6 +12,7 @@ import {
   RefreshCw,
   Sun,
   Timer,
+  Users,
   Wallet,
   Wifi,
   WifiOff,
@@ -32,6 +36,7 @@ interface PosTopBarProps {
   onToggleOffline: () => void;
   theme: 'night' | 'day';
   onToggleTheme: () => void;
+  onOpenCashMovement: () => void;
   onLogout: () => void;
 }
 
@@ -51,9 +56,30 @@ export function PosTopBar({
   onToggleOffline,
   theme,
   onToggleTheme,
+  onOpenCashMovement,
   onLogout,
 }: PosTopBarProps) {
   const isDark = theme === 'night';
+  const [exitMenuOpen, setExitMenuOpen] = useState(false);
+  const exitMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exitMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (exitMenuRef.current && !exitMenuRef.current.contains(e.target as Node)) {
+        setExitMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExitMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [exitMenuOpen]);
 
   const navTabs: Array<{
     id: PosScreen;
@@ -65,7 +91,6 @@ export function PosTopBar({
     { id: 'K3', label: 'Menu', icon: LayoutGrid },
     { id: 'K4', label: 'Meja Biliar', icon: Timer, badge: runningTablesCount > 0 ? runningTablesCount : undefined },
     { id: 'K7', label: 'Terbuka', icon: ReceiptText, badge: openOrdersCount },
-    { id: 'K8', label: 'Tutup Shift', icon: Wallet },
     {
       id: 'K9',
       label: 'Sinkronisasi',
@@ -219,15 +244,119 @@ export function PosTopBar({
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          <button
-            type="button"
-            onClick={onLogout}
-            title="Ganti Kasir (K1)"
-            className="min-h-[44px] px-3.5 rounded-full bg-[#1E140F] border border-[#D9A66C]/22 text-[#F5ECE2] hover:bg-[#2C1E16] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <LogOut className="w-4 h-4 text-[#D9A66C]" />
-            <span className="hidden sm:inline">Ganti Kasir</span>
-          </button>
+          <div ref={exitMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setExitMenuOpen((v) => !v)}
+              aria-expanded={exitMenuOpen}
+              aria-haspopup="menu"
+              title="Menu shift & ganti kasir"
+              className={`min-h-[44px] px-3.5 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                activeScreen === 'K8'
+                  ? 'bg-[#D9A66C] border-[#D9A66C] text-[#1A100A]'
+                  : exitMenuOpen
+                    ? 'bg-[#2C1E16] border-[#D9A66C] text-[#F5ECE2]'
+                    : 'bg-[#1E140F] border-[#D9A66C]/22 text-[#F5ECE2] hover:bg-[#2C1E16]'
+              }`}
+            >
+              <LogOut
+                className={`w-4 h-4 ${activeScreen === 'K8' ? 'text-[#1A100A]' : 'text-[#D9A66C]'}`}
+              />
+              <span className="hidden sm:inline">{user.name.split(' ')[0]}</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  activeScreen === 'K8' ? 'text-[#1A100A]' : 'text-[#C4B2A2]'
+                } ${exitMenuOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            <AnimatePresence>
+              {exitMenuOpen && (
+                <motion.div
+                  role="menu"
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                  transition={{ duration: 0.14 }}
+                  className="absolute right-0 mt-2 w-72 rounded-2xl border border-[#D9A66C]/25 bg-[#18100C]/98 p-2 text-[#F5ECE2] shadow-2xl backdrop-blur-xl z-50"
+                >
+                  <div className="px-3 py-2 border-b border-white/10">
+                    <div className="text-[11px] uppercase tracking-wider text-[#C4B2A2]">
+                      Kasir Aktif: <strong className="text-[#F5ECE2]">{user.name}</strong>
+                    </div>
+                    <div className="text-[11px] text-[#D9A66C] mt-0.5">
+                      Pemegang Laci Kas: {shiftOwnerName ?? shift.userName}
+                    </div>
+                  </div>
+
+                  <div className="pt-1.5 space-y-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setExitMenuOpen(false);
+                        onLogout();
+                      }}
+                      className="w-full rounded-xl px-3 py-2.5 text-left hover:bg-white/8 transition flex items-start gap-2.5 cursor-pointer"
+                    >
+                      <Users className="w-4 h-4 text-[#D9A66C] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="text-xs font-semibold text-[#F5ECE2]">
+                          Ganti Kasir Sementara
+                        </div>
+                        <div className="text-[11px] text-[#C4B2A2] leading-snug mt-0.5">
+                          Laci kas &amp; shift tetap berjalan. Cocok untuk istirahat atau bantu antrean.
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setExitMenuOpen(false);
+                        onOpenCashMovement();
+                      }}
+                      className="w-full rounded-xl px-3 py-2.5 text-left hover:bg-white/8 transition flex items-start gap-2.5 cursor-pointer"
+                    >
+                      <ArrowLeftRight className="w-4 h-4 text-[#D9A66C] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="text-xs font-semibold text-[#F5ECE2]">
+                          Catat Kas Masuk / Keluar
+                          {(shift.cashMovements?.length ?? 0) > 0
+                            ? ` (${shift.cashMovements!.length})`
+                            : ''}
+                        </div>
+                        <div className="text-[11px] text-[#C4B2A2] leading-snug mt-0.5">
+                          Beli es batu/kurir COD atau tambah uang kembalian di tengah shift.
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setExitMenuOpen(false);
+                        onNavigate('K8');
+                      }}
+                      className="w-full rounded-xl px-3 py-2.5 text-left hover:bg-[#D9A66C]/15 transition flex items-start gap-2.5 cursor-pointer"
+                    >
+                      <Wallet className="w-4 h-4 text-[#D9A66C] shrink-0 mt-0.5" />
+                      <div>
+                        <div className="text-xs font-semibold text-[#D9A66C]">
+                          Tutup Shift &amp; Hitung Kas
+                        </div>
+                        <div className="text-[11px] text-[#C4B2A2] leading-snug mt-0.5">
+                          Akhiri shift sekarang, hitung uang fisik, dan serah terima laci kas.
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </div>
     </header>

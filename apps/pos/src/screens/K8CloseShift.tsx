@@ -1,21 +1,41 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, AlertTriangle, Wallet } from 'lucide-react';
+import { AlertTriangle, Calculator, CheckCircle2, EyeOff, Lock, ShieldCheck, Wallet } from 'lucide-react';
+import { ManagerPinModal } from '../components/ManagerPinModal.js';
 import type { LocalOrder, LocalShift, LocalUser } from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
+
+export interface ShiftCloseHandover {
+  leftInDrawer: number;
+  cashDrop: number;
+}
 
 interface K8CloseShiftProps {
   shift: LocalShift;
   activeUser: LocalUser;
+  users: LocalUser[];
   shiftOwnerName?: string;
   orders: LocalOrder[];
   theme: 'night' | 'day';
   varianceNoteThreshold?: number;
-  onCloseShift: (closingCash: number, closeNote: string) => Promise<void>;
+  onCloseShift: (closingCash: number, closeNote: string, handover: ShiftCloseHandover) => Promise<void>;
+}
+
+function cleanDigits(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.replace(/^0+(?=\d)/, '');
+}
+
+function formatInputNumber(digits: string): string {
+  if (!digits) return '';
+  const n = Number.parseInt(digits, 10);
+  return Number.isFinite(n) ? n.toLocaleString('id-ID') : '';
 }
 
 export function K8CloseShift({
   shift,
   activeUser,
+  users,
   shiftOwnerName,
   orders,
   theme,
@@ -23,8 +43,10 @@ export function K8CloseShift({
   onCloseShift,
 }: K8CloseShiftProps) {
   const isNight = theme === 'night';
+  const isCashier = activeUser.role === 'cashier';
   const ownerName = shiftOwnerName ?? shift.userName;
   const isDifferentCloser = shift.userId !== activeUser.id;
+  const requiresManagerApproval = isDifferentCloser && isCashier;
   const openOrders = useMemo(() => orders.filter((o) => o.status === 'open'), [orders]);
   const openCount = openOrders.length;
   const runningTableCount = useMemo(
@@ -64,44 +86,108 @@ export function K8CloseShift({
       }
     }
 
-    const expectedCash = shift.openingCash + cashSales - cashVoidRefunds;
+    let cashInTotal = 0;
+    let cashOutTotal = 0;
+    for (const mv of shift.cashMovements ?? []) {
+      if (mv.type === 'in') cashInTotal += mv.amount;
+      if (mv.type === 'out') cashOutTotal += mv.amount;
+    }
+
+    const expectedCash =
+      shift.openingCash + cashSales - cashVoidRefunds + cashInTotal - cashOutTotal;
     return {
       paidCount,
       voidCount,
       cashSales,
       cashVoidRefunds,
+      cashInTotal,
+      cashOutTotal,
       qrisSales,
       transferSales,
       debitSales,
       totalSales: cashSales + qrisSales + transferSales + debitSales,
       expectedCash,
     };
-  }, [orders, shift.id, shift.openingCash]);
+  }, [orders, shift.id, shift.openingCash, shift.cashMovements]);
 
-  const [countedText, setCountedText] = useState(String(summary.expectedCash));
+  const [countedText, setCountedText] = useState('');
+  const [handoverMode, setHandoverMode] = useState<'drop_all' | 'keep_float'>('drop_all');
+  const [leftInDrawerText, setLeftInDrawerText] = useState('0');
+  const [revealed, setRevealed] = useState(!isCashier);
   const [note, setNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [countError, setCountError] = useState<string | null>(null);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  const countedCash = Math.max(0, Number.parseInt(countedText.replace(/\D/g, '') || '0', 10));
+  const hasEnteredCash = countedText.trim().length > 0;
+  const countedCash = Math.max(0, Number.parseInt(countedText || '0', 10));
+  const rawLeftInDrawer =
+    handoverMode === 'drop_all' ? 0 : Math.max(0, Number.parseInt(leftInDrawerText || '0', 10));
+  const leftInDrawer = Math.min(countedCash, rawLeftInDrawer);
+  const cashDrop = Math.max(0, countedCash - leftInDrawer);
   const variance = countedCash - summary.expectedCash;
-  const requiresNote = Math.abs(variance) > varianceNoteThreshold;
+  const isBlindLocked = isCashier && !revealed;
+  const requiresNote = !isBlindLocked && hasEnteredCash && Math.abs(variance) > varianceNoteThreshold;
+
+  const handleRevealCheck = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.preventDefault();
+    e?.stopPropagation();
+    if (!hasEnteredCash) {
+      setCountError('Masukkan jumlah uang tunai hasil hitung fisik di laci terlebih dahulu.');
+      return;
+    }
+    setCountError(null);
+    setRevealed(true);
+  };
+
+  const executeCloseShift = async (approver?: LocalUser) => {
+    setSubmitting(true);
+    try {
+      const tags = [
+        `Setor Brankas: ${formatRp(cashDrop)}`,
+        `Ditinggal di Laci: ${formatRp(leftInDrawer)}`,
+      ];
+      if (summary.cashInTotal > 0) {
+        tags.push(`Kas Masuk: +${formatRp(summary.cashInTotal)}`);
+      }
+      if (summary.cashOutTotal > 0) {
+        tags.push(`Kas Keluar: -${formatRp(summary.cashOutTotal)}`);
+      }
+      if (approver) {
+        tags.push(`Disetujui: ${approver.name}`);
+      }
+      const handoverSummary = `[${tags.join(' | ')}]`;
+      const combinedNote = note.trim() ? `${note.trim()} ${handoverSummary}` : handoverSummary;
+      await onCloseShift(countedCash, combinedNote, { leftInDrawer, cashDrop });
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasEnteredCash) {
+      setCountError('Masukkan jumlah uang tunai hasil hitung fisik di laci terlebih dahulu.');
+      return;
+    }
+    if (isBlindLocked) {
+      handleRevealCheck();
+      return;
+    }
     if (requiresNote && !note.trim()) {
       setNoteError(
         `Selisih kas melampaui ${formatRp(varianceNoteThreshold)}. Catatan penjelasan wajib diisi.`
       );
       return;
     }
+    setCountError(null);
     setNoteError(null);
-    setSubmitting(true);
-    try {
-      await onCloseShift(countedCash, note.trim());
-    } finally {
-      setSubmitting(false);
+    if (requiresManagerApproval) {
+      setPinModalOpen(true);
+      return;
     }
+    await executeCloseShift();
   };
 
   return (
@@ -124,8 +210,10 @@ export function K8CloseShift({
           <AlertTriangle className="h-5 w-5 shrink-0 text-[#D9A66C] mt-0.5" />
           <div>
             Shift laci kas ini dibuka oleh <strong>{ownerName}</strong> dan belum ditutup saat ganti kasir.
-            Anda saat ini masuk sebagai <strong>{activeUser.name}</strong>. Setelah shift ini ditutup,
-            Anda dapat membuka shift baru atas nama Anda sendiri.
+            Anda saat ini masuk sebagai <strong>{activeUser.name}</strong>.
+            {requiresManagerApproval
+              ? ' Karena ini bukan shift Anda, penutupan laci kas memerlukan persetujuan PIN Manajer atau Pemilik.'
+              : ' Setelah shift ini ditutup, shift baru dapat dibuka atas nama kasir yang bertugas.'}
           </div>
         </div>
       )}
@@ -145,7 +233,22 @@ export function K8CloseShift({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {/* Left: Expected Summary */}
         <div className={`rounded-3xl p-6 space-y-3 text-sm ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-          <h2 className="font-display text-2xl font-semibold">Rekap Sistem</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-2xl font-semibold">Rekap Sistem</h2>
+            {isBlindLocked && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C]/15 px-2.5 py-1 text-[11px] font-semibold text-[#D9A66C]">
+                <EyeOff className="h-3 w-3" />
+                Hitung Mandiri
+              </span>
+            )}
+          </div>
+
+          {isBlindLocked && (
+            <div className="rounded-2xl border border-[#D9A66C]/30 bg-[#D9A66C]/10 px-3.5 py-2.5 text-xs leading-relaxed">
+              Total tunai sistem disembunyikan sementara agar kasir menghitung uang fisik di laci secara objektif terlebih dahulu.
+            </div>
+          )}
+
           <div className="space-y-2 text-xs pt-2 border-t border-white/10">
             <div className="flex justify-between">
               <span className="opacity-70">Transaksi Lunas / Dibatalkan</span>
@@ -159,12 +262,32 @@ export function K8CloseShift({
             </div>
             <div className="flex justify-between">
               <span className="opacity-70">Penjualan Tunai</span>
-              <span className="tabular-nums font-semibold">{formatRp(summary.cashSales)}</span>
+              <span className="tabular-nums font-semibold">
+                {isBlindLocked ? '••••••••' : formatRp(summary.cashSales)}
+              </span>
             </div>
             {summary.cashVoidRefunds > 0 && (
               <div className="flex justify-between text-rose-400">
-                <span>Pengembalian Tunai (Void Lunas)</span>
-                <span className="tabular-nums font-semibold">-{formatRp(summary.cashVoidRefunds)}</span>
+                <span>Pengembalian Tunai (Batal Lunas)</span>
+                <span className="tabular-nums font-semibold">
+                  {isBlindLocked ? '••••••••' : `-${formatRp(summary.cashVoidRefunds)}`}
+                </span>
+              </div>
+            )}
+            {summary.cashInTotal > 0 && (
+              <div className="flex justify-between text-emerald-400">
+                <span>Kas Masuk Tengah Shift</span>
+                <span className="tabular-nums font-semibold">
+                  {isBlindLocked ? '••••••••' : `+${formatRp(summary.cashInTotal)}`}
+                </span>
+              </div>
+            )}
+            {summary.cashOutTotal > 0 && (
+              <div className="flex justify-between text-rose-400">
+                <span>Kas Keluar Tengah Shift</span>
+                <span className="tabular-nums font-semibold">
+                  {isBlindLocked ? '••••••••' : `-${formatRp(summary.cashOutTotal)}`}
+                </span>
               </div>
             )}
             <div className="flex justify-between">
@@ -181,9 +304,16 @@ export function K8CloseShift({
             </div>
           </div>
 
-          <div className="border-t border-white/10 pt-3 flex justify-between text-base font-bold">
+          <div className="border-t border-white/10 pt-3 flex justify-between items-center text-base font-bold">
             <span>Kas Seharusnya di Laci</span>
-            <span className="tabular-nums text-[#D9A66C]">{formatRp(summary.expectedCash)}</span>
+            {isBlindLocked ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D9A66C]">
+                <Lock className="h-3.5 w-3.5" />
+                Tampil setelah hitung fisik
+              </span>
+            ) : (
+              <span className="tabular-nums text-[#D9A66C]">{formatRp(summary.expectedCash)}</span>
+            )}
           </div>
         </div>
 
@@ -194,53 +324,210 @@ export function K8CloseShift({
         >
           <div>
             <h2 className="font-display text-2xl font-semibold">Hitung Kas Fisik</h2>
+            <p className="mt-1 text-xs opacity-70">
+              Hitung seluruh uang tunai di laci, lalu masukkan jumlah totalnya di bawah ini.
+            </p>
             <div className="mt-4">
-              <label className="block text-xs font-semibold uppercase tracking-wider opacity-70 mb-1.5">
-                Uang Tunai di Laci (Rp)
+              <label
+                htmlFor="counted-cash-input"
+                className="block text-xs font-semibold uppercase tracking-wider opacity-70 mb-1.5"
+              >
+                Uang Tunai di Laci
               </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={countedText}
-                onChange={(e) => setCountedText(e.target.value.replace(/\D/g, ''))}
-                className={`w-full rounded-2xl px-4 py-3 text-xl font-bold tabular-nums outline-none ${
+              <div
+                className={`flex items-center rounded-2xl px-4 py-3 transition ${
                   isNight
-                    ? 'bg-black/35 border border-white/15 text-[#F5EFE6]'
-                    : 'bg-white border border-[#1A100A]/15 text-[#1A100A]'
+                    ? 'bg-black/35 border border-white/15 focus-within:border-[#D9A66C]'
+                    : 'bg-white border border-[#1A100A]/15 focus-within:border-[#1A100A]'
                 }`}
-              />
+              >
+                <span className="text-base font-semibold opacity-60 mr-2 select-none">Rp</span>
+                <input
+                  id="counted-cash-input"
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="0"
+                  value={formatInputNumber(countedText)}
+                  onChange={(e) => {
+                    setCountedText(cleanDigits(e.target.value));
+                    if (countError) setCountError(null);
+                  }}
+                  className={`w-full bg-transparent text-xl font-bold tabular-nums outline-none ${
+                    isNight
+                      ? 'text-[#F5EFE6] placeholder:text-white/25'
+                      : 'text-[#1A100A] placeholder:text-[#1A100A]/30'
+                  }`}
+                />
+              </div>
+              {countError && (
+                <p className="mt-1.5 text-xs font-semibold text-rose-400" role="alert">
+                  {countError}
+                </p>
+              )}
             </div>
 
             <div className="mt-3 flex items-center justify-between rounded-2xl bg-black/20 px-4 py-2.5 text-xs">
-              <span className="opacity-75">Selisih (Variance)</span>
-              <span
-                className={`font-bold tabular-nums ${
-                  variance === 0 ? 'text-emerald-400' : variance > 0 ? 'text-sky-400' : 'text-red-400'
-                }`}
-              >
-                {variance === 0 ? 'Cocok (Rp 0)' : formatRp(variance)}
-              </span>
+              <span className="opacity-75">Selisih Kas</span>
+              {isBlindLocked ? (
+                <span className="font-medium opacity-75">Menunggu pemeriksaan</span>
+              ) : !hasEnteredCash ? (
+                <span className="font-medium opacity-75">Belum diisi</span>
+              ) : (
+                <span
+                  className={`font-bold tabular-nums ${
+                    variance === 0 ? 'text-emerald-400' : variance > 0 ? 'text-sky-400' : 'text-red-400'
+                  }`}
+                >
+                  {variance === 0 ? 'Cocok (Rp 0)' : `${variance > 0 ? '+' : ''}${formatRp(variance)}`}
+                </span>
+              )}
             </div>
 
+            {!isBlindLocked && hasEnteredCash && countedCash > 0 && (
+              <div className="mt-4 space-y-2.5">
+                <div className="text-xs font-semibold uppercase tracking-wider opacity-70">
+                  Penyerahan Uang Laci
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHandoverMode('drop_all');
+                      setLeftInDrawerText('0');
+                    }}
+                    className={`rounded-2xl px-3 py-2.5 text-xs font-semibold border transition cursor-pointer ${
+                      handoverMode === 'drop_all'
+                        ? 'bg-[#D9A66C] border-[#D9A66C] text-[#1A100A]'
+                        : isNight
+                          ? 'bg-black/25 border-white/12 text-[#E5D7C6] hover:bg-white/8'
+                          : 'bg-white/70 border-[#1A100A]/12 text-[#1A100A] hover:bg-black/5'
+                    }`}
+                  >
+                    Setor Semua
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHandoverMode('keep_float');
+                      if (leftInDrawerText === '0') {
+                        const suggested = Math.min(countedCash, 200_000);
+                        setLeftInDrawerText(String(suggested));
+                      }
+                    }}
+                    className={`rounded-2xl px-3 py-2.5 text-xs font-semibold border transition cursor-pointer ${
+                      handoverMode === 'keep_float'
+                        ? 'bg-[#D9A66C] border-[#D9A66C] text-[#1A100A]'
+                        : isNight
+                          ? 'bg-black/25 border-white/12 text-[#E5D7C6] hover:bg-white/8'
+                          : 'bg-white/70 border-[#1A100A]/12 text-[#1A100A] hover:bg-black/5'
+                    }`}
+                  >
+                    Sisakan Modal Laci
+                  </button>
+                </div>
+
+                {handoverMode === 'keep_float' && (
+                  <div
+                    className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                      isNight ? 'border-white/10 bg-black/20' : 'border-[#1A100A]/10 bg-black/5'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center rounded-xl px-3 py-2 ${
+                        isNight
+                          ? 'bg-black/35 border border-white/15 focus-within:border-[#D9A66C]'
+                          : 'bg-white border border-[#1A100A]/15 focus-within:border-[#1A100A]'
+                      }`}
+                    >
+                      <span className="text-xs font-semibold opacity-60 mr-2 select-none">Rp</span>
+                      <input
+                        id="left-in-drawer-input"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={formatInputNumber(leftInDrawerText)}
+                        onChange={(e) => setLeftInDrawerText(cleanDigits(e.target.value))}
+                        className={`w-full bg-transparent text-sm font-bold tabular-nums outline-none ${
+                          isNight ? 'text-[#F5EFE6]' : 'text-[#1A100A]'
+                        }`}
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: '200rb', value: 200_000 },
+                        { label: '300rb', value: 300_000 },
+                        { label: '500rb', value: 500_000 },
+                        { label: 'Semua', value: countedCash },
+                      ]
+                        .filter((opt) => opt.value <= countedCash)
+                        .map((opt) => (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={() => setLeftInDrawerText(String(opt.value))}
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums transition cursor-pointer ${
+                              leftInDrawer === opt.value
+                                ? 'bg-[#D9A66C] text-[#1A100A]'
+                                : isNight
+                                  ? 'bg-white/8 hover:bg-white/15 text-[#E5D7C6]'
+                                  : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/15 text-[#1A100A]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                    </div>
+                    <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-xs">
+                      <span className="opacity-75">Disetor ke Brankas</span>
+                      <span className="font-bold tabular-nums text-[#D9A66C]">{formatRp(cashDrop)}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="mt-4">
-              <label className="block text-xs font-semibold uppercase tracking-wider opacity-70 mb-1.5">
-                Catatan Tutup Shift {requiresNote ? '(Wajib — Selisih > Rp 10.000)' : '(Opsional)'}
-              </label>
-              <textarea
-                rows={3}
-                required={requiresNote}
-                value={note}
-                onChange={(e) => {
-                  setNote(e.target.value);
-                  if (noteError) setNoteError(null);
-                }}
-                placeholder="Catatan serah terima atau penjelasan selisih kas..."
-                className={`w-full rounded-2xl px-3.5 py-2.5 text-xs outline-none ${
-                  isNight
-                    ? 'bg-black/35 border border-white/15 text-[#F5EFE6]'
-                    : 'bg-white border border-[#1A100A]/15 text-[#1A100A]'
+              <label
+                className={`block text-xs font-semibold uppercase tracking-wider mb-1.5 ${
+                  requiresNote ? 'text-rose-400' : 'opacity-70'
                 }`}
-              />
+              >
+                {requiresNote
+                  ? `Alasan Selisih Kas (Wajib, > ${formatRp(varianceNoteThreshold)})`
+                  : 'Catatan Tambahan (Opsional)'}
+              </label>
+              {requiresNote ? (
+                <textarea
+                  rows={2}
+                  required
+                  value={note}
+                  onChange={(e) => {
+                    setNote(e.target.value);
+                    if (noteError) setNoteError(null);
+                  }}
+                  placeholder="Jelaskan penyebab selisih uang di laci..."
+                  className={`w-full rounded-2xl px-3.5 py-2.5 text-xs outline-none border ${
+                    isNight
+                      ? 'bg-black/35 border-rose-400/50 text-[#F5EFE6]'
+                      : 'bg-white border-rose-500/50 text-[#1A100A]'
+                  }`}
+                />
+              ) : (
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => {
+                    setNote(e.target.value);
+                    if (noteError) setNoteError(null);
+                  }}
+                  placeholder="Tulis catatan bila perlu..."
+                  className={`w-full rounded-2xl px-3.5 py-2.5 text-xs outline-none ${
+                    isNight
+                      ? 'bg-black/35 border border-white/15 text-[#F5EFE6]'
+                      : 'bg-white border border-[#1A100A]/15 text-[#1A100A]'
+                  }`}
+                />
+              )}
               {noteError && (
                 <p className="mt-1.5 text-xs font-semibold text-rose-400" role="alert">
                   {noteError}
@@ -249,16 +536,54 @@ export function K8CloseShift({
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#D9A66C] py-3.5 text-sm font-bold text-[#1A100A] shadow-lg transition hover:brightness-105 disabled:opacity-40 cursor-pointer"
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            <span>{submitting ? 'Menutup Shift...' : 'Tutup Shift & Keluar ke K1'}</span>
-          </button>
+          {isBlindLocked ? (
+            <button
+              key="btn-reveal-check"
+              type="button"
+              onClick={handleRevealCheck}
+              disabled={!hasEnteredCash}
+              className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#D9A66C] py-3.5 text-sm font-bold text-[#1A100A] shadow-lg transition hover:brightness-105 disabled:opacity-40 cursor-pointer"
+            >
+              <Calculator className="h-4 w-4" />
+              <span>Periksa &amp; Cocokkan Kas</span>
+            </button>
+          ) : (
+            <button
+              key="btn-confirm-close"
+              type="submit"
+              disabled={submitting || !hasEnteredCash}
+              className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#D9A66C] py-3.5 text-sm font-bold text-[#1A100A] shadow-lg transition hover:brightness-105 disabled:opacity-40 cursor-pointer"
+            >
+              {requiresManagerApproval ? (
+                <ShieldCheck className="h-4 w-4" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )}
+              <span>
+                {submitting
+                  ? 'Menutup Shift...'
+                  : requiresManagerApproval
+                    ? 'Minta PIN Manajer & Tutup Shift'
+                    : 'Konfirmasi & Tutup Shift'}
+              </span>
+            </button>
+          )}
         </form>
       </div>
+
+      <ManagerPinModal
+        open={pinModalOpen}
+        title="Otorisasi Tutup Shift Kasir Lain"
+        description={`Shift ini dibuka oleh ${ownerName}. Masukkan PIN Manajer/Pemilik untuk menyetujui penutupan oleh ${activeUser.name}.`}
+        requiredPermission="admin:dashboard"
+        users={users}
+        theme={theme}
+        onApprove={(approver) => {
+          setPinModalOpen(false);
+          void executeCloseShift(approver);
+        }}
+        onCancel={() => setPinModalOpen(false)}
+      />
     </div>
   );
 }

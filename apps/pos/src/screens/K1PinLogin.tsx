@@ -10,6 +10,13 @@ interface K1PinLoginProps {
   onLoginSuccess: (user: LocalUser) => void;
 }
 
+const ROLE_LABELS: Record<LocalUser['role'], string> = {
+  owner: 'Pemilik',
+  manager: 'Manajer',
+  cashier: 'Kasir',
+  kitchen: 'Dapur',
+};
+
 export function K1PinLogin({
   users,
   theme,
@@ -116,15 +123,15 @@ export function K1PinLogin({
 
             {openShiftOwnerName && (
               <div className="mb-3 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-3.5 py-2.5 text-xs leading-relaxed">
-                Shift laci kas di perangkat ini masih terbuka atas nama{' '}
-                <strong className="font-semibold">{openShiftOwnerName}</strong>. Tutup shift di{' '}
-                <strong>Tutup Shift</strong> bila ingin membuka shift baru atas nama kasir lain.
+                Laci kas masih dipegang <strong className="font-semibold">{openShiftOwnerName}</strong>.
+                Masuk untuk melanjutkan sementara, atau tutup shift di menu nama kasir kanan atas.
               </div>
             )}
 
             <div className="space-y-2.5">
               {activeUsers.map((u) => {
                 const isSelected = selectedUser?.id === u.id;
+                const holdsOpenShift = Boolean(openShiftOwnerName && u.name === openShiftOwnerName);
                 return (
                   <button
                     key={u.id}
@@ -143,9 +150,22 @@ export function K1PinLogin({
                     }`}
                   >
                     <div>
-                      <div className="font-semibold text-sm">{u.name}</div>
-                      <div className={`text-xs capitalize ${isSelected ? 'text-[#1A100A]/75' : 'opacity-65'}`}>
-                        {u.role}
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-sm">{u.name}</span>
+                        {holdsOpenShift && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                              isSelected
+                                ? 'bg-[#1A100A]/18 text-[#1A100A]'
+                                : 'bg-emerald-500/20 text-emerald-300'
+                            }`}
+                          >
+                            Shift Aktif
+                          </span>
+                        )}
+                      </div>
+                      <div className={`text-xs ${isSelected ? 'text-[#1A100A]/75' : 'opacity-65'}`}>
+                        {ROLE_LABELS[u.role] ?? u.role}
                       </div>
                     </div>
                     <span
@@ -167,7 +187,7 @@ export function K1PinLogin({
 
           <div className={`mt-6 flex items-center gap-2 text-xs ${isNight ? 'text-[#B5A391]' : 'text-[#6B5746]'}`}>
             <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-            <span>Verifikasi PIN bekerja 100% offline dengan tanda tangan HMAC lokal.</span>
+            <span>Tetap bisa masuk dan bertransaksi meski internet mati.</span>
           </div>
         </div>
 

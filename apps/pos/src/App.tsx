@@ -26,14 +26,15 @@ import {
   pullMasterData,
   retryRejectedMutation,
 } from './lib/sync.js';
+import { CashMovementModal } from './components/CashMovementModal.js';
 import { PosTopBar, type PosScreen } from './components/PosTopBar.js';
 import { K1PinLogin } from './screens/K1PinLogin.js';
-import { K2OpenShift } from './screens/K2OpenShift.js';
+import { K2OpenShift, type PreviousShiftHandover } from './screens/K2OpenShift.js';
 import { K3PosHome, type CartLine } from './screens/K3PosHome.js';
 import { K4TableMap } from './screens/K4TableMap.js';
 import { K6Payment } from './screens/K6Payment.js';
 import { K7OpenOrders } from './screens/K7OpenOrders.js';
-import { K8CloseShift } from './screens/K8CloseShift.js';
+import { K8CloseShift, type ShiftCloseHandover } from './screens/K8CloseShift.js';
 import { K9SyncStatus } from './screens/K9SyncStatus.js';
 
 function recomputeLocalOrderTotals(
@@ -82,6 +83,7 @@ export function App() {
   const [outbox, setOutbox] = useState<OutboxMutation[]>([]);
   const [activeUser, setActiveUser] = useState<LocalUser | null>(null);
   const [activeShift, setActiveShift] = useState<LocalShift | null>(null);
+  const [lastClosedShift, setLastClosedShift] = useState<PreviousShiftHandover | null>(null);
   const [screen, setScreen] = useState<PosScreen>('K3');
   const [editingOrder, setEditingOrder] = useState<LocalOrder | null>(null);
   const [payingOrder, setPayingOrder] = useState<LocalOrder | null>(null);
@@ -95,11 +97,12 @@ export function App() {
   const [lastSyncMessage, setLastSyncMessage] = useState<string | null>(null);
   const [clockWarning, setClockWarning] = useState<string | null>(null);
   const [runningTablesCount, setRunningTablesCount] = useState(0);
+  const [cashModalOpen, setCashModalOpen] = useState(false);
 
   const isEffectivelyOffline = simulateOffline || !browserOnline;
 
   const refreshState = useCallback(async () => {
-    const [u, m, pt, rp, o, ob, openShift, savedTheme, savedOffline, savedToken, savedSettings] =
+    const [u, m, pt, rp, o, ob, allShifts, savedTheme, savedOffline, savedToken, savedSettings] =
       await Promise.all([
         posDb.users.toArray(),
         posDb.menuItems.toArray(),
@@ -107,12 +110,16 @@ export function App() {
         posDb.ratePlans.toArray(),
         posDb.orders.toArray(),
         posDb.outbox.toArray(),
-        posDb.shifts.filter((s) => s.closedAt === null).first(),
+        posDb.shifts.toArray(),
         getMeta<'night' | 'day'>('theme', 'night'),
         getMeta<boolean>('simulateOffline', false),
         getMeta<string>('deviceToken', ''),
         getOutletSettings(),
       ]);
+    const openShift = allShifts.find((s) => s.closedAt === null);
+    const latestClosed = allShifts
+      .filter((s): s is LocalShift & { closedAt: string } => s.closedAt !== null)
+      .sort((a, b) => b.closedAt.localeCompare(a.closedAt))[0];
     setUsers(u);
     setMenus(m);
     setPlayTables(pt);
@@ -120,6 +127,17 @@ export function App() {
     setOrders(o);
     setOutbox(ob);
     setActiveShift(openShift ?? null);
+    setLastClosedShift(
+      latestClosed
+        ? {
+            userName: latestClosed.userName,
+            closedAt: latestClosed.closedAt,
+            closingCash: latestClosed.closingCash ?? 0,
+            leftInDrawer: latestClosed.leftInDrawer ?? 0,
+            cashDrop: latestClosed.cashDrop ?? latestClosed.closingCash ?? 0,
+          }
+        : null
+    );
     setTheme(savedTheme);
     setSimulateOffline(savedOffline);
     setDeviceToken(savedToken);
@@ -876,11 +894,47 @@ export function App() {
     await refreshState();
   };
 
-  const handleCloseShift = async (closingCash: number, closeNote: string) => {
+  const handleAddCashMovement = async (entry: {
+    type: 'in' | 'out';
+    amount: number;
+    reason: string;
+  }) => {
+    if (!activeUser || !activeShift) return;
+    const nextList = [
+      ...(activeShift.cashMovements ?? []),
+      {
+        id: newUuid(),
+        shiftId: activeShift.id,
+        type: entry.type,
+        amount: entry.amount,
+        reason: entry.reason,
+        actorUserId: activeUser.id,
+        actorName: activeUser.name,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    await posDb.shifts.update(activeShift.id, { cashMovements: nextList });
+    await refreshState();
+  };
+
+  const handleDeleteCashMovement = async (movementId: string) => {
+    if (!activeShift) return;
+    const nextList = (activeShift.cashMovements ?? []).filter((m) => m.id !== movementId);
+    await posDb.shifts.update(activeShift.id, { cashMovements: nextList });
+    await refreshState();
+  };
+
+  const handleCloseShift = async (
+    closingCash: number,
+    closeNote: string,
+    handover: ShiftCloseHandover
+  ) => {
     if (!activeUser || !activeShift) return;
     await posDb.shifts.update(activeShift.id, {
       closedAt: new Date().toISOString(),
       closingCash,
+      leftInDrawer: handover.leftInDrawer,
+      cashDrop: handover.cashDrop,
       closeNote: closeNote || null,
     });
     await enqueueMutation({
@@ -964,6 +1018,7 @@ export function App() {
         theme={theme}
         carryOverOrdersCount={carryOverOrders.length}
         carryOverTablesCount={carryOverTables}
+        lastClosedShift={lastClosedShift}
         onOpenShift={handleOpenShift}
         onSwitchUser={handleLogout}
       />
@@ -997,6 +1052,7 @@ export function App() {
         onToggleOffline={handleToggleOffline}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        onOpenCashMovement={() => setCashModalOpen(true)}
         onLogout={handleLogout}
       />
 
@@ -1079,6 +1135,7 @@ export function App() {
           <K8CloseShift
             shift={activeShift}
             activeUser={activeUser}
+            users={users}
             shiftOwnerName={activeShiftOwnerName ?? activeShift.userName}
             orders={orders}
             varianceNoteThreshold={outletSettings.cashVarianceNoteThreshold}
@@ -1104,6 +1161,15 @@ export function App() {
           />
         )}
       </main>
+
+      <CashMovementModal
+        open={cashModalOpen}
+        theme={theme}
+        movements={activeShift.cashMovements ?? []}
+        onAdd={handleAddCashMovement}
+        onDelete={handleDeleteCashMovement}
+        onClose={() => setCashModalOpen(false)}
+      />
     </div>
   );
 }

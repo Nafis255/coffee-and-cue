@@ -98,6 +98,17 @@ export interface LocalTableSession {
   rateBreakdown: Array<{ label: string; minutes: number; amount: number }>;
 }
 
+export interface LocalCashMovement {
+  id: string;
+  shiftId: string;
+  type: 'in' | 'out';
+  amount: number;
+  reason: string;
+  actorUserId: string;
+  actorName: string;
+  createdAt: string;
+}
+
 export interface LocalShift {
   id: string;
   userId: string;
@@ -106,6 +117,9 @@ export interface LocalShift {
   closedAt: string | null;
   openingCash: number;
   closingCash: number | null;
+  leftInDrawer?: number | null;
+  cashDrop?: number | null;
+  cashMovements?: LocalCashMovement[];
   closeNote: string | null;
 }
 
