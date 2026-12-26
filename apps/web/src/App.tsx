@@ -3,6 +3,7 @@ import {
   api,
   clearSession,
   getStoredSession,
+  saveSession,
   type ApiIngredient,
   type ApiMenuItem,
   type AuthUser,
@@ -78,6 +79,26 @@ export function App() {
       setLoadingData(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!isAdminRoute) return;
+    let active = true;
+    api
+      .getMe()
+      .then((res) => {
+        if (!active) return;
+        saveSession(res.user);
+        setUser(res.user);
+      })
+      .catch(() => {
+        if (!active) return;
+        clearSession();
+        setUser(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdminRoute]);
 
   useEffect(() => {
     if (user && isAdminRoute) {

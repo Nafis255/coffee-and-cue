@@ -7,9 +7,11 @@ interface A1LoginProps {
   onLoginSuccess: (user: AuthUser) => void;
 }
 
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+
 export function A1Login({ onLoginSuccess }: A1LoginProps) {
-  const [email, setEmail] = useState('andi@coffeecue.id');
-  const [password, setPassword] = useState('CoffeeCue2026!');
+  const [email, setEmail] = useState(IS_DEMO_MODE ? 'andi@coffeecue.id' : '');
+  const [password, setPassword] = useState(IS_DEMO_MODE ? 'CoffeeCue2026!' : '');
   const [submittingForm, setSubmittingForm] = useState(false);
   const [loadingRole, setLoadingRole] = useState<'owner' | 'manager' | null>(null);
   const [transitioningToIntro, setTransitioningToIntro] = useState(false);
@@ -44,7 +46,7 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
     setSubmittingForm(true);
     try {
       const res = await api.passwordLogin(email.trim(), password);
-      saveSession(res.token, res.user);
+      saveSession(res.user);
       triggerIntroTransition(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk dengan email dan kata sandi');
@@ -57,7 +59,7 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
     setLoadingRole(role);
     try {
       const res = await api.demoLogin(role);
-      saveSession(res.token, res.user);
+      saveSession(res.user);
       triggerIntroTransition(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk ke server API');
@@ -116,8 +118,9 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
               outlet Anda
             </h1>
             <p className="mt-3 text-xs text-[#faecdc]/70 leading-relaxed">
-              Masuk menggunakan email dan kata sandi (sesi aman selama 12 jam) atau
-              gunakan pintasan peran demo di bawah.
+              {IS_DEMO_MODE
+                ? 'Masuk menggunakan email dan kata sandi (sesi aman selama 12 jam) atau gunakan pintasan peran demo di bawah.'
+                : 'Masuk menggunakan email dan kata sandi akun pengelola Anda (sesi aman selama 12 jam).'}
             </p>
           </div>
 
@@ -131,10 +134,12 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
         <div className="md:col-span-7 flex flex-col justify-center space-y-4">
           <div>
             <h2 className="font-display text-3xl font-semibold text-[#2a1d15]">Masuk Pengelola</h2>
-            <p className="text-xs text-[#8a786b] mt-1">
-              Akun bawaan: <span className="font-mono text-[#2a1d15]">andi@coffeecue.id</span> atau{' '}
-              <span className="font-mono text-[#2a1d15]">rina@coffeecue.id</span>
-            </p>
+            {IS_DEMO_MODE && (
+              <p className="text-xs text-[#8a786b] mt-1">
+                Akun demo: <span className="font-mono text-[#2a1d15]">andi@coffeecue.id</span> atau{' '}
+                <span className="font-mono text-[#2a1d15]">rina@coffeecue.id</span>
+              </p>
+            )}
           </div>
 
           {error && (
@@ -184,51 +189,53 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
             </button>
           </form>
 
-          <div className="text-[11px] uppercase tracking-[0.12em] text-[#8a786b] font-semibold pt-1">
-            Pintasan Demo Satu Klik
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void handleDemoLogin('owner')}
-              className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#3a2619] text-[#f0cfa6] grid place-items-center shrink-0">
-                  <ShieldCheck className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-semibold text-xs text-[#2a1d15] truncate">
-                    Pemilik (Owner)
-                  </div>
-                  <div className="text-[11px] text-[#8a786b] truncate">Andi Pratama</div>
-                </div>
+          {IS_DEMO_MODE && (
+            <>
+              <div className="text-[11px] uppercase tracking-[0.12em] text-[#8a786b] font-semibold pt-1">
+                Pintasan Demo Satu Klik
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
-            </button>
 
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => void handleDemoLogin('manager')}
-              className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#D9A66C]/25 text-[#7a4a2b] grid place-items-center shrink-0">
-                  <UserCog className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-semibold text-xs text-[#2a1d15] truncate">
-                    Manajer Outlet
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleDemoLogin('owner')}
+                  className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#3a2619] text-[#f0cfa6] grid place-items-center shrink-0">
+                      <ShieldCheck className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs text-[#2a1d15] truncate">Pemilik</div>
+                      <div className="text-[11px] text-[#8a786b] truncate">Andi Pratama</div>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-[#8a786b] truncate">Rina Kusuma</div>
-                </div>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleDemoLogin('manager')}
+                  className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#D9A66C]/25 text-[#7a4a2b] grid place-items-center shrink-0">
+                      <UserCog className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-xs text-[#2a1d15] truncate">
+                        Manajer Outlet
+                      </div>
+                      <div className="text-[11px] text-[#8a786b] truncate">Rina Kusuma</div>
+                    </div>
+                  </div>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
+                </button>
               </div>
-              <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
-            </button>
-          </div>
+            </>
+          )}
         </div>
       </motion.div>
     </div>

@@ -11,6 +11,8 @@ interface K1PinLoginProps {
   onLoginSuccess: (user: LocalUser) => void;
 }
 
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+
 const ROLE_LABELS: Record<LocalUser['role'], string> = {
   owner: 'Pemilik',
   manager: 'Manajer',
@@ -194,9 +196,9 @@ export function K1PinLogin({
                             : 'bg-[#1A100A]/10 text-[#5C4A3B]'
                       }`}
                     >
-                      {u.pin
+                      {IS_DEMO_MODE && u.pin
                         ? `Demo PIN: ${u.pin}`
-                        : u.pinVerifier
+                        : u.pinVerifier || u.pin
                           ? 'PIN Aktif'
                           : 'PIN Staf'}
                     </span>

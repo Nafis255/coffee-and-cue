@@ -22,6 +22,7 @@ CREATE TABLE users (
   name TEXT NOT NULL UNIQUE,
   role user_role NOT NULL,
   email TEXT UNIQUE,
+  password_hash TEXT,
   pin_verifier TEXT,
   pin_proof_salt TEXT,
   pin_proof_key TEXT,

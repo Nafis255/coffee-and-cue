@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -17,7 +17,16 @@ import {
 } from '@coffee-and-cue/db';
 import { can } from '@coffee-and-cue/shared';
 import { ApiError, formatErrorBody } from './errors.js';
-import { hashToken, signSessionToken, verifyActorProof, verifySessionToken } from './crypto.js';
+import {
+  hashSecretScrypt,
+  hashToken,
+  signDeviceSessionToken,
+  signSessionToken,
+  verifyActorProof,
+  verifyDeviceSessionToken,
+  verifySecretScrypt,
+  verifySessionToken,
+} from './crypto.js';
 import {
   handleSyncPull,
   handleSyncPush,
@@ -39,6 +48,9 @@ export interface CreateAppOptions {
   realtimeBus?: RealtimeEventBus;
   jobQueue?: JobQueueController;
   demoMode?: boolean;
+  appUrl?: string;
+  ipRateLimitMax?: number;
+  authIpRateLimitMax?: number;
 }
 
 const syncCommandSchema = z.object({
@@ -78,6 +90,11 @@ const loginAuthSchema = z.object({
   password: z.string().min(6).max(128),
 });
 
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(6).max(128),
+  newPassword: z.string().min(8, 'Kata sandi baru minimal 8 karakter').max(128),
+});
+
 const discardDeviceSchema = z.object({
   discardedCount: z.number().int().min(0),
   approverUserId: z.string().uuid(),
@@ -87,17 +104,71 @@ const discardDeviceSchema = z.object({
 const MAX_AUTH_FAILS = 5;
 const LOCKOUT_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const DEFAULT_ADMIN_PASS_HASH = hashToken('cc-admin-pass:CoffeeCue2026!');
+const RATE_WINDOW_MS = 60 * 1000;
+const DEFAULT_DEMO_PASSWORD = 'CoffeeCue2026!';
 
-function extractSessionCookie(cookieHeader: string | undefined): string | undefined {
+function extractNamedCookie(cookieHeader: string | undefined, targetName: string): string | undefined {
   if (!cookieHeader) return undefined;
   for (const part of cookieHeader.split(';')) {
     const [rawName, ...rest] = part.trim().split('=');
-    if (rawName === 'cc_session' && rest.length > 0) {
+    if (rawName === targetName && rest.length > 0) {
       return decodeURIComponent(rest.join('='));
     }
   }
   return undefined;
+}
+
+function buildAllowedOrigins(appUrl: string | undefined): Set<string> {
+  const origins = new Set<string>();
+  const addUrlOrigin = (raw: string | undefined) => {
+    if (!raw) return;
+    try {
+      origins.add(new URL(raw).origin);
+    } catch {
+      // Ignore malformed origin
+    }
+  };
+  addUrlOrigin(appUrl);
+  if (process.env.NODE_ENV !== 'production') {
+    for (const devOrigin of [
+      'http://localhost:5175',
+      'http://localhost:5176',
+      'http://localhost:5177',
+      'http://127.0.0.1:5175',
+      'http://127.0.0.1:5176',
+      'http://127.0.0.1:5177',
+      'http://localhost:3001',
+    ]) {
+      origins.add(devOrigin);
+    }
+  }
+  return origins;
+}
+
+function isHttpsRequest(c: Context, appUrl: string | undefined): boolean {
+  if (c.req.header('X-Forwarded-Proto') === 'https') return true;
+  if (process.env.NODE_ENV === 'production' && (appUrl ?? '').startsWith('https://')) {
+    return true;
+  }
+  return false;
+}
+
+function setHttpOnlyCookie(
+  c: Context,
+  name: string,
+  value: string,
+  maxAgeSeconds: number,
+  secure: boolean
+): void {
+  const parts = [
+    `${name}=${encodeURIComponent(value)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (secure) parts.push('Secure');
+  c.header('Set-Cookie', parts.join('; '), { append: true });
 }
 
 export function createApp(options: CreateAppOptions) {
@@ -107,10 +178,45 @@ export function createApp(options: CreateAppOptions) {
   const realtimeBus = options.realtimeBus ?? new RealtimeEventBus();
   const jobQueue = options.jobQueue;
   const demoMode = options.demoMode ?? process.env.DEMO_MODE !== 'false';
+  const appUrl = options.appUrl ?? process.env.APP_URL;
+  const allowedOrigins = buildAllowedOrigins(appUrl);
+  const ipRateLimitMax = options.ipRateLimitMax ?? 600;
+  const authIpRateLimitMax = options.authIpRateLimitMax ?? 60;
 
   const app = new Hono();
 
   const authAttempts = new Map<string, { fails: number; lockedUntilMs: number }>();
+  const ipBuckets = new Map<string, { count: number; resetAtMs: number }>();
+
+  function getClientIp(c: Context): string {
+    const fwd = c.req.header('X-Forwarded-For');
+    if (fwd) {
+      const first = fwd.split(',')[0]?.trim();
+      if (first) return first;
+    }
+    return c.req.header('X-Real-IP')?.trim() || 'local';
+  }
+
+  function enforceIpRateLimit(c: Context, bucketPrefix: string, limit: number): void {
+    const nowMs = getNow().getTime();
+    const key = `${bucketPrefix}:${getClientIp(c)}`;
+    const existing = ipBuckets.get(key);
+    if (!existing || existing.resetAtMs <= nowMs) {
+      ipBuckets.set(key, { count: 1, resetAtMs: nowMs + RATE_WINDOW_MS });
+      return;
+    }
+    existing.count += 1;
+    if (existing.count > limit) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAtMs - nowMs) / 1000));
+      c.header('Retry-After', String(retryAfterSeconds));
+      throw new ApiError(
+        'RATE_LIMITED',
+        429,
+        'Terlalu banyak permintaan dari alamat IP ini. Silakan tunggu sebentar.',
+        { retryAfterSeconds }
+      );
+    }
+  }
 
   function assertNotLocked(lockKey: string, nowMs: number) {
     const rec = authAttempts.get(lockKey);
@@ -145,12 +251,34 @@ export function createApp(options: CreateAppOptions) {
     authAttempts.delete(lockKey);
   }
 
-  let currentRequestCookie: string | undefined;
-
-  app.use('*', cors());
+  app.use(
+    '*',
+    cors({
+      origin: (origin) => (!origin || allowedOrigins.has(origin) ? origin : ''),
+      credentials: true,
+      allowHeaders: [
+        'Content-Type',
+        'Authorization',
+        'X-Device-Token',
+        'X-Device-Time',
+        'X-Request-Id',
+      ],
+      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    })
+  );
 
   app.use('*', async (c, next) => {
-    currentRequestCookie = c.req.header('Cookie');
+    const path = c.req.path;
+    if (path !== '/api/v1/health') {
+      enforceIpRateLimit(c, 'api', ipRateLimitMax);
+      if (
+        path.startsWith('/api/v1/auth/') &&
+        path !== '/api/v1/auth/me' &&
+        path !== '/api/v1/auth/logout'
+      ) {
+        enforceIpRateLimit(c, 'auth', authIpRateLimitMax);
+      }
+    }
     const requestId = c.req.header('X-Request-Id') ?? randomUUID();
     const started = Date.now();
     await next();
@@ -159,7 +287,7 @@ export function createApp(options: CreateAppOptions) {
       {
         requestId,
         method: c.req.method,
-        path: c.req.path,
+        path,
         status: c.res.status,
         durationMs: Date.now() - started,
         hasDeviceToken: Boolean(c.req.header('X-Device-Token')),
@@ -189,8 +317,9 @@ export function createApp(options: CreateAppOptions) {
     return c.json(formatErrorBody(internalErr, requestId), 500);
   });
 
-  async function requireAdminAuth(authHeader: string | undefined) {
-    const cookieToken = extractSessionCookie(currentRequestCookie);
+  async function requireAdminAuth(c: Context) {
+    const authHeader = c.req.header('Authorization');
+    const cookieToken = extractNamedCookie(c.req.header('Cookie'), 'cc_session');
     const token = authHeader?.startsWith('Bearer ')
       ? authHeader.slice('Bearer '.length).trim()
       : cookieToken;
@@ -225,6 +354,47 @@ export function createApp(options: CreateAppOptions) {
       throw new ApiError('DEVICE_REVOKED', 401, 'Akses perangkat ini telah dicabut');
     }
     return device;
+  }
+
+  async function requireDeviceOrAdminAuth(c: Context) {
+    const authHeader = c.req.header('Authorization');
+    const sessionCookie = extractNamedCookie(c.req.header('Cookie'), 'cc_session');
+    if (authHeader?.startsWith('Bearer ') || sessionCookie) {
+      const user = await requireAdminAuth(c);
+      return { kind: 'user' as const, user };
+    }
+    const deviceToken = c.req.header('X-Device-Token');
+    if (deviceToken) {
+      const device = await requireDeviceAuth(deviceToken);
+      return { kind: 'device' as const, device };
+    }
+    const devCookie = extractNamedCookie(c.req.header('Cookie'), 'cc_device_session');
+    if (devCookie) {
+      const parsed = verifyDeviceSessionToken(sessionSecret, devCookie, getNow().getTime());
+      if (parsed) {
+        const [device] = await db
+          .select()
+          .from(devices)
+          .where(eq(devices.id, parsed.deviceId))
+          .limit(1);
+        if (device && !device.revokedAt) {
+          return { kind: 'device' as const, device };
+        }
+      }
+    }
+    throw new ApiError('UNAUTHENTICATED', 401, 'Autentikasi staf atau perangkat kasir diperlukan');
+  }
+
+  function issueDeviceSessionCookie(c: Context, deviceId: string): void {
+    const exp = getNow().getTime() + SESSION_TTL_MS;
+    const devToken = signDeviceSessionToken(sessionSecret, { deviceId, exp });
+    setHttpOnlyCookie(
+      c,
+      'cc_device_session',
+      devToken,
+      Math.floor(SESSION_TTL_MS / 1000),
+      isHttpsRequest(c, appUrl)
+    );
   }
 
   app.get('/api/v1/health', async (c) => {
@@ -264,13 +434,28 @@ export function createApp(options: CreateAppOptions) {
       role: user.role,
       exp,
     });
-    c.header(
-      'Set-Cookie',
-      `cc_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`
+    setHttpOnlyCookie(
+      c,
+      'cc_session',
+      token,
+      Math.floor(SESSION_TTL_MS / 1000),
+      isHttpsRequest(c, appUrl)
     );
     return c.json({
       token,
       expiresAt: new Date(exp).toISOString(),
+      user: {
+        id: user.id,
+        name: user.name,
+        role: user.role,
+        email: user.email,
+      },
+    });
+  });
+
+  app.get('/api/v1/auth/me', async (c) => {
+    const user = await requireAdminAuth(c);
+    return c.json({
       user: {
         id: user.id,
         name: user.name,
@@ -300,18 +485,28 @@ export function createApp(options: CreateAppOptions) {
       throw new ApiError('FORBIDDEN', 403, 'Peran ini tidak memiliki akses ke panel pengelola');
     }
 
-    const [pwSetting] = await db
-      .select()
-      .from(settings)
-      .where(eq(settings.key, 'user_password_hashes'))
-      .limit(1);
-    const pwMap = (pwSetting?.value ?? {}) as Record<string, string>;
-    const expectedHash = pwMap[user.id] ?? DEFAULT_ADMIN_PASS_HASH;
-    const givenHash = hashToken(`cc-admin-pass:${body.password}`);
+    let passwordValid = false;
+    let shouldUpgradeHash = false;
 
-    if (givenHash !== expectedHash) {
+    if (user.passwordHash) {
+      const check = verifySecretScrypt(body.password, user.passwordHash, 'cc-admin-pass');
+      passwordValid = check.valid;
+      shouldUpgradeHash = check.needsUpgrade;
+    } else if (demoMode && body.password === DEFAULT_DEMO_PASSWORD) {
+      passwordValid = true;
+      shouldUpgradeHash = true;
+    }
+
+    if (!passwordValid) {
       recordAuthFailure(lockKey, nowMs);
       throw new ApiError('UNAUTHENTICATED', 401, 'Email atau kata sandi tidak valid');
+    }
+
+    if (shouldUpgradeHash) {
+      await db
+        .update(users)
+        .set({ passwordHash: hashSecretScrypt(body.password) })
+        .where(eq(users.id, user.id));
     }
 
     clearAuthFailures(lockKey);
@@ -321,9 +516,12 @@ export function createApp(options: CreateAppOptions) {
       role: user.role,
       exp,
     });
-    c.header(
-      'Set-Cookie',
-      `cc_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`
+    setHttpOnlyCookie(
+      c,
+      'cc_session',
+      token,
+      Math.floor(SESSION_TTL_MS / 1000),
+      isHttpsRequest(c, appUrl)
     );
     return c.json({
       token,
@@ -337,14 +535,52 @@ export function createApp(options: CreateAppOptions) {
     });
   });
 
+  app.post('/api/v1/auth/change-password', async (c) => {
+    const actor = await requireAdminAuth(c);
+    const body = changePasswordSchema.parse(await c.req.json());
+
+    let currentValid = false;
+    if (actor.passwordHash) {
+      currentValid = verifySecretScrypt(
+        body.currentPassword,
+        actor.passwordHash,
+        'cc-admin-pass'
+      ).valid;
+    } else if (demoMode && body.currentPassword === DEFAULT_DEMO_PASSWORD) {
+      currentValid = true;
+    }
+
+    if (!currentValid) {
+      throw new ApiError('UNAUTHENTICATED', 401, 'Kata sandi saat ini tidak sesuai');
+    }
+
+    await db
+      .update(users)
+      .set({ passwordHash: hashSecretScrypt(body.newPassword) })
+      .where(eq(users.id, actor.id));
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'user.change_password',
+      entity: 'user',
+      entityId: actor.id,
+      payload: { name: actor.name },
+      createdAt: getNow(),
+    });
+
+    return c.json({ ok: true });
+  });
+
   app.post('/api/v1/auth/logout', (c) => {
-    c.header('Set-Cookie', 'cc_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+    setHttpOnlyCookie(c, 'cc_session', '', 0, isHttpsRequest(c, appUrl));
     return c.body(null, 204);
   });
 
   app.post('/api/v1/auth/pin', async (c) => {
     const body = pinAuthSchema.parse(await c.req.json());
-    const clientScope = c.req.header('X-Device-Token') ?? 'anonymous';
+    const rawDeviceToken = c.req.header('X-Device-Token');
+    const clientScope = rawDeviceToken ?? 'anonymous';
     const lockKey = `pin:${body.userId}:${hashToken(clientScope).slice(0, 12)}`;
     const nowMs = getNow().getTime();
     assertNotLocked(lockKey, nowMs);
@@ -361,12 +597,34 @@ export function createApp(options: CreateAppOptions) {
       recordAuthFailure(lockKey, nowMs);
       throw new ApiError('UNAUTHENTICATED', 401, 'Akun ini belum memiliki PIN kasir');
     }
-    const hashedPin = hashToken(`${user.pinProofSalt ?? ''}:${body.pin}`);
-    if (user.pinVerifier !== hashedPin && user.pinVerifier !== body.pin) {
+    const pinCheck = verifySecretScrypt(body.pin, user.pinVerifier, user.pinProofSalt);
+    if (!pinCheck.valid) {
       recordAuthFailure(lockKey, nowMs);
       throw new ApiError('UNAUTHENTICATED', 401, 'PIN tidak valid');
     }
+    if (pinCheck.needsUpgrade) {
+      const salt = user.pinProofSalt ?? randomBytes(8).toString('hex');
+      await db
+        .update(users)
+        .set({
+          pinProofSalt: salt,
+          pinVerifier: hashSecretScrypt(body.pin, salt),
+        })
+        .where(eq(users.id, user.id));
+    }
     clearAuthFailures(lockKey);
+
+    if (rawDeviceToken) {
+      const [dev] = await db
+        .select()
+        .from(devices)
+        .where(eq(devices.tokenHash, hashToken(rawDeviceToken)))
+        .limit(1);
+      if (dev && !dev.revokedAt) {
+        issueDeviceSessionCookie(c, dev.id);
+      }
+    }
+
     const exp = nowMs + SESSION_TTL_MS;
     const token = signSessionToken(sessionSecret, {
       userId: user.id,
@@ -387,7 +645,7 @@ export function createApp(options: CreateAppOptions) {
   });
 
   app.post('/api/v1/auth/devices', async (c) => {
-    const actor = await requireAdminAuth(c.req.header('Authorization'));
+    const actor = await requireAdminAuth(c);
     if (!can(actor.role, 'admin:devices')) {
       throw new ApiError('FORBIDDEN', 403, 'Tidak memiliki izin mendaftarkan perangkat');
     }
@@ -418,7 +676,7 @@ export function createApp(options: CreateAppOptions) {
   });
 
   app.delete('/api/v1/auth/devices/:id', async (c) => {
-    const actor = await requireAdminAuth(c.req.header('Authorization'));
+    const actor = await requireAdminAuth(c);
     if (!can(actor.role, 'admin:devices')) {
       throw new ApiError('FORBIDDEN', 403, 'Tidak memiliki izin mencabut perangkat');
     }
@@ -498,6 +756,7 @@ export function createApp(options: CreateAppOptions) {
 
   app.post('/api/v1/sync/push', async (c) => {
     const device = await requireDeviceAuth(c.req.header('X-Device-Token'));
+    issueDeviceSessionCookie(c, device.id);
     const rawDeviceTime = c.req.header('X-Device-Time');
     if (!rawDeviceTime) {
       throw new ApiError('VALIDATION_FAILED', 400, 'Header X-Device-Time wajib dikirim');
@@ -534,7 +793,8 @@ export function createApp(options: CreateAppOptions) {
   });
 
   app.get('/api/v1/sync/pull', async (c) => {
-    await requireDeviceAuth(c.req.header('X-Device-Token'));
+    const device = await requireDeviceAuth(c.req.header('X-Device-Token'));
+    issueDeviceSessionCookie(c, device.id);
     const rawCursor = c.req.query('cursor') ?? '0';
     const cursor = Number(rawCursor);
     if (!Number.isInteger(cursor) || cursor < 0) {
@@ -667,7 +927,13 @@ export function createApp(options: CreateAppOptions) {
   });
 
   registerAdminStockRoutes(app, { db, requireAdminAuth, getNow, realtimeBus });
-  registerTablesRatesRoutes(app, { db, realtimeBus, requireAdminAuth, getNow });
+  registerTablesRatesRoutes(app, {
+    db,
+    realtimeBus,
+    requireAdminAuth,
+    requireDeviceOrAdminAuth,
+    getNow,
+  });
   registerReportsRoutes(app, { db, realtimeBus, requireAdminAuth, getNow });
 
   return app;

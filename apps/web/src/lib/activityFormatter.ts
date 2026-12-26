@@ -32,6 +32,7 @@ const ACTION_LABELS: Record<string, string> = {
   'shift.close': 'Tutup Shift Kasir',
   'user.create': 'Tambah Akun Staf',
   'user.update': 'Ubah Akun / PIN Staf',
+  'user.change_password': 'Ubah Kata Sandi Akun',
   'settings.update': 'Ubah Pengaturan Outlet',
   'device.register': 'Daftar Perangkat Kasir',
   'device.revoke': 'Cabut Akses Perangkat',

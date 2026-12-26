@@ -88,6 +88,13 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
   const [newHolidayDate, setNewHolidayDate] = useState('');
 
   const [savingSettings, setSavingSettings] = useState(false);
+  // Change own admin password state
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [changingPw, setChangingPw] = useState(false);
+  const [pwMsg, setPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const load = async () => {
@@ -125,17 +132,111 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
     void load();
   }, [isOwner]);
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwMsg(null);
+    if (newPw.length < 8) {
+      setPwMsg({ type: 'err', text: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
+    if (newPw !== confirmPw) {
+      setPwMsg({ type: 'err', text: 'Konfirmasi kata sandi baru tidak cocok.' });
+      return;
+    }
+    setChangingPw(true);
+    try {
+      await api.changePassword(currentPw, newPw);
+      setCurrentPw('');
+      setNewPw('');
+      setConfirmPw('');
+      setPwMsg({ type: 'ok', text: 'Kata sandi akun berhasil diperbarui.' });
+    } catch (err) {
+      setPwMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.',
+      });
+    } finally {
+      setChangingPw(false);
+    }
+  };
+
+  const changePasswordCard = (
+    <form onSubmit={handleChangePassword} className="admin-card p-5 space-y-3">
+      <div className="flex items-center gap-2">
+        <KeyRound className="w-4 h-4 text-[#a0673f]" />
+        <h2 className="font-display text-xl font-semibold text-[#2a1d15]">
+          Ubah Kata Sandi Akun Saya
+        </h2>
+      </div>
+      <p className="text-[11px] text-[#8a786b]">
+        Perbarui kata sandi masuk Panel Pengelola untuk akun{' '}
+        <strong className="text-[#2a1d15]">{currentUser.email ?? currentUser.name}</strong>.
+      </p>
+      {pwMsg && (
+        <div
+          className={`rounded-xl px-3 py-2 text-xs font-semibold ${
+            pwMsg.type === 'ok'
+              ? 'bg-[#163B28] text-[#F5ECE2]'
+              : 'bg-rose-600/12 border border-rose-600/25 text-rose-800'
+          }`}
+        >
+          {pwMsg.text}
+        </div>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <input
+          type="password"
+          required
+          value={currentPw}
+          onChange={(e) => setCurrentPw(e.target.value)}
+          placeholder="Kata sandi saat ini"
+          className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+        />
+        <input
+          type="password"
+          required
+          minLength={8}
+          value={newPw}
+          onChange={(e) => setNewPw(e.target.value)}
+          placeholder="Kata sandi baru (min. 8)"
+          className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+        />
+        <input
+          type="password"
+          required
+          minLength={8}
+          value={confirmPw}
+          onChange={(e) => setConfirmPw(e.target.value)}
+          placeholder="Ulangi kata sandi baru"
+          className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+        />
+      </div>
+      <div className="flex justify-end">
+        <button
+          type="submit"
+          disabled={changingPw}
+          className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-4 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+        >
+          {changingPw ? 'Menyimpan...' : 'Simpan Kata Sandi Baru'}
+        </button>
+      </div>
+    </form>
+  );
+
   if (!isOwner) {
     return (
-      <div className="admin-card p-10 text-center space-y-3 max-w-lg mx-auto">
-        <Lock className="w-10 h-10 mx-auto text-[#a0673f]" />
-        <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
-          Khusus Pemilik Outlet
-        </h2>
-        <p className="text-xs text-[#8a786b]">
-          Pengelolaan akun pengguna, PIN kasir, dan pengaturan pajak/outlet hanya dapat diakses oleh
-          akun <strong>Pemilik</strong> untuk menjaga keamanan operasional.
-        </p>
+      <div className="space-y-4 max-w-lg mx-auto">
+        <div className="admin-card p-8 text-center space-y-3">
+          <Lock className="w-10 h-10 mx-auto text-[#a0673f]" />
+          <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
+            Khusus Pemilik Outlet
+          </h2>
+          <p className="text-xs text-[#8a786b]">
+            Pengelolaan akun pengguna, PIN kasir, dan pengaturan pajak/outlet hanya dapat diakses oleh
+            akun <strong>Pemilik</strong> untuk menjaga keamanan operasional.
+          </p>
+        </div>
+        {changePasswordCard}
       </div>
     );
   }
@@ -534,6 +635,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
               );
             })}
           </div>
+          <div className="pt-3 border-t border-[#2a1d15]/10">{changePasswordCard}</div>
         </div>
 
         {/* Right: Outlet, PBJT Tax, Service, Operational Hours & Holidays */}

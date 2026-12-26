@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { and, asc, desc, eq, gte, inArray, isNull, lt, lte } from 'drizzle-orm';
 import {
@@ -31,7 +31,7 @@ import type { RealtimeEventBus } from '../realtime.js';
 export interface ReportsDeps {
   db: AppDb;
   realtimeBus: RealtimeEventBus;
-  requireAdminAuth: (authHeader: string | undefined) => Promise<typeof users.$inferSelect>;
+  requireAdminAuth: (c: Context) => Promise<typeof users.$inferSelect>;
   getNow: () => Date;
 }
 
@@ -189,8 +189,8 @@ async function getOperatingHoursPerDay(db: AppDb): Promise<number> {
 export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   const { db, realtimeBus, requireAdminAuth, getNow } = deps;
 
-  async function requirePerm(authHeader: string | undefined, action: PermissionAction) {
-    const user = await requireAdminAuth(authHeader);
+  async function requirePerm(c: Context, action: PermissionAction) {
+    const user = await requireAdminAuth(c);
     if (!can(user.role, action)) {
       throw new ApiError('FORBIDDEN', 403, 'Anda tidak memiliki izin untuk mengakses laporan ini');
     }
@@ -201,7 +201,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 1. GET /api/v1/reports/summary
   // =========================================================================
   app.get('/api/v1/reports/summary', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 1);
     // PRD RPT-01: Single operational day compares against same day last week (H-7);
     // multi-day range compares against immediately preceding window of equal length.
@@ -355,7 +355,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 2. GET /api/v1/reports/sales-trend
   // =========================================================================
   app.get('/api/v1/reports/sales-trend', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7);
     const granularityRaw = (c.req.query('granularity') ?? 'day').toLowerCase();
     if (!['day', 'week', 'month'].includes(granularityRaw)) {
@@ -490,7 +490,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 3. GET /api/v1/reports/menu
   // =========================================================================
   app.get('/api/v1/reports/menu', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7);
 
     const [paidOrders, allMenus] = await Promise.all([
@@ -581,7 +581,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 4. GET /api/v1/reports/tables
   // =========================================================================
   app.get('/api/v1/reports/tables', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7);
     const now = getNow();
 
@@ -700,7 +700,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 5. GET /api/v1/reports/shifts & GET /api/v1/reports/shifts/:id
   // =========================================================================
   app.get('/api/v1/reports/shifts', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 30) || 30));
 
     const [shiftRows, allUsers, allDevices] = await Promise.all([
@@ -731,7 +731,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   });
 
   app.get('/api/v1/reports/shifts/:id', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const shiftId = c.req.param('id');
     const [shift] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
     if (!shift) {
@@ -861,7 +861,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 6. GET /api/v1/reports/monthly-tax (RPT-08)
   // =========================================================================
   app.get('/api/v1/reports/monthly-tax', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const defaultYear = Number(getOperationalDayKey(getNow()).slice(0, 4));
     const yearParam = c.req.query('year');
     const year = yearParam ? Number(yearParam) : defaultYear;
@@ -1018,7 +1018,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 7. GET /api/v1/orders, GET /api/v1/orders/:id, POST /api/v1/orders/:id/void
   // =========================================================================
   app.get('/api/v1/orders', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const status = c.req.query('status');
     const type = c.req.query('type');
     const search = (c.req.query('search') ?? '').trim().toLowerCase();
@@ -1133,7 +1133,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   });
 
   app.get('/api/v1/orders/:id', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:reports');
+    await requirePerm(c, 'admin:reports');
     const orderId = c.req.param('id');
     const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
     if (!order) {
@@ -1209,7 +1209,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   });
 
   app.post('/api/v1/orders/:id/void', async (c) => {
-    const actor = await requirePerm(c.req.header('Authorization'), 'pos:void_paid_order');
+    const actor = await requirePerm(c, 'pos:void_paid_order');
     const orderId = c.req.param('id');
     const rawBody = await c.req.json().catch(() => ({}));
     const parsed = voidOrderBodySchema.safeParse(rawBody);
@@ -1301,7 +1301,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
   // 8. GET /api/v1/activity-logs
   // =========================================================================
   app.get('/api/v1/activity-logs', async (c) => {
-    await requirePerm(c.req.header('Authorization'), 'admin:activity_logs');
+    await requirePerm(c, 'admin:activity_logs');
     const userId = c.req.query('userId');
     const action = c.req.query('action');
     const entity = c.req.query('entity');

@@ -15,6 +15,8 @@ interface ManagerPinModalProps {
   onCancel: () => void;
 }
 
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+
 export function ManagerPinModal({
   open,
   title,
@@ -128,7 +130,7 @@ export function ManagerPinModal({
               {approvers.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.name} ({u.role === 'owner' ? 'Pemilik' : 'Manajer'}
-                  {u.pin ? ` · Demo PIN: ${u.pin}` : ''})
+                  {IS_DEMO_MODE && u.pin ? ` · Demo PIN: ${u.pin}` : ''})
                 </option>
               ))}
             </select>

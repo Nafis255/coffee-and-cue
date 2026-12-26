@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import * as schema from '@coffee-and-cue/db';
-import { devices, settings, users } from '@coffee-and-cue/db';
+import { devices, settings, shifts, users } from '@coffee-and-cue/db';
 import { createApp } from '../app.js';
 import { hashToken } from '../crypto.js';
 import { RealtimeEventBus, type RealtimeEvent } from '../realtime.js';
@@ -54,12 +54,21 @@ async function setupM3Fixture(): Promise<M3Ctx> {
     version: 1,
   });
 
+  const deviceId = randomUUID();
   await db.insert(devices).values({
-    id: randomUUID(),
+    id: deviceId,
     name: 'POS M3',
     tokenHash: hashToken('m3-dev-token'),
     lastSeq: 0,
     createdBy: managerId,
+  });
+
+  await db.insert(shifts).values({
+    id: randomUUID(),
+    userId: managerId,
+    deviceId,
+    openedAt: new Date(2026, 5, 10, 10, 0, 0),
+    openingCash: 500_000,
   });
 
   await db.insert(settings).values([
@@ -166,8 +175,11 @@ describe('M3 Tables, Rate Plans (Anti-Overlap) & Realtime Event Bus', () => {
       }),
     });
 
-    // Start session on M01 at 14:00
-    const startRes = await ctx.app.request(`/api/v1/tables/${t1.id}/start`, { method: 'POST' });
+    // Start session on M01 at 14:00 (authenticated)
+    const startRes = await ctx.app.request(`/api/v1/tables/${t1.id}/start`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ctx.managerToken}` },
+    });
     expect(startRes.status).toBe(201);
 
     // Cannot delete busy table M01
@@ -179,9 +191,11 @@ describe('M3 Tables, Rate Plans (Anti-Overlap) & Realtime Event Bus', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     expect(((await delBusy.json()) as any).error.code).toBe('TABLE_SESSION_RUNNING');
 
-    // Advance 60 min -> check /tables/live
+    // Advance 60 min -> check /tables/live (authenticated)
     ctx.nowRef.current = new Date(2026, 5, 10, 15, 0, 0);
-    const liveRes = await ctx.app.request('/api/v1/tables/live');
+    const liveRes = await ctx.app.request('/api/v1/tables/live', {
+      headers: { Authorization: `Bearer ${ctx.managerToken}` },
+    });
     expect(liveRes.status).toBe(200);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const liveBody = (await liveRes.json()) as any;
@@ -192,7 +206,10 @@ describe('M3 Tables, Rate Plans (Anti-Overlap) & Realtime Event Bus', () => {
     // Move M01 -> M02 at 15:00
     const moveRes = await ctx.app.request(`/api/v1/tables/${t1.id}/move`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ctx.managerToken}`,
+      },
       body: JSON.stringify({ toTableId: t2.id }),
     });
     expect(moveRes.status).toBe(200);
@@ -201,7 +218,10 @@ describe('M3 Tables, Rate Plans (Anti-Overlap) & Realtime Event Bus', () => {
 
     // Advance another 60 min -> end M02 at 16:00
     ctx.nowRef.current = new Date(2026, 5, 10, 16, 0, 0);
-    const endRes = await ctx.app.request(`/api/v1/tables/${t2.id}/end`, { method: 'POST' });
+    const endRes = await ctx.app.request(`/api/v1/tables/${t2.id}/end`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ctx.managerToken}` },
+    });
     expect(endRes.status).toBe(200);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const endBody = (await endRes.json()) as any;

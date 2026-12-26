@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, scryptSync } from 'node:crypto';
 import {
   calculateOrderTotals,
   calculateRecipeHpp,
@@ -23,6 +23,11 @@ function mulberry32(seed: number): () => number {
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function scryptSeedHash(secret: string, salt: string): string {
+  const derived = scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+  return `scrypt$${salt}$${derived}`;
 }
 
 function detUuid(prefix: number, seq: number): string {
@@ -93,8 +98,9 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
       name: 'Andi Pratama',
       role: 'owner',
       email: 'andi@coffeecue.id',
+      passwordHash: scryptSeedHash('CoffeeCue2026!', 'cc-seed-owner-pw'),
       pinProofSalt: 'cc-salt-owner',
-      pinVerifier: sha256Hex('cc-salt-owner:1122'),
+      pinVerifier: scryptSeedHash('1122', 'cc-salt-owner'),
       pinProofKey: 'demo-owner-proof-key',
       active: true,
     },
@@ -103,8 +109,9 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
       name: 'Rina Kusuma',
       role: 'manager',
       email: 'rina@coffeecue.id',
+      passwordHash: scryptSeedHash('CoffeeCue2026!', 'cc-seed-manager-pw'),
       pinProofSalt: 'cc-salt-manager',
-      pinVerifier: sha256Hex('cc-salt-manager:2233'),
+      pinVerifier: scryptSeedHash('2233', 'cc-salt-manager'),
       pinProofKey: 'demo-manajer-proof-key',
       active: true,
     },
@@ -114,7 +121,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
       role: 'cashier',
       email: null,
       pinProofSalt: 'cc-salt-cashier1',
-      pinVerifier: sha256Hex('cc-salt-cashier1:3344'),
+      pinVerifier: scryptSeedHash('3344', 'cc-salt-cashier1'),
       pinProofKey: 'demo-kasir-proof-key',
       active: true,
     },
@@ -124,7 +131,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
       role: 'cashier',
       email: null,
       pinProofSalt: 'cc-salt-cashier2',
-      pinVerifier: sha256Hex('cc-salt-cashier2:4455'),
+      pinVerifier: scryptSeedHash('4455', 'cc-salt-cashier2'),
       pinProofKey: 'demo-kasir2-proof-key',
       active: true,
     },
@@ -134,7 +141,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
       role: 'kitchen',
       email: null,
       pinProofSalt: 'cc-salt-kitchen',
-      pinVerifier: sha256Hex('cc-salt-kitchen:5566'),
+      pinVerifier: scryptSeedHash('5566', 'cc-salt-kitchen'),
       pinProofKey: 'demo-kitchen-proof-key',
       active: true,
     },

@@ -310,27 +310,28 @@ export interface ApiRatePlan {
   pricePerHour: number;
 }
 
-const TOKEN_KEY = 'cc_admin_token';
+const LEGACY_TOKEN_KEY = 'cc_admin_token';
 const USER_KEY = 'cc_admin_user';
 
-export function getStoredSession(): { token: string; user: AuthUser } | null {
+export function getStoredSession(): { user: AuthUser } | null {
   try {
-    const token = localStorage.getItem(TOKEN_KEY);
+    // Proactively purge any legacy bearer token previously stored in localStorage
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
     const rawUser = localStorage.getItem(USER_KEY);
-    if (!token || !rawUser) return null;
-    return { token, user: JSON.parse(rawUser) as AuthUser };
+    if (!rawUser) return null;
+    return { user: JSON.parse(rawUser) as AuthUser };
   } catch {
     return null;
   }
 }
 
-export function saveSession(token: string, user: AuthUser): void {
-  localStorage.setItem(TOKEN_KEY, token);
+export function saveSession(user: AuthUser): void {
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
   localStorage.setItem(USER_KEY, JSON.stringify(user));
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
 }
 
@@ -346,14 +347,10 @@ export function formatNumber(n: number): string {
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const session = getStoredSession();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(init?.headers as Record<string, string> | undefined),
   };
-  if (session?.token) {
-    headers.Authorization = `Bearer ${session.token}`;
-  }
 
   const res = await fetch(path, { ...init, headers, credentials: 'include' });
   if (res.status === 204) {
@@ -368,6 +365,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getMe: () => apiFetch<{ user: AuthUser }>('/api/v1/auth/me'),
   demoLogin: (role: 'owner' | 'manager') =>
     apiFetch<{ token: string; expiresAt: string; user: AuthUser }>('/api/v1/auth/demo', {
       method: 'POST',
@@ -377,6 +375,11 @@ export const api = {
     apiFetch<{ token: string; expiresAt: string; user: AuthUser }>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiFetch<{ ok: boolean }>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
     }),
   logout: () => apiFetch<void>('/api/v1/auth/logout', { method: 'POST' }),
 
@@ -680,10 +683,8 @@ export const api = {
   },
 
   downloadCsv: async (pathWithQuery: string, filename: string) => {
-    const session = getStoredSession();
     const res = await fetch(pathWithQuery, {
       credentials: 'include',
-      headers: session?.token ? { Authorization: `Bearer ${session.token}` } : {},
     });
     if (!res.ok) {
       throw new Error('Gagal mengunduh berkas CSV');

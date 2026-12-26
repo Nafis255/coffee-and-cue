@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import {
@@ -21,23 +21,50 @@ import {
   type PermissionAction,
 } from '@coffee-and-cue/shared';
 import { ApiError } from '../errors.js';
-import { hashToken } from '../crypto.js';
+import { hashSecretScrypt } from '../crypto.js';
 import { nextMasterVersion, type AppDb } from '../sync-engine.js';
 import type { RealtimeEventBus } from '../realtime.js';
 
 export interface AdminRoutesDeps {
   db: AppDb;
-  requireAdminAuth: (authHeader: string | undefined) => Promise<typeof users.$inferSelect>;
+  requireAdminAuth: (c: Context) => Promise<typeof users.$inferSelect>;
   getNow: () => Date;
   realtimeBus?: RealtimeEventBus;
 }
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+
+function isSafeImageUrl(raw: string): boolean {
+  if (raw.startsWith('/images/') && !raw.includes('..')) {
+    return true;
+  }
+  if (SAFE_DATA_IMAGE_RE.test(raw)) {
+    return true;
+  }
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const safeImageUrlSchema = z
+  .string()
+  .trim()
+  .max(500_000)
+  .refine((val) => val === '' || isSafeImageUrl(val), {
+    message: 'Format URL gambar tidak diizinkan (gunakan /images/, https://, atau data JPEG/PNG/WebP)',
+  })
+  .nullable()
+  .optional();
 
 const createMenuSchema = z.object({
   category: z.string().trim().min(1).max(60),
   name: z.string().trim().min(1).max(120),
   price: z.number().int().min(0),
   taxCategory: z.enum(['fnb', 'hiburan', 'hiburan_khusus']).default('fnb'),
-  imageUrl: z.string().trim().max(500_000).nullable().optional(),
+  imageUrl: safeImageUrlSchema,
   active: z.boolean().default(true),
 });
 
@@ -104,6 +131,7 @@ const createUserSchema = z.object({
   name: z.string().trim().min(2).max(80),
   role: z.enum(['owner', 'manager', 'cashier', 'kitchen']),
   email: z.string().email().optional(),
+  password: z.string().min(8).max(128).optional(),
   pin: z.string().regex(/^\d{4,8}$/).optional(),
 });
 
@@ -111,10 +139,34 @@ const updateUserSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   role: z.enum(['owner', 'manager', 'cashier', 'kitchen']).optional(),
   email: z.string().email().nullable().optional(),
+  password: z.string().min(8).max(128).optional(),
   active: z.boolean().optional(),
   pin: z.string().regex(/^\d{4,6}$/).optional(),
   version: z.number().int().positive().optional(),
 });
+
+const ALLOWED_SETTING_KEYS = new Set([
+  'outlet_name',
+  'outlet_address',
+  'outlet_phone',
+  'store_name',
+  'store_address',
+  'service_bps',
+  'tax_bps_fnb',
+  'tax_bps_hiburan',
+  'tax_bps_hiburan_khusus',
+  'cashier_max_discount_bps',
+  'cash_variance_note_threshold',
+  'open_time',
+  'close_time',
+  'business_hours',
+  'session_min_minutes',
+  'session_rounding_minutes',
+  'minimum_minutes',
+  'rounding_minutes',
+  'holidays',
+  'receipt_width_mm',
+]);
 
 const putSettingsSchema = z.object({
   key: z.string().trim().min(1).max(80),
@@ -149,8 +201,8 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     realtimeBus?.publish('master.changed', { entity, entityId });
   };
 
-  async function requirePermission(authHeader: string | undefined, perm: PermissionAction) {
-    const actor = await requireAdminAuth(authHeader);
+  async function requirePermission(c: Context, perm: PermissionAction) {
+    const actor = await requireAdminAuth(c);
     if (!can(actor.role, perm)) {
       throw new ApiError('FORBIDDEN', 403, `Peran ${actor.role} tidak memiliki izin ${perm}`);
     }
@@ -160,7 +212,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   // ==================== MENU ITEMS & RECIPES ====================
 
   app.get('/api/v1/menu-items', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    await requirePermission(c, 'admin:menu_recipe');
     const [menus, allRecipes, allIngs] = await Promise.all([
       db.select().from(menuItems).where(isNull(menuItems.deletedAt)),
       db.select().from(recipeLines),
@@ -200,7 +252,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.post('/api/v1/menu-items', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const actor = await requirePermission(c, 'admin:menu_recipe');
     const body = createMenuSchema.parse(await c.req.json());
     const id = randomUUID();
     const version = await nextMasterVersion(db);
@@ -234,7 +286,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.patch('/api/v1/menu-items/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const actor = await requirePermission(c, 'admin:menu_recipe');
     const id = c.req.param('id');
     const body = updateMenuSchema.parse(await c.req.json());
 
@@ -273,7 +325,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.delete('/api/v1/menu-items/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const actor = await requirePermission(c, 'admin:menu_recipe');
     const id = c.req.param('id');
     const [existing] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
     if (!existing || existing.deletedAt) {
@@ -302,7 +354,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.post('/api/v1/menu-items/:id/restore', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const actor = await requirePermission(c, 'admin:menu_recipe');
     const id = c.req.param('id');
     const [existing] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
     if (!existing) {
@@ -331,7 +383,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.get('/api/v1/menu-items/:id/recipe', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    await requirePermission(c, 'admin:menu_recipe');
     const id = c.req.param('id');
     const [menu] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
     if (!menu || menu.deletedAt) {
@@ -368,7 +420,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.put('/api/v1/menu-items/:id/recipe', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:menu_recipe');
+    const actor = await requirePermission(c, 'admin:menu_recipe');
     const id = c.req.param('id');
     const body = recipePutSchema.parse(await c.req.json());
 
@@ -417,7 +469,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   // ==================== INGREDIENTS & STOCK ====================
 
   app.get('/api/v1/ingredients', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    await requirePermission(c, 'admin:stock');
     const [rows, balances] = await Promise.all([
       db.select().from(ingredients).where(isNull(ingredients.deletedAt)),
       getIngredientBalancesMap(db),
@@ -436,7 +488,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.post('/api/v1/ingredients', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const actor = await requirePermission(c, 'admin:stock');
     const body = createIngredientSchema.parse(await c.req.json());
     const id = randomUUID();
 
@@ -465,7 +517,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.patch('/api/v1/ingredients/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const actor = await requirePermission(c, 'admin:stock');
     const id = c.req.param('id');
     const body = updateIngredientSchema.parse(await c.req.json());
 
@@ -509,7 +561,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.delete('/api/v1/ingredients/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const actor = await requirePermission(c, 'admin:stock');
     const id = c.req.param('id');
     const [existing] = await db.select().from(ingredients).where(eq(ingredients.id, id)).limit(1);
     if (!existing || existing.deletedAt) {
@@ -532,7 +584,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.get('/api/v1/stock/balances', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    await requirePermission(c, 'admin:stock');
     const [rows, balances] = await Promise.all([
       db.select().from(ingredients).where(isNull(ingredients.deletedAt)),
       getIngredientBalancesMap(db),
@@ -555,7 +607,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.get('/api/v1/stock/movements', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    await requirePermission(c, 'admin:stock');
     const ingredientId = c.req.query('ingredientId');
     const rawLimit = Number(c.req.query('limit') ?? '50');
     const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 50;
@@ -590,7 +642,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.post('/api/v1/stock/purchases', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const actor = await requirePermission(c, 'admin:stock');
     const body = stockPurchaseSchema.parse(await c.req.json());
 
     const [ing] = await db
@@ -662,7 +714,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.post('/api/v1/stock/waste', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const actor = await requirePermission(c, 'admin:stock');
     const body = stockWasteSchema.parse(await c.req.json());
 
     const [ing] = await db
@@ -713,7 +765,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.post('/api/v1/stock/opname', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:stock');
+    const actor = await requirePermission(c, 'admin:stock');
     const body = stockOpnameSchema.parse(await c.req.json());
     const entries =
       'counts' in body
@@ -790,7 +842,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   // ==================== USERS, SETTINGS & DEVICES ====================
 
   app.get('/api/v1/users', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    await requirePermission(c, 'admin:users_settings');
     const rows = await db
       .select({
         id: users.id,
@@ -807,12 +859,13 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.post('/api/v1/users', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    const actor = await requirePermission(c, 'admin:users_settings');
     const body = createUserSchema.parse(await c.req.json());
     const id = randomUUID();
     const salt = randomBytes(8).toString('hex');
     const proofKey = randomBytes(24).toString('hex');
-    const pinVerifier = body.pin ? hashToken(`${salt}:${body.pin}`) : null;
+    const pinVerifier = body.pin ? hashSecretScrypt(body.pin, salt) : null;
+    const passwordHash = body.password ? hashSecretScrypt(body.password) : null;
     const version = await nextMasterVersion(db);
 
     const [created] = await db
@@ -822,6 +875,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         name: body.name,
         role: body.role,
         email: body.email ?? null,
+        passwordHash,
         pinProofSalt: salt,
         pinProofKey: proofKey,
         pinVerifier,
@@ -852,7 +906,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.patch('/api/v1/users/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    const actor = await requirePermission(c, 'admin:users_settings');
     const id = c.req.param('id');
     const body = updateUserSchema.parse(await c.req.json());
 
@@ -891,10 +945,13 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       updates.active = body.active;
       updates.deactivatedAt = body.active ? null : getNow();
     }
+    if (body.password !== undefined) {
+      updates.passwordHash = hashSecretScrypt(body.password);
+    }
     if (body.pin !== undefined) {
       const salt = randomBytes(8).toString('hex');
       updates.pinProofSalt = salt;
-      updates.pinVerifier = hashToken(`${salt}:${body.pin}`);
+      updates.pinVerifier = hashSecretScrypt(body.pin, salt);
     }
 
     const [updated] = await db
@@ -916,16 +973,23 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.get('/api/v1/settings', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:dashboard');
+    await requirePermission(c, 'admin:dashboard');
     const rows = await db.select().from(settings);
     const map: Record<string, unknown> = {};
-    for (const r of rows) map[r.key] = r.value;
+    for (const r of rows) {
+      if (ALLOWED_SETTING_KEYS.has(r.key)) {
+        map[r.key] = r.value;
+      }
+    }
     return c.json({ settings: map });
   });
 
   app.put('/api/v1/settings', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:users_settings');
+    const actor = await requirePermission(c, 'admin:users_settings');
     const body = putSettingsSchema.parse(await c.req.json());
+    if (!ALLOWED_SETTING_KEYS.has(body.key)) {
+      throw new ApiError('VALIDATION_FAILED', 400, `Kunci pengaturan '${body.key}' tidak diizinkan`);
+    }
     const version = await nextMasterVersion(db);
 
     const [existing] = await db.select().from(settings).where(eq(settings.key, body.key)).limit(1);
@@ -957,7 +1021,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   });
 
   app.get('/api/v1/devices', async (c) => {
-    await requirePermission(c.req.header('Authorization'), 'admin:devices');
+    await requirePermission(c, 'admin:devices');
     const since24h = new Date(getNow().getTime() - 24 * 60 * 60 * 1000);
     const [rows, rejectedRows] = await Promise.all([
       db

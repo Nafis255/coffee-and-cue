@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
 import {
   activityLogs,
-  devices,
   orders,
   playTables,
   ratePlans,
@@ -30,9 +29,12 @@ import type { RealtimeEventBus } from '../realtime.js';
 export interface TablesRatesDeps {
   db: AppDb;
   realtimeBus: RealtimeEventBus;
-  requireAdminAuth: (authHeader: string | undefined) => Promise<typeof users.$inferSelect>;
+  requireAdminAuth: (c: Context) => Promise<typeof users.$inferSelect>;
+  requireDeviceOrAdminAuth: (c: Context) => Promise<unknown>;
   getNow: () => Date;
 }
+
+const MAX_SSE_CONNECTIONS = 100;
 
 const createTableSchema = z.object({
   code: z.string().trim().min(1).max(24),
@@ -94,10 +96,10 @@ function toSharedRatePlans(rows: Array<typeof ratePlans.$inferSelect>): RatePlan
 }
 
 export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): void {
-  const { db, realtimeBus, requireAdminAuth, getNow } = deps;
+  const { db, realtimeBus, requireAdminAuth, requireDeviceOrAdminAuth, getNow } = deps;
 
-  async function requirePermission(authHeader: string | undefined, perm: PermissionAction) {
-    const actor = await requireAdminAuth(authHeader);
+  async function requirePermission(c: Context, perm: PermissionAction) {
+    const actor = await requireAdminAuth(c);
     if (!can(actor.role, perm)) {
       throw new ApiError('FORBIDDEN', 403, `Peran ${actor.role} tidak memiliki izin ${perm}`);
     }
@@ -105,7 +107,15 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   }
 
   // ==================== REALTIME STREAM (SSE) ====================
-  app.get('/api/v1/events', (c) => {
+  app.get('/api/v1/events', async (c) => {
+    await requireDeviceOrAdminAuth(c);
+    if (realtimeBus.subscriberCount >= MAX_SSE_CONNECTIONS) {
+      throw new ApiError(
+        'RATE_LIMITED',
+        429,
+        'Batas koneksi realtime aktif tercapai. Silakan coba lagi sebentar.'
+      );
+    }
     return streamSSE(c, async (stream) => {
       await stream.writeSSE({
         event: 'connected',
@@ -139,6 +149,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
 
   // ==================== LIVE TABLES OVERVIEW ====================
   app.get('/api/v1/tables/live', async (c) => {
+    await requireDeviceOrAdminAuth(c);
     const now = getNow();
     const [tables, activeSessions, dbPlans, rateConfig] = await Promise.all([
       db.select().from(playTables).where(isNull(playTables.deletedAt)),
@@ -211,7 +222,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
 
   // ==================== MASTER TABLES CRUD ====================
   app.post('/api/v1/tables', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:tables_rates');
+    const actor = await requirePermission(c, 'admin:tables_rates');
     const body = createTableSchema.parse(await c.req.json());
     const id = randomUUID();
     const version = await nextMasterVersion(db);
@@ -246,7 +257,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.patch('/api/v1/tables/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:tables_rates');
+    const actor = await requirePermission(c, 'admin:tables_rates');
     const id = c.req.param('id');
     const body = updateTableSchema.parse(await c.req.json());
 
@@ -272,7 +283,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.delete('/api/v1/tables/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:tables_rates');
+    const actor = await requirePermission(c, 'admin:tables_rates');
     const id = c.req.param('id');
 
     const [existing] = await db.select().from(playTables).where(eq(playTables.id, id)).limit(1);
@@ -312,6 +323,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
 
   // ==================== DIRECT LIVE TABLE ACTIONS (POS/ADMIN) ====================
   app.post('/api/v1/tables/:id/start', async (c) => {
+    await requireDeviceOrAdminAuth(c);
     const tableId = c.req.param('id');
     const [tableRow] = await db.select().from(playTables).where(eq(playTables.id, tableId)).limit(1);
     if (!tableRow || !tableRow.active || tableRow.deletedAt) {
@@ -327,25 +339,10 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       throw new ApiError('TABLE_BUSY', 409, `Meja ${tableRow.code} sedang digunakan`);
     }
 
-    // Ensure an open shift exists (or pick latest open shift / create fallback demo shift)
-    let [openShift] = await db.select().from(shifts).where(isNull(shifts.closedAt)).limit(1);
+    // Require an active open shift (no insecure fallback shift auto-creation)
+    const [openShift] = await db.select().from(shifts).where(isNull(shifts.closedAt)).limit(1);
     if (!openShift) {
-      const [anyUser] = await db.select().from(users).limit(1);
-      const [anyDev] = await db.select().from(devices).limit(1);
-      if (!anyUser || !anyDev) {
-        throw new ApiError('SHIFT_NOT_OPEN', 422, 'Belum ada shift atau perangkat aktif');
-      }
-      const [createdShift] = await db
-        .insert(shifts)
-        .values({
-          id: randomUUID(),
-          userId: anyUser.id,
-          deviceId: anyDev.id,
-          openedAt: getNow(),
-          openingCash: 500_000,
-        })
-        .returning();
-      openShift = createdShift!;
+      throw new ApiError('SHIFT_NOT_OPEN', 422, 'Belum ada shift kasir yang terbuka');
     }
 
     const now = getNow();
@@ -391,6 +388,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.post('/api/v1/tables/:id/move', async (c) => {
+    await requireDeviceOrAdminAuth(c);
     const fromTableId = c.req.param('id');
     const body = moveTableSchema.parse(await c.req.json());
 
@@ -475,6 +473,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.post('/api/v1/tables/:id/end', async (c) => {
+    await requireDeviceOrAdminAuth(c);
     const tableId = c.req.param('id');
     const [session] = await db
       .select()
@@ -564,7 +563,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.post('/api/v1/rate-plans', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:tables_rates');
+    const actor = await requirePermission(c, 'admin:tables_rates');
     const body = createRatePlanSchema.parse(await c.req.json());
 
     const existingPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
@@ -605,7 +604,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.patch('/api/v1/rate-plans/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:tables_rates');
+    const actor = await requirePermission(c, 'admin:tables_rates');
     const id = c.req.param('id');
     const body = updateRatePlanSchema.parse(await c.req.json());
 
@@ -663,7 +662,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.delete('/api/v1/rate-plans/:id', async (c) => {
-    const actor = await requirePermission(c.req.header('Authorization'), 'admin:tables_rates');
+    const actor = await requirePermission(c, 'admin:tables_rates');
     const id = c.req.param('id');
 
     const [existing] = await db.select().from(ratePlans).where(eq(ratePlans.id, id)).limit(1);

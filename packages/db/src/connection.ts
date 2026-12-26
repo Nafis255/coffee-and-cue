@@ -82,6 +82,7 @@ export async function connectPostgresDatabase(
           `ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS planned_minutes INTEGER CHECK (planned_minutes IS NULL OR planned_minutes > 0)`
         );
         await client.query(`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT`);
+        await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
         await client.query(
           `ALTER TABLE shifts ADD COLUMN IF NOT EXISTS left_in_drawer INTEGER CHECK (left_in_drawer IS NULL OR left_in_drawer >= 0)`
         );

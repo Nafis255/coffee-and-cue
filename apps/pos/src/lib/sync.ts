@@ -120,6 +120,7 @@ export async function flushOutbox(): Promise<SyncRunSummary> {
   try {
     const res = await fetch('/api/v1/sync/push', {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         'X-Device-Token': deviceToken,
@@ -236,6 +237,7 @@ export async function verifyStaffPin(
       const deviceToken = await getMeta<string>('deviceToken', '');
       const res = await fetch('/api/v1/auth/pin', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
           ...(deviceToken ? { 'X-Device-Token': deviceToken } : {}),
@@ -355,6 +357,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
     while (hasMore && pages < 10) {
       pages += 1;
       const res = await fetch(`/api/v1/sync/pull?cursor=${cursor}`, {
+        credentials: 'include',
         headers: { 'X-Device-Token': deviceToken },
       });
       if (!res.ok) return { updatedMenus: totalUpdatedMenus, error: `HTTP ${res.status}` };

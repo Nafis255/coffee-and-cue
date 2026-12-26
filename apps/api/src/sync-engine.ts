@@ -99,7 +99,7 @@ export interface SyncPullOutput {
     menuItems: Array<typeof menuItems.$inferSelect>;
     playTables: Array<typeof playTables.$inferSelect>;
     ratePlans: Array<typeof ratePlans.$inferSelect>;
-    users: Array<Omit<typeof users.$inferSelect, 'pinProofKey' | 'pinVerifier'>>;
+    users: Array<Omit<typeof users.$inferSelect, 'pinProofKey' | 'pinVerifier' | 'passwordHash'>>;
     settings: Array<typeof settings.$inferSelect>;
   };
   activeSessions: Array<typeof tableSessions.$inferSelect>;

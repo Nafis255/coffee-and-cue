@@ -42,6 +42,7 @@ export const users = pgTable('users', {
   name: text('name').notNull().unique(),
   role: userRoleEnum('role').notNull(),
   email: text('email').unique(),
+  passwordHash: text('password_hash'),
   pinVerifier: text('pin_verifier'),
   pinProofSalt: text('pin_proof_salt'),
   pinProofKey: text('pin_proof_key'),
