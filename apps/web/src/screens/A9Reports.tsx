@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart3,
   Download,
@@ -62,6 +63,35 @@ export const A9Reports: React.FC = () => {
   const [taxMonths, setTaxMonths] = useState<ApiMonthlyTaxRow[]>([]);
   const [taxAnnual, setTaxAnnual] = useState<Omit<ApiMonthlyTaxRow, 'month' | 'label'> | null>(null);
   const [didAutoSnap, setDidAutoSnap] = useState(false);
+  const [hoveredTip, setHoveredTip] = useState<{
+    x: number;
+    y: number;
+    title: string;
+    primary: string;
+    secondary?: string;
+  } | null>(null);
+
+  const showTip = useCallback(
+    (el: HTMLElement, title: string, primary: string, secondary?: string) => {
+      const rect = el.getBoundingClientRect();
+      const clampedX = Math.max(
+        115,
+        Math.min(window.innerWidth - 115, rect.left + rect.width / 2)
+      );
+      setHoveredTip({
+        x: clampedX,
+        y: Math.max(16, rect.top - 8),
+        title,
+        primary,
+        secondary,
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    setHoveredTip(null);
+  }, [tab]);
 
   const loadActiveTab = useCallback(async () => {
     setLoading(true);
@@ -167,10 +197,10 @@ export const A9Reports: React.FC = () => {
   }, [heatmap]);
 
   const orderHeatmapLookup = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, { count: number; revenue: number }>();
     let maxVal = 1;
     for (const c of orderHeatmap) {
-      map.set(`${c.dayOfWeek}-${c.hour}`, c.orderCount);
+      map.set(`${c.dayOfWeek}-${c.hour}`, { count: c.orderCount, revenue: c.revenue });
       if (c.orderCount > maxVal) maxVal = c.orderCount;
     }
     return { map, maxVal };
@@ -345,23 +375,43 @@ export const A9Reports: React.FC = () => {
               </h2>
               <span className="text-xs text-[#8a786b] tabular-nums">{trend.length} periode</span>
             </div>
-            <div className="h-44 flex items-end gap-1.5 pt-4">
+            <div
+              className="h-44 flex items-end gap-1.5 pt-4"
+              onMouseLeave={() => setHoveredTip(null)}
+            >
               {trend.map((pt) => {
                 const pct = Math.max(6, Math.round((pt.revenue / maxTrendVal) * 100));
                 return (
                   <div
                     key={pt.bucket}
-                    title={`${pt.bucket}: ${formatRp(pt.revenue)} (${pt.orderCount} pesanan)`}
-                    className="flex-1 h-full flex flex-col justify-end items-center gap-1 min-w-0"
+                    tabIndex={0}
+                    onMouseEnter={(e) =>
+                      showTip(
+                        e.currentTarget,
+                        pt.bucket,
+                        formatRp(pt.revenue),
+                        `${pt.orderCount} pesanan · F&B ${formatRp(pt.fnbRevenue)} · Meja ${formatRp(pt.tableRevenue)}`
+                      )
+                    }
+                    onFocus={(e) =>
+                      showTip(
+                        e.currentTarget,
+                        pt.bucket,
+                        formatRp(pt.revenue),
+                        `${pt.orderCount} pesanan · F&B ${formatRp(pt.fnbRevenue)} · Meja ${formatRp(pt.tableRevenue)}`
+                      )
+                    }
+                    onBlur={() => setHoveredTip(null)}
+                    className="group flex-1 h-full flex flex-col justify-end items-center gap-1 min-w-0 cursor-pointer outline-none"
                   >
                     <div
-                      className="w-full max-w-[38px] rounded-t-lg transition-all"
+                      className="w-full max-w-[38px] rounded-t-lg transition-all duration-150 group-hover:brightness-110 group-hover:ring-2 group-hover:ring-[#7a4a2b]/60 group-focus-visible:ring-2 group-focus-visible:ring-[#7a4a2b]"
                       style={{
                         height: `${pct}%`,
                         background: 'linear-gradient(180deg, #d9a66c, #7a4a2b)',
                       }}
                     />
-                    <span className="text-[10px] text-[#8a786b] truncate w-full text-center tabular-nums">
+                    <span className="text-[10px] text-[#8a786b] group-hover:text-[#2a1d15] group-hover:font-semibold truncate w-full text-center tabular-nums transition-colors">
                       {pt.bucket.slice(5)}
                     </span>
                   </div>
@@ -375,8 +425,11 @@ export const A9Reports: React.FC = () => {
             <h2 className="text-base font-semibold text-[#2a1d15]">
               Jam Ramai Pesanan — Heatmap Jam × Hari (WITA)
             </h2>
-            <div className="overflow-x-auto">
-              <div className="min-w-[640px] space-y-1.5">
+            <div className="overflow-x-auto overflow-y-hidden">
+              <div
+                className="min-w-[640px] space-y-1.5 p-0.5"
+                onMouseLeave={() => setHoveredTip(null)}
+              >
                 <div className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-[10px] text-[#8a786b] tabular-nums">
                   <span />
                   {HEATMAP_HOURS.map((h) => (
@@ -392,17 +445,37 @@ export const A9Reports: React.FC = () => {
                   >
                     <span className="text-[11px] font-semibold text-[#6a5546]">{dayLabel}</span>
                     {HEATMAP_HOURS.map((h) => {
-                      const cnt = orderHeatmapLookup.map.get(`${dayIdx}-${h}`) ?? 0;
+                      const cell = orderHeatmapLookup.map.get(`${dayIdx}-${h}`);
+                      const cnt = cell?.count ?? 0;
+                      const rev = cell?.revenue ?? 0;
                       const intensity = cnt / orderHeatmapLookup.maxVal;
                       const bg =
                         cnt === 0
                           ? 'rgba(42,29,21,0.06)'
                           : `rgba(22, 59, 40, ${Math.max(0.22, Math.min(0.95, intensity))})`;
+                      const hourRange = `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00 WITA`;
                       return (
                         <div
                           key={h}
-                          title={`${dayLabel} ${String(h).padStart(2, '0')}:00 WITA · ${cnt} pesanan`}
-                          className="h-6 rounded-md transition-colors"
+                          tabIndex={0}
+                          onMouseEnter={(e) =>
+                            showTip(
+                              e.currentTarget,
+                              `${dayLabel} · ${hourRange}`,
+                              `${cnt} pesanan`,
+                              rev > 0 ? `Omzet ${formatRp(rev)}` : 'Belum ada transaksi'
+                            )
+                          }
+                          onFocus={(e) =>
+                            showTip(
+                              e.currentTarget,
+                              `${dayLabel} · ${hourRange}`,
+                              `${cnt} pesanan`,
+                              rev > 0 ? `Omzet ${formatRp(rev)}` : 'Belum ada transaksi'
+                            )
+                          }
+                          onBlur={() => setHoveredTip(null)}
+                          className="h-6 rounded-md cursor-pointer hover:ring-2 hover:ring-inset hover:ring-[#163B28]/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#163B28] outline-none"
                           style={{ backgroundColor: bg }}
                         />
                       );
@@ -506,8 +579,11 @@ export const A9Reports: React.FC = () => {
             <h2 className="text-base font-semibold text-[#2a1d15]">
               Heatmap Okupansi Jam × Hari (WITA)
             </h2>
-            <div className="overflow-x-auto">
-              <div className="min-w-[640px] space-y-1.5">
+            <div className="overflow-x-auto overflow-y-hidden">
+              <div
+                className="min-w-[640px] space-y-1.5 p-0.5"
+                onMouseLeave={() => setHoveredTip(null)}
+              >
                 <div className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-[10px] text-[#8a786b] tabular-nums">
                   <span />
                   {HEATMAP_HOURS.map((h) => (
@@ -529,11 +605,29 @@ export const A9Reports: React.FC = () => {
                         mins === 0
                           ? 'rgba(42,29,21,0.06)'
                           : `rgba(160, 103, 63, ${Math.max(0.22, Math.min(0.95, intensity))})`;
+                      const hourRange = `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00 WITA`;
                       return (
                         <div
                           key={h}
-                          title={`${dayLabel} ${String(h).padStart(2, '0')}:00 WITA · ${mins} menit terpakai`}
-                          className="h-6 rounded-md transition-colors"
+                          tabIndex={0}
+                          onMouseEnter={(e) =>
+                            showTip(
+                              e.currentTarget,
+                              `${dayLabel} · ${hourRange}`,
+                              `${mins} menit terpakai`,
+                              mins > 0 ? `Setara ${(mins / 60).toFixed(1)} jam bermain` : 'Meja kosong'
+                            )
+                          }
+                          onFocus={(e) =>
+                            showTip(
+                              e.currentTarget,
+                              `${dayLabel} · ${hourRange}`,
+                              `${mins} menit terpakai`,
+                              mins > 0 ? `Setara ${(mins / 60).toFixed(1)} jam bermain` : 'Meja kosong'
+                            )
+                          }
+                          onBlur={() => setHoveredTip(null)}
+                          className="h-6 rounded-md cursor-pointer hover:ring-2 hover:ring-inset hover:ring-[#7a4a2b]/85 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#7a4a2b] outline-none"
                           style={{ backgroundColor: bg }}
                         />
                       );
@@ -695,6 +789,36 @@ export const A9Reports: React.FC = () => {
           </div>
         </div>
       )}
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            aria-hidden={!hoveredTip}
+            style={{
+              transform: hoveredTip
+                ? `translate3d(${Math.round(hoveredTip.x)}px, ${Math.round(hoveredTip.y)}px, 0) translate(-50%, -100%)`
+                : 'translate3d(-9999px, -9999px, 0)',
+              opacity: hoveredTip ? 1 : 0,
+            }}
+            className="fixed left-0 top-0 z-[9999] pointer-events-none rounded-xl border border-[#d9a66c]/35 bg-[#1e140e] px-3 py-2 text-[#fbf1e6] shadow-2xl whitespace-nowrap will-change-transform"
+          >
+            {hoveredTip && (
+              <>
+                <div className="text-[10.5px] font-medium text-[#d9a66c] tabular-nums">
+                  {hoveredTip.title}
+                </div>
+                <div className="text-xs font-bold tabular-nums mt-0.5">{hoveredTip.primary}</div>
+                {hoveredTip.secondary && (
+                  <div className="text-[10.5px] text-[#faecdc]/75 tabular-nums mt-0.5">
+                    {hoveredTip.secondary}
+                  </div>
+                )}
+              </>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
