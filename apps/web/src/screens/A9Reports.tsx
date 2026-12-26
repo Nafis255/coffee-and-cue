@@ -352,12 +352,12 @@ export const A9Reports: React.FC = () => {
                 }`,
               },
               {
-                label: 'Rata-rata Pesanan (AOV)',
+                label: 'Rata-rata Nilai Pesanan',
                 val: formatRp(summary?.avgOrderValue ?? 0),
                 sub: `F&B ${formatRp(summary?.fnbRevenue ?? 0)} · Meja ${formatRp(summary?.tableRevenue ?? 0)}`,
               },
               { label: 'Laba Kotor (HPP)', val: formatRp(summary?.grossProfit ?? 0), sub: `Margin ${summary?.grossMarginPct ?? 0}%` },
-              { label: 'Total PBJT + Service', val: formatRp((summary?.tax ?? 0) + (summary?.service ?? 0)), sub: `Void: ${summary?.voidCount ?? 0} transaksi` },
+              { label: 'Total PBJT + Service', val: formatRp((summary?.tax ?? 0) + (summary?.service ?? 0)), sub: `Dibatalkan: ${summary?.voidCount ?? 0} transaksi` },
             ].map((k) => (
               <div key={k.label} className="admin-card p-4">
                 <div className="text-xs text-[#8a786b] font-medium">{k.label}</div>

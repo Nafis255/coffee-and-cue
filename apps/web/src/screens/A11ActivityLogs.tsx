@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, RefreshCw, ShieldAlert } from 'lucide-react';
 import { api, type ApiActivityLog } from '../lib/api.js';
+import {
+  formatActivityAction,
+  formatActivityDetails,
+  formatActivityEntity,
+  isDestructiveActivity,
+} from '../lib/activityFormatter.js';
+import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 const ACTION_FILTERS: Array<{ value: string; label: string }> = [
   { value: '', label: 'Semua Aksi' },
@@ -81,6 +88,12 @@ export const A11ActivityLogs: React.FC = () => {
   useEffect(() => {
     void loadLogs();
   }, [loadLogs]);
+
+  useRealtimeRefresh(
+    ['order.updated', 'table.updated', 'master.changed', 'sync.status'],
+    () => loadLogs(),
+    true
+  );
 
   const handleExportCsv = async () => {
     const qs = new URLSearchParams({ format: 'csv' });
@@ -190,60 +203,61 @@ export const A11ActivityLogs: React.FC = () => {
               Belum ada aktivitas yang cocok dengan filter.
             </div>
           ) : (
-            logs.map((log) => (
-              <div
-                key={log.id}
-                className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-white/60"
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <span
-                    className={`w-8 h-8 rounded-full grid place-items-center shrink-0 ${
-                      log.action.includes('void') || log.action.includes('delete')
-                        ? 'bg-rose-600/15 text-rose-700'
-                        : 'bg-[#f3e2cc] text-[#7a4a2b]'
-                    }`}
-                  >
-                    <ShieldAlert className="w-4 h-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-[#2a1d15]">
-                        {log.action}
-                      </span>
-                      <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#2a1d15]/8 text-[#6a5546] font-medium">
-                        {log.entity} #{log.entityId.slice(0, 8)}
-                      </span>
-                      {log.approverName && (
-                        <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#163B28]/12 text-[#163B28] font-semibold">
-                          Disetujui: {log.approverName}
+            logs.map((log) => {
+              const details = formatActivityDetails(log.payload);
+              return (
+                <div
+                  key={log.id}
+                  className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-white/60"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span
+                      className={`w-8 h-8 rounded-full grid place-items-center shrink-0 ${
+                        isDestructiveActivity(log.action)
+                          ? 'bg-rose-600/15 text-rose-700'
+                          : 'bg-[#f3e2cc] text-[#7a4a2b]'
+                      }`}
+                    >
+                      <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-[#2a1d15]">
+                          {formatActivityAction(log.action)}
                         </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1.5 mt-1.5">
-                      {Object.entries(log.payload ?? {}).length > 0 ? (
-                        Object.entries(log.payload ?? {}).map(([k, v]) => (
-                          <span
-                            key={k}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#2a1d15]/[0.045] px-2 py-0.5 text-[11px] text-[#6a5546]"
-                          >
-                            <span className="font-semibold text-[#2a1d15]">{k}:</span>
-                            <span className="truncate max-w-[220px]">
-                              {typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)}
-                            </span>
+                        <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#2a1d15]/8 text-[#6a5546] font-medium">
+                          {formatActivityEntity(log.entity, log.entityId)}
+                        </span>
+                        {log.approverName && (
+                          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#163B28]/12 text-[#163B28] font-semibold">
+                            Disetujui: {log.approverName}
                           </span>
-                        ))
-                      ) : (
-                        <span className="text-[11px] text-[#8a786b]">-</span>
-                      )}
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {details.length > 0 ? (
+                          details.map((item) => (
+                            <span
+                              key={item.key}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#2a1d15]/[0.045] px-2 py-0.5 text-[11px] text-[#6a5546]"
+                            >
+                              <span className="font-semibold text-[#2a1d15]">{item.label}:</span>
+                              <span className="truncate max-w-[260px]">{item.value}</span>
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[11px] text-[#8a786b]">Tanpa rincian tambahan</span>
+                        )}
+                      </div>
                     </div>
                   </div>
+                  <div className="text-right shrink-0 text-[11px] text-[#8a786b] tabular-nums pl-11 sm:pl-0">
+                    <div className="font-semibold text-[#2a1d15]">{log.userName}</div>
+                    <div>{new Date(log.createdAt).toLocaleString('id-ID')}</div>
+                  </div>
                 </div>
-                <div className="text-right shrink-0 text-[11px] text-[#8a786b] tabular-nums pl-11 sm:pl-0">
-                  <div className="font-semibold text-[#2a1d15]">{log.userName}</div>
-                  <div>{new Date(log.createdAt).toLocaleString('id-ID')}</div>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 

@@ -13,6 +13,7 @@ import {
   type ApiOrderDetail,
   type ApiOrderSummary,
 } from '../lib/api.js';
+import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
   paid: { label: 'Lunas', cls: 'bg-[#163B28]/12 text-[#163B28]' },
@@ -73,17 +74,23 @@ export const A10OrderHistory: React.FC = () => {
     void loadOrders();
   }, [loadOrders]);
 
-  const loadDetail = useCallback(async (id: string) => {
-    setLoadingDetail(true);
-    setConfirmVoidArmed(false);
-    setVoidReason('');
+  const loadDetail = useCallback(async (id: string, silent = false) => {
+    if (!silent) {
+      setLoadingDetail(true);
+      setConfirmVoidArmed(false);
+      setVoidReason('');
+    }
     try {
       const res = await api.getOrderDetail(id);
       setDetail(res.order);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat detail pesanan');
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Gagal memuat detail pesanan');
+      }
     } finally {
-      setLoadingDetail(false);
+      if (!silent) {
+        setLoadingDetail(false);
+      }
     }
   }, []);
 
@@ -94,6 +101,17 @@ export const A10OrderHistory: React.FC = () => {
       setDetail(null);
     }
   }, [selectedId, loadDetail]);
+
+  useRealtimeRefresh(
+    ['order.updated', 'table.updated'],
+    () => {
+      void loadOrders();
+      if (selectedId) {
+        void loadDetail(selectedId, true);
+      }
+    },
+    true
+  );
 
   useEffect(() => {
     if (!confirmVoidArmed) return;

@@ -130,11 +130,11 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
       <div className="admin-card p-10 text-center space-y-3 max-w-lg mx-auto">
         <Lock className="w-10 h-10 mx-auto text-[#a0673f]" />
         <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
-          Khusus Pemilik (Owner)
+          Khusus Pemilik Outlet
         </h2>
         <p className="text-xs text-[#8a786b]">
-          Pengelolaan akun pengguna, PIN kasir, dan pengaturan pajak/outlet dibatasi hanya untuk peran
-          <strong> Owner</strong> sesuai kebijakan RBAC (TDD §6).
+          Pengelolaan akun pengguna, PIN kasir, dan pengaturan pajak/outlet hanya dapat diakses oleh
+          akun <strong>Pemilik</strong> untuk menjaga keamanan operasional.
         </p>
       </div>
     );
@@ -372,7 +372,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 <option value="cashier">Kasir (POS)</option>
                 <option value="manager">Manajer (Admin + Otorisasi PIN)</option>
                 <option value="kitchen">Dapur (KDS)</option>
-                <option value="owner">Pemilik (Owner)</option>
+                <option value="owner">Pemilik</option>
               </select>
               <input
                 type="email"

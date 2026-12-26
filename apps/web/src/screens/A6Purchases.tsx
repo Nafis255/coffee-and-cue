@@ -5,6 +5,7 @@ import { api, formatNumber, formatRp, type ApiIngredient } from '../lib/api.js';
 
 interface A6PurchasesProps {
   ingredients: ApiIngredient[];
+  initialIngredientId?: string;
   onRefresh: () => Promise<void>;
 }
 
@@ -50,8 +51,20 @@ function formatInputNumber(digits: string): string {
   return Number.isFinite(n) ? n.toLocaleString('id-ID') : '';
 }
 
-export function A6Purchases({ ingredients, onRefresh }: A6PurchasesProps) {
-  const [ingredientId, setIngredientId] = useState(ingredients[0]?.id ?? '');
+export function A6Purchases({
+  ingredients,
+  initialIngredientId,
+  onRefresh,
+}: A6PurchasesProps) {
+  const [ingredientId, setIngredientId] = useState(
+    initialIngredientId ?? ingredients[0]?.id ?? ''
+  );
+
+  useEffect(() => {
+    if (initialIngredientId && ingredients.some((i) => i.id === initialIngredientId)) {
+      setIngredientId(initialIngredientId);
+    }
+  }, [initialIngredientId, ingredients]);
   const selected = ingredients.find((i) => i.id === ingredientId) ?? ingredients[0];
   const baseUnit = selected?.baseUnit ?? 'g';
 

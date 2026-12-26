@@ -29,11 +29,13 @@ import {
   type ApiSalesTrendPoint,
 } from '../lib/api.js';
 import type { AdminScreenId } from '../components/AdminShell.js';
+import { formatActivitySummary } from '../lib/activityFormatter.js';
 
 interface A2DashboardProps {
   menus: ApiMenuItem[];
   ingredients: ApiIngredient[];
   onEditRecipe: (menuId: string) => void;
+  onQuickPurchase?: (ingredientId: string) => void;
   onNavigate: (screen: AdminScreenId) => void;
 }
 
@@ -53,7 +55,7 @@ const LOG_TABS: Array<{
   label: string;
 }> = [
   { id: 'all', label: 'Semua' },
-  { id: 'order.void', label: 'Void' },
+  { id: 'order.void', label: 'Pembatalan' },
   { id: 'stock', label: 'Stok' },
   { id: 'table', label: 'Meja' },
   { id: 'shift', label: 'Shift' },
@@ -120,20 +122,7 @@ function getMenuPhoto(menu: ApiMenuItem): string {
 }
 
 function formatLogTitle(log: ApiActivityLog): string {
-  const p = log.payload ?? {};
-  if (log.action === 'order.void') {
-    return `Void pesanan #${log.entityId.slice(0, 8).toUpperCase()}${p.reason ? ` (${String(p.reason)})` : ''}`;
-  }
-  if (log.action.startsWith('table.')) {
-    return `Meja ${String(p.code ?? log.entityId.slice(0, 6))}: ${log.action.replace('table.', '')}`;
-  }
-  if (log.action.startsWith('stock.')) {
-    return `Stok ${log.action.replace('stock.', '')}${p.note ? ` · ${String(p.note)}` : ''}`;
-  }
-  if (log.action.startsWith('shift.')) {
-    return `Shift ${log.action.replace('shift.', '')}`;
-  }
-  return `${log.action} (${log.entity})`;
+  return formatActivitySummary(log);
 }
 
 function formatTimeShort(iso: string): string {
@@ -182,6 +171,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
   menus,
   ingredients,
   onEditRecipe,
+  onQuickPurchase,
   onNavigate,
 }) => {
   const todayKey = useMemo(() => getTodayOpDayKey(), []);
@@ -320,16 +310,20 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
   const thinMarginCount = menuAnalytics.filter((m) => m.marginPercent < 55).length;
 
   const rotatingAlerts = useMemo(() => {
-    const stockItems = lowStockIngredients.map((ing) => ({
-      id: `stk-${ing.id}`,
-      title: `Stok ${ing.name} menipis`,
-      sub: `Sisa ${formatNumber(ing.balance)} ${ing.baseUnit} · Min ${formatNumber(ing.minStock)} ${ing.baseUnit}`,
-    }));
-    const logItems = logs.slice(0, 3).map((l) => ({
-      id: `log-${l.id}`,
-      title: formatLogTitle(l),
-      sub: `${l.userName} · ${formatTimeShort(l.createdAt)}`,
-    }));
+    const stockItems: Array<{ id: string; title: string; sub: string; ingredientId?: string }> =
+      lowStockIngredients.map((ing) => ({
+        id: `stk-${ing.id}`,
+        title: `Stok ${ing.name} menipis`,
+        sub: `Sisa ${formatNumber(ing.balance)} ${ing.baseUnit} · Min ${formatNumber(ing.minStock)} ${ing.baseUnit}`,
+        ingredientId: ing.id,
+      }));
+    const logItems: Array<{ id: string; title: string; sub: string; ingredientId?: string }> = logs
+      .slice(0, 3)
+      .map((l) => ({
+        id: `log-${l.id}`,
+        title: formatLogTitle(l),
+        sub: `${l.userName} · ${formatTimeShort(l.createdAt)}`,
+      }));
     const combined = [...stockItems, ...logItems];
     if (combined.length === 0) {
       return [
@@ -337,6 +331,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
           id: 'all-clear',
           title: 'Semua stok & operasional aman',
           sub: 'Tidak ada peringatan kritis saat ini',
+          ingredientId: undefined,
         },
       ];
     }
@@ -822,15 +817,26 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                     {formatRp(rangeTotals.table)}
                   </span>
                 </div>
-                <div className="pt-1.5 border-t border-[#2a1d15]/8 flex items-center justify-between text-[11px] text-[#8a786b]">
+                <div className="pt-1.5 border-t border-[#2a1d15]/8 flex items-center justify-between gap-2 text-[11px] text-[#8a786b]">
                   <span>Stok di bawah min</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('A5')}
-                    className="font-semibold text-[#a0673f] hover:underline tabular-nums cursor-pointer"
-                  >
-                    {lowStockIngredients.length} bahan kritis
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('A5')}
+                      className="font-semibold text-[#a0673f] hover:underline tabular-nums cursor-pointer"
+                    >
+                      {lowStockIngredients.length} bahan kritis
+                    </button>
+                    {lowStockIngredients[0] && onQuickPurchase && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickPurchase(lowStockIngredients[0]!.id)}
+                        className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-2.5 py-0.5 text-[10px] font-semibold hover:bg-[#4a3122] transition-colors cursor-pointer"
+                      >
+                        + Beli Stok
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -865,6 +871,15 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                         {currentAlert.sub}
                       </div>
                     </div>
+                    {currentAlert.ingredientId && onQuickPurchase && (
+                      <button
+                        type="button"
+                        onClick={() => onQuickPurchase(currentAlert.ingredientId!)}
+                        className="shrink-0 rounded-full bg-[#3a2619] text-[#f0cfa6] px-2.5 py-1 text-[10.5px] font-semibold hover:bg-[#4a3122] transition-colors cursor-pointer"
+                      >
+                        + Beli Stok
+                      </button>
+                    )}
                     <div className="relative w-8 h-8 shrink-0">
                       <svg viewBox="0 0 34 34" className="absolute inset-0 -rotate-90 w-full h-full">
                         <circle

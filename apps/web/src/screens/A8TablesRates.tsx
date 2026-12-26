@@ -249,8 +249,8 @@ export function A8TablesRates() {
             tarif 24 jam
           </h1>
           <p className="mt-1 text-xs text-[#faecdc]/65">
-            Setiap perubahan langsung divalidasi oleh mesin anti-overlap dan disiarkan realtime ke
-            denah meja kasir (K4).
+            Setiap perubahan otomatis dicek agar jadwal tarif tidak bentrok dan langsung tampil di
+            denah meja kasir.
           </p>
         </div>
 
@@ -324,7 +324,7 @@ export function A8TablesRates() {
           <div className="relative h-14 rounded-2xl bg-[#2a1d15]/8 overflow-hidden border border-[#2a1d15]/10">
             {timelineBlocks.length === 0 ? (
               <div className="h-full flex items-center justify-center text-xs text-rose-700 font-semibold">
-                Belum ada paket tarif untuk kombinasi ini (akan memicu NO_RATE_FOR_TIME di kasir).
+                Belum ada paket tarif untuk kombinasi ini (kasir belum bisa membuka meja pada jadwal ini).
               </div>
             ) : (
               timelineBlocks.map(({ plan, leftPct, widthPct }, idx) => (
@@ -380,8 +380,8 @@ export function A8TablesRates() {
               onChange={(e) => setRpDayType(e.target.value as 'weekday' | 'weekend' | 'all')}
               className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs outline-none"
             >
-              <option value="weekday">Weekday</option>
-              <option value="weekend">Weekend</option>
+              <option value="weekday">Hari Kerja</option>
+              <option value="weekend">Akhir Pekan</option>
               <option value="all">Semua Hari</option>
             </select>
             <input
@@ -451,8 +451,8 @@ export function A8TablesRates() {
                 onChange={(e) => setEditRpDayType(e.target.value as 'weekday' | 'weekend' | 'all')}
                 className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs outline-none"
               >
-                <option value="weekday">Weekday</option>
-                <option value="weekend">Weekend</option>
+                <option value="weekday">Hari Kerja</option>
+                <option value="weekend">Akhir Pekan</option>
                 <option value="all">Semua Hari</option>
               </select>
               <input
@@ -548,18 +548,23 @@ export function A8TablesRates() {
             <select
               value={newTaxCategory}
               onChange={(e) => setNewTaxCategory(e.target.value as 'hiburan' | 'hiburan_khusus')}
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
             >
               <option value="hiburan">PBJT Hiburan</option>
               <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
             </select>
-            <input
-              type="text"
-              value={newRelayId}
-              onChange={(e) => setNewRelayId(e.target.value)}
-              placeholder="Relay IoT (opsional)"
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-mono outline-none"
-            />
+            <details className="col-span-2 rounded-xl bg-[#2a1d15]/[0.03] border border-[#2a1d15]/10 px-3 py-2">
+              <summary className="text-[11px] font-semibold text-[#6a5546] cursor-pointer select-none">
+                Opsi Lanjutan (Kontrol Lampu Otomatis)
+              </summary>
+              <input
+                type="text"
+                value={newRelayId}
+                onChange={(e) => setNewRelayId(e.target.value)}
+                placeholder="ID sakelar lampu otomatis (opsional)"
+                className="mt-2 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-mono outline-none"
+              />
+            </details>
             <button
               type="submit"
               className="col-span-2 rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3.5 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
@@ -602,18 +607,26 @@ export function A8TablesRates() {
               <select
                 value={editTableTax}
                 onChange={(e) => setEditTableTax(e.target.value as 'hiburan' | 'hiburan_khusus')}
-                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
               >
                 <option value="hiburan">PBJT Hiburan</option>
                 <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
               </select>
-              <input
-                type="text"
-                value={editTableRelay}
-                onChange={(e) => setEditTableRelay(e.target.value)}
-                placeholder="Relay IoT (opsional)"
-                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-mono outline-none"
-              />
+              <details
+                open={Boolean(editTableRelay)}
+                className="col-span-2 rounded-xl bg-white/70 border border-[#2a1d15]/10 px-3 py-1.5"
+              >
+                <summary className="text-[11px] font-semibold text-[#6a5546] cursor-pointer select-none">
+                  Opsi Lanjutan (Kontrol Lampu Otomatis)
+                </summary>
+                <input
+                  type="text"
+                  value={editTableRelay}
+                  onChange={(e) => setEditTableRelay(e.target.value)}
+                  placeholder="ID sakelar lampu otomatis (opsional)"
+                  className="mt-2 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-mono outline-none"
+                />
+              </details>
               <label className="col-span-2 inline-flex items-center gap-2 text-xs font-semibold text-[#2a1d15]">
                 <input
                   type="checkbox"
@@ -638,17 +651,19 @@ export function A8TablesRates() {
                   <div className="font-semibold text-[#2a1d15]">
                     Meja {t.code}{' '}
                     <span className="text-[10px] uppercase text-[#a0673f] font-bold">
-                      ({t.type})
+                      ({t.type === 'vip' ? 'VIP' : 'Reguler'})
                     </span>
                   </div>
                   <div className="text-[11px] text-[#8a786b]">
                     {t.status === 'occupied'
                       ? t.activeSession?.plannedMinutes
                         ? `Timer Mundur · Paket ${t.activeSession.plannedMinutes} mnt`
-                        : 'Open Time · Sedang bermain (live)'
+                        : 'Waktu Bebas · Sedang bermain'
                       : 'Tersedia'}
-                    {t.taxCategory ? ` · ${t.taxCategory}` : ''}
-                    {t.relayId ? ` · Relay: ${t.relayId}` : ''}
+                    {t.taxCategory
+                      ? ` · ${t.taxCategory === 'hiburan_khusus' ? 'PBJT Hiburan Khusus' : 'PBJT Hiburan'}`
+                      : ''}
+                    {t.relayId ? ` · Lampu Otomatis: ${t.relayId}` : ''}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">

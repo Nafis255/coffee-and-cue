@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpen, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, BookOpen, Pencil, Plus, Search, Trash2, Truck } from 'lucide-react';
 import {
   api,
   formatNumber,
@@ -7,10 +7,12 @@ import {
   type ApiIngredient,
   type ApiStockMovement,
 } from '../lib/api.js';
+import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 interface A5IngredientsStockProps {
   ingredients: ApiIngredient[];
   onRefresh: () => Promise<void>;
+  onQuickPurchase?: (ingredientId: string) => void;
 }
 
 const TYPE_LABELS: Record<ApiStockMovement['type'], string> = {
@@ -21,7 +23,11 @@ const TYPE_LABELS: Record<ApiStockMovement['type'], string> = {
   adjustment: 'Opname',
 };
 
-export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStockProps) {
+export function A5IngredientsStock({
+  ingredients,
+  onRefresh,
+  onQuickPurchase,
+}: A5IngredientsStockProps) {
   const [selectedId, setSelectedId] = useState<string>(ingredients[0]?.id ?? '');
   const [movements, setMovements] = useState<ApiStockMovement[]>([]);
   const [search, setSearch] = useState('');
@@ -48,13 +54,21 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
     }
   }, [ingredients, selectedId]);
 
-  useEffect(() => {
+  const loadMovements = useCallback(async () => {
     if (!selectedId) return;
-    api
-      .getStockMovements(selectedId, 50)
-      .then((res) => setMovements(res.movements))
-      .catch(() => setMovements([]));
-  }, [selectedId, ingredients]);
+    try {
+      const res = await api.getStockMovements(selectedId, 50);
+      setMovements(res.movements);
+    } catch {
+      setMovements([]);
+    }
+  }, [selectedId]);
+
+  useEffect(() => {
+    void loadMovements();
+  }, [loadMovements, ingredients]);
+
+  useRealtimeRefresh(['order.updated', 'master.changed'], loadMovements, Boolean(selectedId));
 
   const filteredIngredients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -144,7 +158,7 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
     setFeedback(null);
     try {
       await api.deleteIngredient(ing.id);
-      setFeedback({ type: 'ok', text: `Bahan ${ing.name} telah dihapus (soft delete).` });
+      setFeedback({ type: 'ok', text: `Bahan ${ing.name} telah dinonaktifkan dari daftar aktif.` });
       await onRefresh();
     } catch (err) {
       setFeedback({
@@ -353,7 +367,7 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
               <thead className="border-b border-[#2a1d15]/10 text-[#8a786b] sticky top-0 bg-white/95">
                 <tr>
                   <th className="px-4 py-3">Bahan Baku</th>
-                  <th className="px-4 py-3 text-right">Saldo / Min</th>
+                  <th className="px-4 py-3 text-right">Sisa Stok / Min</th>
                   <th className="px-4 py-3 text-right">HPP / 1.000</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Aksi</th>
@@ -402,6 +416,17 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
                         className="px-4 py-3 text-right whitespace-nowrap space-x-1"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {ing.isLowStock && onQuickPurchase && (
+                          <button
+                            type="button"
+                            onClick={() => onQuickPurchase(ing.id)}
+                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold text-[#3b1a08] cursor-pointer mr-0.5"
+                            style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
+                          >
+                            <Truck className="w-3 h-3" />
+                            <span>+ Beli Stok</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => startEdit(ing)}
@@ -436,13 +461,25 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
           </div>
         </div>
 
-        {/* Right: Stock Ledger (Kartu Stok — STK-08) */}
+        {/* Right: Stock Ledger */}
         <aside className="lg:col-span-5 admin-card p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-[#a0673f]" />
-            <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
-              Kartu Stok · {selectedIng?.name ?? '-'}
-            </h2>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <BookOpen className="w-4 h-4 text-[#a0673f] shrink-0" />
+              <h2 className="font-display text-2xl font-semibold text-[#2a1d15] truncate">
+                Kartu Stok · {selectedIng?.name ?? '-'}
+              </h2>
+            </div>
+            {selectedIng && onQuickPurchase && (
+              <button
+                type="button"
+                onClick={() => onQuickPurchase(selectedIng.id)}
+                className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#3a2619] text-[#f0cfa6] px-3 py-1.5 text-[11px] font-semibold hover:bg-[#4a3122] transition-colors cursor-pointer"
+              >
+                <Truck className="w-3 h-3" />
+                <span>+ Beli Stok</span>
+              </button>
+            )}
           </div>
 
           <div className="space-y-2 max-h-[410px] overflow-y-auto pr-1">
@@ -484,7 +521,7 @@ export function A5IngredientsStock({ ingredients, onRefresh }: A5IngredientsStoc
                       {formatNumber(mv.qty)} {mv.baseUnit}
                     </div>
                     <div className="text-[10px] text-[#8a786b]">
-                      Saldo: {formatNumber(mv.balanceAfter)} {mv.baseUnit}
+                      Sisa Stok: {formatNumber(mv.balanceAfter)} {mv.baseUnit}
                     </div>
                   </div>
                 </div>

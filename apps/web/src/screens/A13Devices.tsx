@@ -70,15 +70,15 @@ export function A13Devices() {
           Perangkat Kasir POS
         </div>
         <h1 className="mt-1 text-[clamp(22px,2.2vw,28px)] font-medium text-[#fbf1e6]">
-          Pairing &amp; pencabutan{' '}
+          Hubungkan &amp; kelola{' '}
           <em className="font-display italic font-normal text-[#f0cfa6] text-[1.18em]">
             perangkat
           </em>{' '}
           kasir
         </h1>
         <p className="mt-1 text-xs text-[#faecdc]/65">
-          Daftarkan tablet/PC kasir baru untuk mendapatkan kode penghubung yang dipasang di
-          layar K9 aplikasi POS (apps/pos).
+          Daftarkan tablet atau komputer kasir baru untuk mendapatkan kode perangkat yang dimasukkan
+          di menu Sinkronisasi pada aplikasi Kasir.
         </p>
       </section>
 
@@ -92,7 +92,7 @@ export function A13Devices() {
         <div className="rounded-2xl bg-[#3a2619] text-[#fbf1e6] p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-xs font-semibold text-[#f0cfa6]">
-              Token Perangkat Baru (hanya tampil satu kali):
+              Kode Perangkat Baru (hanya tampil satu kali):
             </div>
             <code className="text-xs font-mono break-all">{issuedToken}</code>
           </div>
@@ -102,7 +102,7 @@ export function A13Devices() {
             className="rounded-full bg-[#D9A66C] text-[#1A100A] px-4 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" />
-            <span>{copied ? 'Tersalin!' : 'Salin Token'}</span>
+            <span>{copied ? 'Tersalin!' : 'Salin Kode'}</span>
           </button>
         </div>
       )}
@@ -132,10 +132,10 @@ export function A13Devices() {
             <thead className="border-b border-[#2a1d15]/10 text-[#8a786b]">
               <tr>
                 <th className="px-5 py-3.5">Perangkat</th>
-                <th className="px-5 py-3.5">Seq Terakhir</th>
+                <th className="px-5 py-3.5">Urutan Sinkron</th>
                 <th className="px-5 py-3.5">Terakhir Terlihat</th>
                 <th className="px-5 py-3.5 text-right">Tertunda</th>
-                <th className="px-5 py-3.5 text-right">Ditolak 24j</th>
+                <th className="px-5 py-3.5 text-right">Aktivitas Gagal 24j</th>
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5 text-right">Aksi</th>
               </tr>

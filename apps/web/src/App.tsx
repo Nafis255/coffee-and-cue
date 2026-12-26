@@ -9,6 +9,7 @@ import {
 } from './lib/api.js';
 import { AdminShell, type AdminScreenId } from './components/AdminShell.js';
 import { SmoothScroll } from './components/SmoothScroll.js';
+import { useRealtimeRefresh } from './lib/useRealtimeEvents.js';
 import { P1Landing } from './screens/P1LandingV2.js';
 import { P2DigitalReceipt } from './screens/P2DigitalReceipt.js';
 import { A1Login } from './screens/A1Login.js';
@@ -33,6 +34,9 @@ export function App() {
   const [playAdminIntro, setPlayAdminIntro] = useState(false);
   const [screen, setScreen] = useState<AdminScreenId>('A2');
   const [selectedRecipeMenuId, setSelectedRecipeMenuId] = useState<string | undefined>(undefined);
+  const [selectedPurchaseIngredientId, setSelectedPurchaseIngredientId] = useState<
+    string | undefined
+  >(undefined);
   const [menus, setMenus] = useState<ApiMenuItem[]>([]);
   const [ingredients, setIngredients] = useState<ApiIngredient[]>([]);
   const [loadingData, setLoadingData] = useState(false);
@@ -80,6 +84,12 @@ export function App() {
       void refreshData();
     }
   }, [user, isAdminRoute, refreshData]);
+
+  useRealtimeRefresh(
+    ['order.updated', 'master.changed'],
+    refreshData,
+    Boolean(user && isAdminRoute)
+  );
 
   const handleNavigate = useCallback((next: AdminScreenId) => {
     setScreen(next);
@@ -159,6 +169,10 @@ export function App() {
                 setSelectedRecipeMenuId(menuId);
                 handleNavigate('A4');
               }}
+              onQuickPurchase={(ingredientId) => {
+                setSelectedPurchaseIngredientId(ingredientId);
+                handleNavigate('A6');
+              }}
               onNavigate={handleNavigate}
             />
           )}
@@ -184,11 +198,22 @@ export function App() {
           )}
 
           {screen === 'A5' && (
-            <A5IngredientsStock ingredients={ingredients} onRefresh={refreshData} />
+            <A5IngredientsStock
+              ingredients={ingredients}
+              onRefresh={refreshData}
+              onQuickPurchase={(ingredientId) => {
+                setSelectedPurchaseIngredientId(ingredientId);
+                handleNavigate('A6');
+              }}
+            />
           )}
 
           {screen === 'A6' && (
-            <A6Purchases ingredients={ingredients} onRefresh={refreshData} />
+            <A6Purchases
+              ingredients={ingredients}
+              initialIngredientId={selectedPurchaseIngredientId}
+              onRefresh={refreshData}
+            />
           )}
 
           {screen === 'A7' && (

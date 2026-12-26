@@ -122,13 +122,11 @@ Pekerjaan dianggap selesai saat seluruh halaman profil tampil bersih tanpa sisa 
 - **Penyempurnaan Pembelian Bahan `A6` & Tooltip Portal Laporan `A9` (Selesai & Pushed):**
   - `apps/web/src/screens/A6Purchases.tsx`: Label `Saldo` -> `Sisa Stok`, preset konversi pintar mengikuti satuan bahan (`g`, `ml`, `pcs` otomatis `x1`), kolom `Kemasan Lain...` kondisional, default harga/catatan kosong dengan auto-format `Rp` ribuan & pratinjau harga per kg/liter/pcs. Lulus `web typecheck` + `build`.
   - `apps/web/src/screens/A9Reports.tsx`: Tooltip instan via `createPortal(..., document.body)` (tanpa jitter sidebar/scrollbar) pada bar **Tren Omzet**, **Heatmap Jam Ramai Pesanan** (pesanan + omzet), dan **Heatmap Okupansi Meja** (menit + jam). Lulus `web typecheck` + `build`.
-- **Rencana Kerja Sesi Berikutnya (3 Batch Menuju Standar Komersial & Production-Ready):**
+- **Batch 1 — Perapian Bahasa, Pintasan Lintas Layar & Realtime Panel Pengelola (Selesai & Pushed):**
+  - Menambahkan `apps/web/src/lib/activityFormatter.ts` & `apps/web/src/lib/useRealtimeEvents.ts`.
+  - Menerjemahkan aksi/entitas/payload `A11ActivityLogs.tsx` & ringkasan `A2Dashboard.tsx`, menyeragamkan istilah non-teknis di `A5`, `A8` (lipatan `Opsi Lanjutan` untuk `relayId`), `A9`, `A12`, dan `A13`, menambahkan pintasan 1-klik `+ Beli Stok` (`A2`/`A5` -> `A6`), serta auto-refresh SSE pada `App.tsx`, `A5`, `A10`, dan `A11`. Lulus `typecheck` (9/9), `build` (6/6), `test:e2e` (5/5), dan verifikasi browser live.
+- **Rencana Kerja Sesi Berikutnya (Batch 2 & Batch 3 Menuju Standar Komersial & Production-Ready):**
   - **Audit Lengkap Tersimpan di:** `production_readiness_audit.md` (skor saat ini ~78%: UI/UX 8.8, DB 8.5, Backend 8.0, Frontend 7.8, Hygiene 7.2, Security 5.5).
-  - **Batch 1 — Perapian Bahasa, Pintasan Lintas Layar & Realtime Panel Pengelola:**
-    1. `apps/web/src/screens/A11ActivityLogs.tsx`: Terjemahkan kode aksi (`order.void`, `stock.purchase`, dll.), entitas (`menu_item #...`), dan payload JSON mentah menjadi ringkasan bahasa Indonesia ramah pemilik/manajer.
-    2. `apps/web/src/screens/A13Devices.tsx`: Ganti `Token Perangkat`/`Salin Token`/`Seq Terakhir`/`Ditolak 24j` menjadi istilah seragam (`Kode Perangkat`, `Salin Kode`, `Aktivitas Gagal 24j`).
-    3. `apps/web/src/screens/A8TablesRates.tsx`, `A9Reports.tsx`, `A12UsersSettings.tsx`: Hapus sisa istilah teknis (`anti-overlap`, `(K4)`, `RBAC (TDD §6)`, `(AOV)`, `Void`, serta sembunyikan `Relay ID` di opsi lanjutan).
-    4. `apps/web/src/App.tsx`, `A2Dashboard.tsx`, `A5IngredientsStock.tsx`, `A6Purchases.tsx`: Tambah tombol 1-klik `+ Beli Stok` dari stok menipis (`A2`/`A5`) langsung ke `A6` dengan bahan terpilih (`initialIngredientId`), serta auto-refresh SSE pada `A5`/`A10`/`A11` saat transaksi POS masuk.
   - **Batch 2 — Tutup 2 Celah Integrasi Admin <-> POS:**
     1. **Staf Baru / Reset PIN (`A12` -> `K1` POS):** Perbaiki `apps/pos/src/lib/sync.ts` (`pullMasterData`) & `apps/api/src/app.ts` agar kasir baru yang dibuat di `A12` atau staf yang di-reset PIN-nya langsung bisa login di `K1` POS (verifikasi online `/api/v1/auth/pin` saat online + cache hash verifier aman untuk offline).
     2. **Sinkronisasi Kas Masuk/Keluar & Serah Terima Laci (`K8` POS -> DB -> `A9` Admin):** Tambah tabel `shift_cash_movements` + kolom `left_in_drawer`/`cash_drop` pada `shifts`, command sinkronisasi `shift.cashMovement`, dan perbarui rumus `expectedCash` pada laporan shift di `apps/api/src/routes/reports.ts` agar cocok 100% antara POS dan Admin `A9`.
