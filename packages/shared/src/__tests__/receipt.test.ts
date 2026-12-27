@@ -189,4 +189,32 @@ describe('TDD §8.3 Receipt Pipeline & §8.4 Stage 2-3 Mock Contracts', () => {
     expect(await lights.getRelayState('relay-b1')).toBe(true);
     expect(lights.history).toHaveLength(1);
   });
+
+  it('uses pure ASCII clipping (no Unicode ellipsis) and appends ESC p cash drawer kick for cash orders', () => {
+    const longItemModel = createSampleReceipt({
+      items: [
+        {
+          name: 'Signature Velvet Caramel Macchiato Extra Large Ice',
+          qty: 1,
+          unitPrice: 45000,
+          lineTotal: 45000,
+          status: 'active',
+        },
+      ],
+    });
+    const lines58 = renderReceiptTextLines(longItemModel, '58mm');
+    for (const line of lines58) {
+      expect(line.length).toBeLessThanOrEqual(32);
+      expect(line).not.toContain('…');
+    }
+
+    const bytesWithKick = renderReceiptEscPos(longItemModel, '80mm');
+    // Partial cut remains at tail, preceded by ESC p 0 25 250 (0x1B 0x70 0x00 0x19 0xFA) for cash payment
+    expect(Array.from(bytesWithKick.slice(-4))).toEqual([0x1d, 0x56, 0x42, 0x00]);
+    expect(Array.from(bytesWithKick.slice(-11, -6))).toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+
+    const bytesNoKick = renderReceiptEscPos(longItemModel, '80mm', { openCashDrawer: false });
+    expect(Array.from(bytesNoKick.slice(-4))).toEqual([0x1d, 0x56, 0x42, 0x00]);
+    expect(Array.from(bytesNoKick.slice(-11, -6))).not.toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+  });
 });

@@ -7,9 +7,10 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:e2e": "playwright test",
-    "lint": "turbo run lint"
+    "lint": "biome lint apps packages e2e"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@playwright/test": "^1.66.1",
     "turbo": "^2.5.0",
     "typescript": "^5.8.3"

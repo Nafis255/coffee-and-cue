@@ -94,7 +94,8 @@ function escapeHtml(text: string): string {
 function formatLineColumns(left: string, right: string, cols: number): string {
   const cleanRight = right.trim();
   const maxLeft = Math.max(4, cols - cleanRight.length - 1);
-  const clippedLeft = left.length > maxLeft ? `${left.slice(0, maxLeft - 1)}…` : left;
+  // Use pure ASCII '..' instead of Unicode ellipsis so CP437/CP850 ESC/POS thermal printers align cleanly
+  const clippedLeft = left.length > maxLeft ? `${left.slice(0, Math.max(1, maxLeft - 2))}..` : left;
   const spaces = Math.max(1, cols - clippedLeft.length - cleanRight.length);
   return `${clippedLeft}${' '.repeat(spaces)}${cleanRight}`;
 }
@@ -322,9 +323,21 @@ export function renderReceiptTextLines(
   return lines;
 }
 
+export interface EscPosRenderOptions {
+  /**
+   * Appends ESC p 0 25 250 (0x1B 0x70 0x00 0x19 0xFA) pulse to kick open the RJ-11 cash drawer.
+   * When omitted, automatically triggers if the receipt contains a cash payment and is not a reprint.
+   */
+  openCashDrawer?: boolean;
+}
+
+/** Standard ESC/POS RJ-11 cash drawer kick pulse (pin 2, 50ms on, 500ms off). */
+export const ESC_POS_CASH_DRAWER_KICK = new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+
 export function renderReceiptEscPos(
   model: ReceiptModel,
-  width: ReceiptPaperWidth = '80mm'
+  width: ReceiptPaperWidth = '80mm',
+  options: EscPosRenderOptions = {}
 ): Uint8Array {
   const encoder = new TextEncoder();
   const textBody = `${renderReceiptTextLines(model, width).join('\n')}\n\n`;
@@ -334,27 +347,35 @@ export function renderReceiptEscPos(
   const pL = storeLen & 0xff;
   const pH = (storeLen >> 8) & 0xff;
 
-  // ESC @ (init), text body, GS ( k QR store + print, feed & partial cut GS V 66 0
+  const hasCashPayment = model.payments.some((pm) => pm.method === 'cash');
+  const shouldKickDrawer =
+    options.openCashDrawer !== undefined
+      ? options.openCashDrawer
+      : hasCashPayment && !model.isReprint;
+
+  // ESC @ (init), text body, GS ( k QR store + print, feed & partial cut GS V 66 0, optional cash drawer kick
   const init = new Uint8Array([0x1b, 0x40]);
   const qrModel = new Uint8Array([0x1d, 0x28, 0x6b, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]);
   const qrSize = new Uint8Array([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x43, 0x05]);
   const qrStoreHeader = new Uint8Array([0x1d, 0x28, 0x6b, pL, pH, 0x31, 0x50, 0x30]);
   const qrPrint = new Uint8Array([0x1d, 0x28, 0x6b, 0x03, 0x00, 0x31, 0x51, 0x30]);
   const cut = new Uint8Array([0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00]);
+  const chunks: Uint8Array[] = [
+    init,
+    bodyBytes,
+    qrModel,
+    qrSize,
+    qrStoreHeader,
+    urlBytes,
+    qrPrint,
+    ...(shouldKickDrawer ? [ESC_POS_CASH_DRAWER_KICK] : []),
+    cut,
+  ];
 
-  const totalLen =
-    init.length +
-    bodyBytes.length +
-    qrModel.length +
-    qrSize.length +
-    qrStoreHeader.length +
-    urlBytes.length +
-    qrPrint.length +
-    cut.length;
-
+  const totalLen = chunks.reduce((sum, ch) => sum + ch.length, 0);
   const out = new Uint8Array(totalLen);
   let offset = 0;
-  for (const chunk of [init, bodyBytes, qrModel, qrSize, qrStoreHeader, urlBytes, qrPrint, cut]) {
+  for (const chunk of chunks) {
     out.set(chunk, offset);
     offset += chunk.length;
   }
@@ -367,7 +388,11 @@ export function renderReceiptEscPos(
 
 export interface ThermalPrinterAdapter {
   readonly name: 'ScreenPreview' | 'QzTrayPrinter' | 'NetworkPrinter';
-  print(model: ReceiptModel, width?: ReceiptPaperWidth): Promise<void>;
+  print(
+    model: ReceiptModel,
+    width?: ReceiptPaperWidth,
+    options?: EscPosRenderOptions
+  ): Promise<void>;
 }
 
 export class QzTrayPrinter implements ThermalPrinterAdapter {
@@ -377,8 +402,12 @@ export class QzTrayPrinter implements ThermalPrinterAdapter {
     private readonly transport?: (printer: string, bytes: Uint8Array) => Promise<void>
   ) {}
 
-  async print(model: ReceiptModel, width: ReceiptPaperWidth = '80mm'): Promise<void> {
-    const bytes = renderReceiptEscPos(model, width);
+  async print(
+    model: ReceiptModel,
+    width: ReceiptPaperWidth = '80mm',
+    options?: EscPosRenderOptions
+  ): Promise<void> {
+    const bytes = renderReceiptEscPos(model, width, options);
     if (this.transport) {
       await this.transport(this.printerName, bytes);
     }
@@ -398,8 +427,12 @@ export class NetworkPrinter implements ThermalPrinterAdapter {
       fetch(url, { method: init.method, headers: init.headers, body: init.body as never })
   ) {}
 
-  async print(model: ReceiptModel, width: ReceiptPaperWidth = '80mm'): Promise<void> {
-    const bytes = renderReceiptEscPos(model, width);
+  async print(
+    model: ReceiptModel,
+    width: ReceiptPaperWidth = '80mm',
+    options?: EscPosRenderOptions
+  ): Promise<void> {
+    const bytes = renderReceiptEscPos(model, width, options);
     await this.fetcher(this.bridgeEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },

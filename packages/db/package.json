@@ -12,7 +12,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('src/migrations', 'dist/migrations', { recursive: true })\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:verify": "tsx src/verify.ts",
     "test": "tsx src/verify.ts"

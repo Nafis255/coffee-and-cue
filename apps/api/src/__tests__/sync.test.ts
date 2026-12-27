@@ -610,8 +610,9 @@ describe('TDD §9.3 Sync Engine — 13 Mandatory Scenarios + Auth & Public Recei
       .from(activityLogs)
       .where(eq(activityLogs.action, 'sync.price_mismatch'));
     expect(logs).toHaveLength(1);
-    expect((logs[0]?.payload as Record<string, unknown>).commandPrice).toBe(28_000);
-    expect((logs[0]?.payload as Record<string, unknown>).currentPrice).toBe(35_000);
+    const mismatchPayload = logs[0]?.payload as Record<string, unknown> | undefined;
+    expect(mismatchPayload?.commandPrice).toBe(28_000);
+    expect(mismatchPayload?.currentPrice).toBe(35_000);
   });
 
   it('#8 User deactivated while offline: before deactivated_at applied, after rejected USER_INACTIVE', async () => {

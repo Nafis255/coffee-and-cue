@@ -1,6 +1,4 @@
 import { serve } from '@hono/node-server';
-import { PGlite } from '@electric-sql/pglite';
-import { drizzle } from 'drizzle-orm/pglite';
 import * as schema from '@coffee-and-cue/db';
 import {
   bootstrapProductionDatabase,
@@ -16,6 +14,10 @@ import { RealtimeEventBus } from './realtime.js';
 import type { AppDb } from './sync-engine.js';
 
 async function bootstrapLocalPglite(seedDays: number) {
+  const [{ PGlite }, { drizzle }] = await Promise.all([
+    import('@electric-sql/pglite'),
+    import('drizzle-orm/pglite'),
+  ]);
   const client = new PGlite();
   const ddl = loadInitialMigrationSql();
   await client.exec(ddl);

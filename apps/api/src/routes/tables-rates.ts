@@ -484,7 +484,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       const rateConfig = await loadRateConfig(db);
       const endAt = now.getTime() > session.startedAt.getTime() ? now : session.startedAt;
 
-      let charge;
+      let charge: ReturnType<typeof calculateSessionCharge>;
       try {
         charge = calculateSessionCharge({
           tableType: tableRow.type,

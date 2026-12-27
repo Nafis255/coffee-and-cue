@@ -174,7 +174,7 @@ export async function recalculateAndPersistOrder(db: AppDb, orderId: string, dis
   const discount = discountOverride ?? order.discount;
   const taxConfig = await loadTaxConfig(db);
 
-  let totals;
+  let totals: ReturnType<typeof calculateOrderTotals>;
   try {
     totals = calculateOrderTotals(lines, discount, taxConfig);
   } catch (err) {
@@ -1046,7 +1046,7 @@ async function applyCommand(
       }));
       const rateConfig = await loadRateConfig(db);
 
-      let charge;
+      let charge: ReturnType<typeof calculateSessionCharge>;
       try {
         charge = calculateSessionCharge({
           tableType: tableRow.type,
@@ -1180,7 +1180,7 @@ async function applyCommand(
       }));
       const rateConfig = await loadRateConfig(db);
 
-      let charge;
+      let charge: ReturnType<typeof calculateSessionCharge>;
       try {
         charge = calculateSessionCharge({
           tableType: fromTable.type,

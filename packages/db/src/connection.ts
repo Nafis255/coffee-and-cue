@@ -1,5 +1,5 @@
-import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash, randomBytes, randomUUID, scryptSync } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -15,17 +15,119 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyPgDb = PgDatabase<any, any, any>;
 
-export function loadInitialMigrationSql(): string {
+export interface MigrationFile {
+  id: string;
+  sql: string;
+  checksum: string;
+}
+
+export interface MigrationRunResult {
+  applied: string[];
+  alreadyApplied: string[];
+}
+
+export interface SqlQueryExecutor {
+  query: <T extends Record<string, unknown> = Record<string, unknown>>(
+    sqlText: string,
+    params?: unknown[]
+  ) => Promise<{ rows: T[] }>;
+}
+
+function resolveMigrationsDir(): string {
   const candidates = [
-    resolve(__dirname, './migrations/0000_initial.sql'),
-    resolve(__dirname, '../src/migrations/0000_initial.sql'),
+    resolve(__dirname, './migrations'),
+    resolve(__dirname, '../src/migrations'),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
-      return readFileSync(candidate, 'utf-8');
+      return candidate;
     }
   }
+  throw new Error('Tidak dapat menemukan direktori migrasi SQL di @coffee-and-cue/db');
+}
+
+export function listMigrationFiles(): MigrationFile[] {
+  const dir = resolveMigrationsDir();
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort((a, b) => a.localeCompare(b));
+  return files.map((file) => {
+    const sql = readFileSync(resolve(dir, file), 'utf-8');
+    const checksum = createHash('sha256').update(sql).digest('hex');
+    return { id: file, sql, checksum };
+  });
+}
+
+export function loadInitialMigrationSql(): string {
+  const first = listMigrationFiles().find((m) => m.id === '0000_initial.sql');
+  if (first) return first.sql;
   throw new Error('Tidak dapat menemukan berkas migrasi 0000_initial.sql di @coffee-and-cue/db');
+}
+
+/**
+ * Applies versioned SQL migrations in deterministic lexicographical order, tracked in
+ * `schema_migrations` with SHA-256 checksums. Safe on both fresh and pre-existing databases.
+ */
+export async function runVersionedMigrations(
+  executor: SqlQueryExecutor
+): Promise<MigrationRunResult> {
+  await executor.query(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      id TEXT PRIMARY KEY,
+      checksum TEXT NOT NULL,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  const appliedRes = await executor.query<{ id: string }>(
+    `SELECT id FROM schema_migrations ORDER BY id ASC`
+  );
+  const appliedSet = new Set(appliedRes.rows.map((r) => r.id));
+
+  const migrations = listMigrationFiles();
+  const initialMig = migrations.find((m) => m.id === '0000_initial.sql');
+
+  // Baseline pre-existing databases created before schema_migrations existed
+  if (appliedSet.size === 0 && initialMig) {
+    const legacyCheck = await executor.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'settings'
+      ) AS "exists"`
+    );
+    if (legacyCheck.rows[0]?.exists) {
+      await executor.query(
+        `INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`,
+        [initialMig.id, initialMig.checksum]
+      );
+      appliedSet.add(initialMig.id);
+    }
+  }
+
+  const applied: string[] = [];
+  const alreadyApplied: string[] = [];
+
+  for (const mig of migrations) {
+    if (appliedSet.has(mig.id)) {
+      alreadyApplied.push(mig.id);
+      continue;
+    }
+    await executor.query('BEGIN');
+    try {
+      await executor.query(mig.sql);
+      await executor.query(
+        `INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2)`,
+        [mig.id, mig.checksum]
+      );
+      await executor.query('COMMIT');
+      applied.push(mig.id);
+    } catch (err) {
+      await executor.query('ROLLBACK');
+      throw err;
+    }
+  }
+
+  return { applied, alreadyApplied };
 }
 
 export interface ConnectPostgresOptions {
@@ -56,59 +158,15 @@ export async function connectPostgresDatabase(
     connectionTimeoutMillis: 10_000,
   });
 
-  // Verify connectivity upfront
+  // Verify connectivity upfront and execute versioned SQL migrations
   const client = await pool.connect();
   let migrated = false;
   try {
     if (options.autoMigrate !== false) {
-      const check = await client.query<{ exists: boolean }>(
-        `SELECT EXISTS (
-          SELECT 1 FROM information_schema.tables
-          WHERE table_schema = 'public' AND table_name = 'settings'
-        ) AS "exists"`
-      );
-      if (!check.rows[0]?.exists) {
-        const ddl = loadInitialMigrationSql();
-        await client.query('BEGIN');
-        try {
-          await client.query(ddl);
-          await client.query('COMMIT');
-          migrated = true;
-        } catch (err) {
-          await client.query('ROLLBACK');
-          throw err;
-        }
-      } else {
-        await client.query(
-          `ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS planned_minutes INTEGER CHECK (planned_minutes IS NULL OR planned_minutes > 0)`
-        );
-        await client.query(`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT`);
-        await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
-        await client.query(
-          `ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1`
-        );
-        await client.query(
-          `ALTER TABLE shifts ADD COLUMN IF NOT EXISTS left_in_drawer INTEGER CHECK (left_in_drawer IS NULL OR left_in_drawer >= 0)`
-        );
-        await client.query(
-          `ALTER TABLE shifts ADD COLUMN IF NOT EXISTS cash_drop INTEGER CHECK (cash_drop IS NULL OR cash_drop >= 0)`
-        );
-        await client.query(`
-          CREATE TABLE IF NOT EXISTS shift_cash_movements (
-            id UUID PRIMARY KEY,
-            shift_id UUID NOT NULL REFERENCES shifts(id),
-            user_id UUID NOT NULL REFERENCES users(id),
-            type TEXT NOT NULL CHECK (type IN ('in', 'out')),
-            amount INTEGER NOT NULL CHECK (amount > 0),
-            reason TEXT NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            deleted_at TIMESTAMPTZ
-          )
-        `);
-        await client.query(
-          `CREATE INDEX IF NOT EXISTS shift_cash_movements_shift_idx ON shift_cash_movements(shift_id, created_at)`
-        );
-      }
+      const migResult = await runVersionedMigrations({
+        query: (sqlText, params) => client.query(sqlText, params),
+      });
+      migrated = migResult.applied.length > 0;
     }
   } finally {
     client.release();
