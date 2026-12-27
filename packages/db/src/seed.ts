@@ -302,8 +302,9 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
   let stkSeq = 1;
   let logSeq = 1;
 
-  // Start date: 90 days ending 2026-11-29
-  const endDate = new Date(2026, 10, 29);
+  // End date: current operational day (06:00 WITA boundary) so demo data always lands on today
+  const opNow = new Date(Date.now() + 2 * 60 * 60 * 1000);
+  const endDate = new Date(opNow.getUTCFullYear(), opNow.getUTCMonth(), opNow.getUTCDate());
   const startDate = new Date(endDate);
   startDate.setDate(startDate.getDate() - (days - 1));
 

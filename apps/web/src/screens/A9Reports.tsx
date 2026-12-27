@@ -19,6 +19,7 @@ import {
   type ApiTableHeatmapCell,
   type ApiTableReportRow,
 } from '../lib/api.js';
+import { A9PrintReport } from '../components/A9PrintReport.js';
 
 type ReportTab = 'sales' | 'menu' | 'tables' | 'shifts' | 'tax';
 
@@ -209,8 +210,26 @@ export const A9Reports: React.FC = () => {
   const maxTrendVal = Math.max(1, ...trend.map((t) => t.revenue));
 
   return (
-    <div className="space-y-4">
-      <div className="admin-hero p-5 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <>
+      <A9PrintReport
+        tab={tab}
+        from={from}
+        to={to}
+        taxYear={taxYear}
+        summary={summary}
+        trend={trend}
+        orderHeatmap={orderHeatmap}
+        menuRows={menuRows}
+        menuTotals={menuTotals}
+        tableRows={tableRows}
+        tableHeatmap={heatmap}
+        shiftDetail={shiftDetail}
+        taxMonths={taxMonths}
+        taxAnnual={taxAnnual}
+      />
+
+      <div className="space-y-4 print-hide">
+        <div className="admin-hero p-5 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
             Laporan &amp; Ekspor (Hari Operasional 06.00 WITA)
@@ -896,6 +915,7 @@ export const A9Reports: React.FC = () => {
           </div>,
           document.body
         )}
-    </div>
+      </div>
+    </>
   );
 };

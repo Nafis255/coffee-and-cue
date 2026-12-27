@@ -172,15 +172,74 @@
 }
 
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #1e130d !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .admin-side,
   .print-hide {
     display: none !important;
   }
+
   .admin-stage,
   .admin-shell {
     background: #ffffff !important;
     box-shadow: none !important;
     padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    min-height: auto !important;
+    display: block !important;
+  }
+
+  .admin-hero {
+    background: #f8f3ed !important;
+    color: #1e130d !important;
+    border: 1px solid #d8c8b8 !important;
+    box-shadow: none !important;
+    border-radius: 14px !important;
+  }
+
+  .admin-hero * {
+    color: #1e130d !important;
+  }
+
+  .admin-card {
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1px solid #ddd0c3 !important;
+    box-shadow: none !important;
+    border-radius: 14px !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr,
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .overflow-x-auto {
+    overflow: visible !important;
   }
 }
 

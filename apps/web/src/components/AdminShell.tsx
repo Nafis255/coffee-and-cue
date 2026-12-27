@@ -385,7 +385,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           {/* Main Workspace Area */}
           <div className="flex-1 min-w-0 flex flex-col gap-4">
             {/* Compact Top Status Bar */}
-            <header className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <header className="flex flex-wrap items-center justify-between gap-2 px-1 print-hide">
               <div>
                 <div className="text-[11px] uppercase tracking-[0.14em] text-[#8a786b] font-semibold">
                   Panel Pengelola · Coffee &amp; Cue Makassar

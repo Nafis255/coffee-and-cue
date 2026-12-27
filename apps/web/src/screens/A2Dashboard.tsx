@@ -989,6 +989,18 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                 {activeMonthHeader}
               </h2>
               <div className="flex items-center gap-1.5">
+                {(selectedDateKey !== todayKey || weekOffset !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeekOffset(0);
+                      setSelectedDateKey(todayKey);
+                    }}
+                    className="h-8 px-3 rounded-full bg-[#3a2619] text-[#f0cfa6] text-[11px] font-semibold shadow-sm hover:bg-[#4a3122] transition-colors cursor-pointer"
+                  >
+                    Hari Ini
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setWeekOffset((w) => w - 1)}
