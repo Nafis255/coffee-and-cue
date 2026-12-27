@@ -23,6 +23,7 @@ import {
 import { ApiError } from '../errors.js';
 import { hashSecretScrypt } from '../crypto.js';
 import { nextMasterVersion, type AppDb } from '../sync-engine.js';
+import { ALLOWED_SETTING_KEYS } from '../settings-helpers.js';
 import type { RealtimeEventBus } from '../realtime.js';
 
 export interface AdminRoutesDeps {
@@ -144,29 +145,6 @@ const updateUserSchema = z.object({
   pin: z.string().regex(/^\d{4,6}$/).optional(),
   version: z.number().int().positive().optional(),
 });
-
-const ALLOWED_SETTING_KEYS = new Set([
-  'outlet_name',
-  'outlet_address',
-  'outlet_phone',
-  'store_name',
-  'store_address',
-  'service_bps',
-  'tax_bps_fnb',
-  'tax_bps_hiburan',
-  'tax_bps_hiburan_khusus',
-  'cashier_max_discount_bps',
-  'cash_variance_note_threshold',
-  'open_time',
-  'close_time',
-  'business_hours',
-  'session_min_minutes',
-  'session_rounding_minutes',
-  'minimum_minutes',
-  'rounding_minutes',
-  'holidays',
-  'receipt_width_mm',
-]);
 
 const putSettingsSchema = z.object({
   key: z.string().trim().min(1).max(80),
@@ -921,17 +899,21 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     if (body.active === false && existing.id === actor.id) {
       throw new ApiError('INVALID_TRANSITION', 422, 'Tidak dapat menonaktifkan akun Anda sendiri');
     }
-    if (body.active === false && existing.role === 'owner') {
+    const losesOwnerPrivilege =
+      existing.role === 'owner' &&
+      existing.active &&
+      (body.active === false || (body.role !== undefined && body.role !== 'owner'));
+    if (losesOwnerPrivilege) {
       const activeOwners = await db
         .select({ id: users.id })
         .from(users)
-        .where(eq(users.role, 'owner'));
+        .where(and(eq(users.role, 'owner'), eq(users.active, true)));
       const otherActiveOwners = activeOwners.filter((o) => o.id !== existing.id);
       if (otherActiveOwners.length === 0) {
         throw new ApiError(
           'INVALID_TRANSITION',
           422,
-          'Tidak dapat menonaktifkan pemilik (owner) aktif terakhir'
+          'Tidak dapat menonaktifkan atau menurunkan peran pemilik (owner) aktif terakhir'
         );
       }
     }
@@ -944,13 +926,18 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     if (body.active !== undefined) {
       updates.active = body.active;
       updates.deactivatedAt = body.active ? null : getNow();
+      if (!body.active) {
+        updates.sessionVersion = (existing.sessionVersion ?? 1) + 1;
+      }
     }
     if (body.password !== undefined) {
       updates.passwordHash = hashSecretScrypt(body.password);
+      updates.sessionVersion = (existing.sessionVersion ?? 1) + 1;
     }
     if (body.pin !== undefined) {
       const salt = randomBytes(8).toString('hex');
       updates.pinProofSalt = salt;
+      updates.pinProofKey = randomBytes(24).toString('hex');
       updates.pinVerifier = hashSecretScrypt(body.pin, salt);
     }
 
@@ -967,6 +954,22 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         deactivatedAt: users.deactivatedAt,
         version: users.version,
       });
+
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'user.update',
+      entity: 'user',
+      entityId: id,
+      payload: {
+        name: updated?.name ?? existing.name,
+        ...(body.role !== undefined ? { role: body.role } : {}),
+        ...(body.active !== undefined ? { active: body.active } : {}),
+        ...(body.pin !== undefined ? { pinReset: true } : {}),
+        ...(body.password !== undefined ? { passwordReset: true } : {}),
+      },
+      createdAt: getNow(),
+    });
     emitMasterChanged('user', id);
 
     return c.json({ user: updated });

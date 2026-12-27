@@ -21,6 +21,8 @@ import {
 import { formatRp } from '../lib/api.js';
 import { HeroDrinkOrnaments, type OrnamentTheme } from '../components/HeroDrinkOrnaments.js';
 
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+
 interface P1LandingProps {
   onOpenAdmin: () => void;
   onOpenReceiptDemo: () => void;
@@ -1578,40 +1580,42 @@ export const P1Landing: React.FC<P1LandingProps> = ({
 
         <div className="max-w-[1280px] mx-auto mt-10 pt-6 border-t border-[#D9A66C]/12 flex flex-wrap items-center justify-between gap-3 text-xs text-[#C4B2A2]/75">
           <span>© 2026 Coffee &amp; Cue Makassar</span>
-          <div className="flex flex-wrap items-center gap-4">
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="hover:text-[#F5ECE2] transition-colors cursor-pointer"
-            >
-              Panel Pengelola
-            </button>
-            <a
-              href={
-                typeof window !== 'undefined' && window.location.port === '5177'
-                  ? `${window.location.protocol}//${window.location.hostname}:5176/`
-                  : '/pos/'
-              }
-              className="hover:text-[#F5ECE2] transition-colors"
-            >
-              Terminal Kasir POS
-            </a>
-            <button
-              type="button"
-              onClick={onOpenReceiptDemo}
-              className="hover:text-[#F5ECE2] transition-colors cursor-pointer"
-            >
-              Contoh Struk QR
-            </button>
-            <a
-              href="https://github.com/Nafis255/coffee-and-cue"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-[#F5ECE2] transition-colors"
-            >
-              Repositori GitHub
-            </a>
-          </div>
+          {IS_DEMO_MODE && (
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="hover:text-[#F5ECE2] transition-colors cursor-pointer"
+              >
+                Panel Pengelola
+              </button>
+              <a
+                href={
+                  typeof window !== 'undefined' && window.location.port === '5177'
+                    ? `${window.location.protocol}//${window.location.hostname}:5176/`
+                    : '/pos/'
+                }
+                className="hover:text-[#F5ECE2] transition-colors"
+              >
+                Terminal Kasir POS
+              </a>
+              <button
+                type="button"
+                onClick={onOpenReceiptDemo}
+                className="hover:text-[#F5ECE2] transition-colors cursor-pointer"
+              >
+                Contoh Struk QR
+              </button>
+              <a
+                href="https://github.com/Nafis255/coffee-and-cue"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-[#F5ECE2] transition-colors"
+              >
+                Repositori GitHub
+              </a>
+            </div>
+          )}
         </div>
       </footer>
     </div>

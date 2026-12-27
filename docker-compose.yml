@@ -20,12 +20,16 @@ services:
     build:
       context: .
       dockerfile: deploy/Dockerfile.web
+      args:
+        VITE_DEMO_MODE: ${DEMO_MODE:-true}
     restart: unless-stopped
 
   pos:
     build:
       context: .
       dockerfile: deploy/Dockerfile.pos
+      args:
+        VITE_DEMO_MODE: ${DEMO_MODE:-true}
     restart: unless-stopped
 
   api:
@@ -42,6 +46,10 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:-change-me-in-production}
       DEMO_MODE: ${DEMO_MODE:-true}
       DEMO_SEED_DAYS: ${DEMO_SEED_DAYS:-14}
+      INITIAL_OWNER_EMAIL: ${INITIAL_OWNER_EMAIL:-}
+      INITIAL_OWNER_PASSWORD: ${INITIAL_OWNER_PASSWORD:-}
+      INITIAL_OWNER_NAME: ${INITIAL_OWNER_NAME:-}
+      INITIAL_OWNER_PIN: ${INITIAL_OWNER_PIN:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     depends_on:

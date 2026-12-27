@@ -11,7 +11,6 @@ import {
   orders,
   payments,
   playTables,
-  settings,
   shiftCashMovements,
   shifts,
   stockMovements,
@@ -26,6 +25,7 @@ import {
 } from '@coffee-and-cue/shared';
 import { ApiError } from '../errors.js';
 import { recordStockMovementsForOrder, type AppDb } from '../sync-engine.js';
+import { loadBusinessHoursSpanHours } from '../settings-helpers.js';
 import type { RealtimeEventBus } from '../realtime.js';
 
 export interface ReportsDeps {
@@ -169,21 +169,7 @@ function parseTaxBreakdown(raw: unknown): TaxCategoryBreakdown[] {
 }
 
 async function getOperatingHoursPerDay(db: AppDb): Promise<number> {
-  const [row] = await db
-    .select()
-    .from(settings)
-    .where(eq(settings.key, 'business_hours'))
-    .limit(1);
-  const val = row?.value as { open?: string; close?: string } | undefined;
-  const parseMinutes = (hhmm: string | undefined, fallback: number) => {
-    if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return fallback;
-    const [h = 0, m = 0] = hhmm.split(':').map(Number);
-    return h * 60 + m;
-  };
-  const openMin = parseMinutes(val?.open, 10 * 60);
-  let closeMin = parseMinutes(val?.close, 2 * 60);
-  if (closeMin <= openMin) closeMin += 24 * 60;
-  return Math.max(1, (closeMin - openMin) / 60);
+  return loadBusinessHoursSpanHours(db);
 }
 
 export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {

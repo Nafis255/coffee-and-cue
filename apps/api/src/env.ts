@@ -19,6 +19,28 @@ const envSchema = z
       .default('true')
       .transform((val) => val === 'true'),
     DEMO_SEED_DAYS: z.coerce.number().int().min(1).max(365).default(14),
+    INITIAL_OWNER_EMAIL: z
+      .string()
+      .trim()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : undefined))
+      .pipe(z.string().email().optional()),
+    INITIAL_OWNER_PASSWORD: z
+      .string()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : undefined))
+      .pipe(z.string().min(8).max(128).optional()),
+    INITIAL_OWNER_NAME: z
+      .string()
+      .trim()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : undefined)),
+    INITIAL_OWNER_PIN: z
+      .string()
+      .trim()
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : undefined))
+      .pipe(z.string().regex(/^\d{4,6}$/).optional()),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
   })
   .superRefine((val, ctx) => {

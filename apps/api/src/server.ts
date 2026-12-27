@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import * as schema from '@coffee-and-cue/db';
 import {
+  bootstrapProductionDatabase,
   connectPostgresDatabase,
   loadInitialMigrationSql,
   seedDemoDatabase,
@@ -41,6 +42,24 @@ async function main() {
           autoMigrate: true,
           autoSeedDemoDays: env.DEMO_MODE ? env.DEMO_SEED_DAYS : null,
         });
+        if (!env.DEMO_MODE) {
+          const boot = await bootstrapProductionDatabase(conn.db, {
+            ownerEmail: env.INITIAL_OWNER_EMAIL,
+            ownerPassword: env.INITIAL_OWNER_PASSWORD,
+            ownerName: env.INITIAL_OWNER_NAME,
+            ownerPin: env.INITIAL_OWNER_PIN,
+          });
+          if (boot.ownerCreated) {
+            logger.info(
+              { ownerEmail: boot.ownerEmail, settingsSeeded: boot.settingsSeeded },
+              'production_owner_bootstrapped'
+            );
+          } else if (boot.usersExisting === 0) {
+            logger.warn(
+              'DEMO_MODE=false dan tabel users masih kosong. Set INITIAL_OWNER_EMAIL & INITIAL_OWNER_PASSWORD untuk membuat akun Pemilik awal.'
+            );
+          }
+        }
         return {
           db: conn.db as unknown as AppDb,
           engine: 'postgresql' as const,
@@ -64,6 +83,7 @@ async function main() {
     realtimeBus,
     jobQueue,
     demoMode: env.DEMO_MODE,
+    appUrl: env.APP_URL,
   });
 
   const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {

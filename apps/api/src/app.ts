@@ -185,20 +185,57 @@ export function createApp(options: CreateAppOptions) {
 
   const app = new Hono();
 
+  const MAX_TRACKED_KEYS = 10_000;
   const authAttempts = new Map<string, { fails: number; lockedUntilMs: number }>();
   const ipBuckets = new Map<string, { count: number; resetAtMs: number }>();
+
+  function pruneExpiredBuckets(nowMs: number): void {
+    if (ipBuckets.size >= MAX_TRACKED_KEYS) {
+      for (const [k, v] of ipBuckets) {
+        if (v.resetAtMs <= nowMs) ipBuckets.delete(k);
+      }
+      if (ipBuckets.size >= MAX_TRACKED_KEYS) {
+        const overflow = ipBuckets.size - Math.floor(MAX_TRACKED_KEYS * 0.8);
+        let removed = 0;
+        for (const k of ipBuckets.keys()) {
+          ipBuckets.delete(k);
+          removed += 1;
+          if (removed >= overflow) break;
+        }
+      }
+    }
+    if (authAttempts.size >= MAX_TRACKED_KEYS) {
+      for (const [k, v] of authAttempts) {
+        if (v.lockedUntilMs > 0 && v.lockedUntilMs <= nowMs) authAttempts.delete(k);
+      }
+      if (authAttempts.size >= MAX_TRACKED_KEYS) {
+        const overflow = authAttempts.size - Math.floor(MAX_TRACKED_KEYS * 0.8);
+        let removed = 0;
+        for (const k of authAttempts.keys()) {
+          authAttempts.delete(k);
+          removed += 1;
+          if (removed >= overflow) break;
+        }
+      }
+    }
+  }
 
   function getClientIp(c: Context): string {
     const fwd = c.req.header('X-Forwarded-For');
     if (fwd) {
-      const first = fwd.split(',')[0]?.trim();
-      if (first) return first;
+      const parts = fwd
+        .split(',')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const rightmost = parts[parts.length - 1];
+      if (rightmost) return rightmost;
     }
     return c.req.header('X-Real-IP')?.trim() || 'local';
   }
 
   function enforceIpRateLimit(c: Context, bucketPrefix: string, limit: number): void {
     const nowMs = getNow().getTime();
+    pruneExpiredBuckets(nowMs);
     const key = `${bucketPrefix}:${getClientIp(c)}`;
     const existing = ipBuckets.get(key);
     if (!existing || existing.resetAtMs <= nowMs) {
@@ -232,6 +269,7 @@ export function createApp(options: CreateAppOptions) {
   }
 
   function recordAuthFailure(lockKey: string, nowMs: number) {
+    pruneExpiredBuckets(nowMs);
     const prev = authAttempts.get(lockKey);
     const activeFails = prev && prev.lockedUntilMs <= nowMs && prev.fails >= MAX_AUTH_FAILS ? 0 : (prev?.fails ?? 0);
     const fails = activeFails + 1;
@@ -268,6 +306,22 @@ export function createApp(options: CreateAppOptions) {
   );
 
   app.use('*', async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const origin = c.req.header('Origin');
+      const cookieHeader = c.req.header('Cookie');
+      const hasSessionCookie = Boolean(
+        extractNamedCookie(cookieHeader, 'cc_session') ||
+          extractNamedCookie(cookieHeader, 'cc_device_session')
+      );
+      const hasExplicitHeaderAuth = Boolean(
+        c.req.header('Authorization')?.startsWith('Bearer ') || c.req.header('X-Device-Token')
+      );
+      if (hasSessionCookie && !hasExplicitHeaderAuth && origin && !allowedOrigins.has(origin)) {
+        throw new ApiError('FORBIDDEN', 403, 'Asal permintaan (Origin) tidak diizinkan');
+      }
+    }
+
     const path = c.req.path;
     if (path !== '/api/v1/health') {
       enforceIpRateLimit(c, 'api', ipRateLimitMax);
@@ -334,6 +388,9 @@ export function createApp(options: CreateAppOptions) {
     if (!user || !user.active) {
       throw new ApiError('USER_INACTIVE', 403, 'Pengguna tidak aktif');
     }
+    if (session.sv !== undefined && session.sv !== (user.sessionVersion ?? 1)) {
+      throw new ApiError('UNAUTHENTICATED', 401, 'Sesi telah dicabut. Silakan masuk kembali.');
+    }
     return user;
   }
 
@@ -361,6 +418,9 @@ export function createApp(options: CreateAppOptions) {
     const sessionCookie = extractNamedCookie(c.req.header('Cookie'), 'cc_session');
     if (authHeader?.startsWith('Bearer ') || sessionCookie) {
       const user = await requireAdminAuth(c);
+      if (!can(user.role, 'pos:operate')) {
+        throw new ApiError('FORBIDDEN', 403, `Peran ${user.role} tidak memiliki izin operasional kasir`);
+      }
       return { kind: 'user' as const, user };
     }
     const deviceToken = c.req.header('X-Device-Token');
@@ -433,6 +493,7 @@ export function createApp(options: CreateAppOptions) {
       userId: user.id,
       role: user.role,
       exp,
+      sv: user.sessionVersion ?? 1,
     });
     setHttpOnlyCookie(
       c,
@@ -515,6 +576,7 @@ export function createApp(options: CreateAppOptions) {
       userId: user.id,
       role: user.role,
       exp,
+      sv: user.sessionVersion ?? 1,
     });
     setHttpOnlyCookie(
       c,
@@ -554,10 +616,29 @@ export function createApp(options: CreateAppOptions) {
       throw new ApiError('UNAUTHENTICATED', 401, 'Kata sandi saat ini tidak sesuai');
     }
 
+    const nextSessionVersion = (actor.sessionVersion ?? 1) + 1;
     await db
       .update(users)
-      .set({ passwordHash: hashSecretScrypt(body.newPassword) })
+      .set({
+        passwordHash: hashSecretScrypt(body.newPassword),
+        sessionVersion: nextSessionVersion,
+      })
       .where(eq(users.id, actor.id));
+
+    const refreshedExp = getNow().getTime() + SESSION_TTL_MS;
+    const refreshedToken = signSessionToken(sessionSecret, {
+      userId: actor.id,
+      role: actor.role,
+      exp: refreshedExp,
+      sv: nextSessionVersion,
+    });
+    setHttpOnlyCookie(
+      c,
+      'cc_session',
+      refreshedToken,
+      Math.floor(SESSION_TTL_MS / 1000),
+      isHttpsRequest(c, appUrl)
+    );
 
     await db.insert(activityLogs).values({
       id: randomUUID(),
@@ -572,7 +653,24 @@ export function createApp(options: CreateAppOptions) {
     return c.json({ ok: true });
   });
 
-  app.post('/api/v1/auth/logout', (c) => {
+  app.post('/api/v1/auth/logout', async (c) => {
+    const authHeader = c.req.header('Authorization');
+    const cookieToken = extractNamedCookie(c.req.header('Cookie'), 'cc_session');
+    const token = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : cookieToken;
+    if (token) {
+      const session = verifySessionToken(sessionSecret, token, getNow().getTime());
+      if (session) {
+        const [u] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
+        if (u) {
+          await db
+            .update(users)
+            .set({ sessionVersion: (u.sessionVersion ?? 1) + 1 })
+            .where(eq(users.id, u.id));
+        }
+      }
+    }
     setHttpOnlyCookie(c, 'cc_session', '', 0, isHttpsRequest(c, appUrl));
     return c.body(null, 204);
   });
@@ -630,6 +728,7 @@ export function createApp(options: CreateAppOptions) {
       userId: user.id,
       role: user.role,
       exp,
+      sv: user.sessionVersion ?? 1,
     });
     return c.json({
       token,
@@ -899,6 +998,7 @@ export function createApp(options: CreateAppOptions) {
   });
 
   app.get('/api/v1/tables', async (c) => {
+    await requireDeviceOrAdminAuth(c);
     const [tables, activeSessions] = await Promise.all([
       db.select().from(playTables).where(and(eq(playTables.active, true), isNull(playTables.deletedAt))),
       db.select().from(tableSessions).where(isNull(tableSessions.endedAt)),

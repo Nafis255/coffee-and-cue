@@ -429,24 +429,28 @@ export async function recordPinAttempt(
   };
 }
 
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+
 export async function ensureLocalSeed(): Promise<void> {
-  const existingUsers = await posDb.users.toArray();
-  const hasLegacyIds = existingUsers.some((u) => u.id.startsWith('11111111-'));
-  if (existingUsers.length === 0 || hasLegacyIds) {
-    if (hasLegacyIds) await posDb.users.clear();
-    await posDb.users.bulkPut(DEFAULT_USERS);
-  }
-  const existingMenus = await posDb.menuItems.toArray();
-  const hasLegacyMenus = existingMenus.some((m) => m.id.startsWith('22222222-'));
-  if (existingMenus.length === 0 || hasLegacyMenus || existingMenus.some((m) => !m.image)) {
-    if (hasLegacyMenus) await posDb.menuItems.clear();
-    await posDb.menuItems.bulkPut(DEFAULT_MENUS);
-  }
-  if ((await posDb.playTables.count()) === 0) {
-    await posDb.playTables.bulkPut(DEFAULT_TABLES);
-  }
-  if ((await posDb.ratePlans.count()) === 0) {
-    await posDb.ratePlans.bulkPut(DEFAULT_RATE_PLANS);
+  if (IS_DEMO_MODE) {
+    const existingUsers = await posDb.users.toArray();
+    const hasLegacyIds = existingUsers.some((u) => u.id.startsWith('11111111-'));
+    if (existingUsers.length === 0 || hasLegacyIds) {
+      if (hasLegacyIds) await posDb.users.clear();
+      await posDb.users.bulkPut(DEFAULT_USERS);
+    }
+    const existingMenus = await posDb.menuItems.toArray();
+    const hasLegacyMenus = existingMenus.some((m) => m.id.startsWith('22222222-'));
+    if (existingMenus.length === 0 || hasLegacyMenus) {
+      if (hasLegacyMenus) await posDb.menuItems.clear();
+      await posDb.menuItems.bulkPut(DEFAULT_MENUS);
+    }
+    if ((await posDb.playTables.count()) === 0) {
+      await posDb.playTables.bulkPut(DEFAULT_TABLES);
+    }
+    if ((await posDb.ratePlans.count()) === 0) {
+      await posDb.ratePlans.bulkPut(DEFAULT_RATE_PLANS);
+    }
   }
   const existingSeq = await posDb.meta.get('lastSeq');
   if (!existingSeq) {
@@ -454,12 +458,12 @@ export async function ensureLocalSeed(): Promise<void> {
       { key: 'lastSeq', value: 0 },
       { key: 'pullCursor', value: 0 },
       { key: 'skewMs', value: 0 },
-      { key: 'deviceToken', value: 'cc-demo-device-token-01' },
-      { key: 'deviceName', value: 'Tab Kasir #01' },
+      { key: 'deviceToken', value: IS_DEMO_MODE ? 'cc-demo-device-token-01' : '' },
+      { key: 'deviceName', value: IS_DEMO_MODE ? 'Tab Kasir #01' : 'Perangkat Kasir' },
       { key: 'theme', value: 'night' },
       { key: 'simulateOffline', value: false },
     ]);
-  } else {
+  } else if (IS_DEMO_MODE) {
     const curToken = await getMeta<string>('deviceToken', '');
     if (!curToken) {
       await setMeta('deviceToken', 'cc-demo-device-token-01');

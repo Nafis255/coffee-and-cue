@@ -995,9 +995,39 @@ export function App() {
   };
 
   const handleSaveDeviceToken = async (token: string) => {
-    setDeviceToken(token);
-    await setMeta('deviceToken', token);
-    setLastSyncMessage('Token perangkat diperbarui.');
+    const clean = token.trim();
+    setDeviceToken(clean);
+    await setMeta('deviceToken', clean);
+    await setMeta('pullCursor', 0);
+    if (clean) {
+      const pullRes = await pullMasterData();
+      await refreshState();
+      setLastSyncMessage(
+        pullRes.error
+          ? `Kode perangkat tersimpan, tetapi sinkronisasi gagal: ${pullRes.error}`
+          : 'Perangkat terhubung dan data staf/menu terbaru telah ditarik.'
+      );
+    } else {
+      setLastSyncMessage('Kode perangkat dikosongkan.');
+    }
+  };
+
+  const handlePairDeviceFromLogin = async (
+    token: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const clean = token.trim();
+    if (!clean) {
+      return { ok: false, error: 'Masukkan kode perangkat dari Panel Pengelola terlebih dahulu.' };
+    }
+    setDeviceToken(clean);
+    await setMeta('deviceToken', clean);
+    await setMeta('pullCursor', 0);
+    const pullRes = await pullMasterData();
+    await refreshState();
+    if (pullRes.error) {
+      return { ok: false, error: pullRes.error };
+    }
+    return { ok: true };
   };
 
   const handleRetryMutation = async (mutationId: string) => {
@@ -1031,7 +1061,9 @@ export function App() {
       <K1PinLogin
         users={users}
         theme={theme}
+        deviceToken={deviceToken}
         openShiftOwnerName={activeShiftOwnerName}
+        onPairDevice={handlePairDeviceFromLogin}
         onLoginSuccess={handleLogin}
       />
     );

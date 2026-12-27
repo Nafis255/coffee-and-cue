@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, Delete, KeyRound, Lock, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Delete, KeyRound, Link2, Lock, ShieldCheck } from 'lucide-react';
 import { posAsset } from '../lib/assets.js';
 import { checkPinLockout, recordPinAttempt, type LocalUser } from '../lib/db.js';
 import { verifyStaffPin } from '../lib/sync.js';
@@ -7,7 +7,9 @@ import { verifyStaffPin } from '../lib/sync.js';
 interface K1PinLoginProps {
   users: LocalUser[];
   theme: 'night' | 'day';
+  deviceToken?: string;
   openShiftOwnerName?: string | null;
+  onPairDevice?: (token: string) => Promise<{ ok: boolean; error?: string }>;
   onLoginSuccess: (user: LocalUser) => void;
 }
 
@@ -23,7 +25,9 @@ const ROLE_LABELS: Record<LocalUser['role'], string> = {
 export function K1PinLogin({
   users,
   theme,
+  deviceToken = '',
   openShiftOwnerName,
+  onPairDevice,
   onLoginSuccess,
 }: K1PinLoginProps) {
   const [selectedUserId, setSelectedUserId] = useState<string>(users[0]?.id ?? '');
@@ -31,11 +35,51 @@ export function K1PinLogin({
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [lockRemainingSec, setLockRemainingSec] = useState<number>(0);
+  const [showPairing, setShowPairing] = useState(false);
+  const [pairTokenInput, setPairTokenInput] = useState(deviceToken);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairFeedback, setPairFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const isNight = theme === 'night';
   const activeUsers = users.filter((u) => u.active);
+  const needsInitialPairing = activeUsers.length === 0 || !deviceToken;
+  const pairingOpen = showPairing || needsInitialPairing;
   const selectedUser = activeUsers.find((u) => u.id === selectedUserId) ?? activeUsers[0];
-  const hasKnownDemoPin = Boolean(selectedUser?.pin && selectedUser.pin.length >= 4);
+  const hasKnownDemoPin = Boolean(IS_DEMO_MODE && selectedUser?.pin && selectedUser.pin.length >= 4);
+
+  useEffect(() => {
+    setPairTokenInput(deviceToken);
+  }, [deviceToken]);
+
+  useEffect(() => {
+    if (!selectedUserId && activeUsers[0]?.id) {
+      setSelectedUserId(activeUsers[0].id);
+    }
+  }, [activeUsers, selectedUserId]);
+
+  const handleSubmitPairing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onPairDevice || pairingBusy) return;
+    setPairingBusy(true);
+    setPairFeedback(null);
+    try {
+      const res = await onPairDevice(pairTokenInput);
+      if (res.ok) {
+        setPairFeedback({
+          ok: true,
+          text: 'Perangkat berhasil terhubung. Daftar staf dan menu terbaru sudah siap.',
+        });
+        setShowPairing(false);
+      } else {
+        setPairFeedback({
+          ok: false,
+          text: res.error ?? 'Gagal menghubungkan perangkat. Periksa kode perangkat dan koneksi.',
+        });
+      }
+    } finally {
+      setPairingBusy(false);
+    }
+  };
   const targetPinLen = hasKnownDemoPin
     ? Math.min(6, Math.max(4, selectedUser!.pin.length))
     : Math.min(6, Math.max(4, pin.length));
@@ -148,6 +192,19 @@ export function K1PinLogin({
             )}
 
             <div className="space-y-2.5">
+              {activeUsers.length === 0 && (
+                <div
+                  className={`rounded-2xl border p-4 text-xs leading-relaxed ${
+                    isNight
+                      ? 'border-[#D9A66C]/35 bg-[#D9A66C]/10 text-[#E9DFD4]'
+                      : 'border-[#8D5B2B]/30 bg-[#D9A66C]/15 text-[#3A271B]'
+                  }`}
+                >
+                  Perangkat kasir ini belum terhubung ke server outlet. Masukkan{' '}
+                  <strong className="font-semibold">Kode Perangkat</strong> dari Panel Pengelola
+                  (menu Perangkat Kasir) di bawah untuk mengunduh daftar staf dan menu.
+                </div>
+              )}
               {activeUsers.map((u) => {
                 const isSelected = selectedUser?.id === u.id;
                 const holdsOpenShift = Boolean(openShiftOwnerName && u.name === openShiftOwnerName);
@@ -206,11 +263,84 @@ export function K1PinLogin({
                 );
               })}
             </div>
+            {pairingOpen && onPairDevice && (
+              <form
+                onSubmit={(e) => void handleSubmitPairing(e)}
+                className={`mt-4 rounded-2xl border p-4 space-y-2.5 ${
+                  isNight
+                    ? 'border-white/12 bg-black/25'
+                    : 'border-[#1A100A]/12 bg-white/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D9A66C]">
+                    <Link2 className="h-3.5 w-3.5" />
+                    Hubungkan Perangkat Kasir
+                  </span>
+                  {!needsInitialPairing && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPairing(false)}
+                      className="text-[11px] underline opacity-70 hover:opacity-100 cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={pairTokenInput}
+                  onChange={(e) => setPairTokenInput(e.target.value)}
+                  placeholder="Tempel kode perangkat (cc_dev_...)"
+                  autoComplete="off"
+                  className={`w-full rounded-xl border px-3 py-2 text-xs font-mono outline-none ${
+                    isNight
+                      ? 'border-white/15 bg-black/35 text-[#F5EFE6] placeholder:text-[#9D8C7C]'
+                      : 'border-[#1A100A]/15 bg-white text-[#1A100A] placeholder:text-[#7D6A5A]'
+                  }`}
+                />
+                {pairFeedback && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      pairFeedback.ok ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {pairFeedback.text}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={pairingBusy || !pairTokenInput.trim()}
+                  className="w-full h-9 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {pairingBusy ? 'Menghubungkan & Menarik Data...' : 'Hubungkan & Tarik Data Staf'}
+                </button>
+              </form>
+            )}
           </div>
 
-          <div className={`mt-6 flex items-center gap-2 text-xs ${isNight ? 'text-[#B5A391]' : 'text-[#6B5746]'}`}>
-            <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-            <span>Tetap bisa masuk dan bertransaksi meski internet mati.</span>
+          <div
+            className={`mt-6 flex flex-wrap items-center justify-between gap-2 text-xs ${
+              isNight ? 'text-[#B5A391]' : 'text-[#6B5746]'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
+              <span>Tetap bisa masuk dan bertransaksi meski internet mati.</span>
+            </div>
+            {onPairDevice && !pairingOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPairFeedback(null);
+                  setShowPairing(true);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D9A66C] hover:underline cursor-pointer"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                Ganti Perangkat
+              </button>
+            )}
           </div>
         </div>
 

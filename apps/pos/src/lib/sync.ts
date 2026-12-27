@@ -360,7 +360,15 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
         credentials: 'include',
         headers: { 'X-Device-Token': deviceToken },
       });
-      if (!res.ok) return { updatedMenus: totalUpdatedMenus, error: `HTTP ${res.status}` };
+      if (!res.ok) {
+        return {
+          updatedMenus: totalUpdatedMenus,
+          error:
+            res.status === 401
+              ? 'Kode perangkat tidak dikenali atau sudah dicabut.'
+              : `Gagal terhubung ke server (kode ${res.status}).`,
+        };
+      }
       const data = (await res.json()) as {
         nextCursor: number;
         hasMore?: boolean;

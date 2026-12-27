@@ -32,6 +32,12 @@ import {
 } from '@coffee-and-cue/shared';
 import { ApiError, type ErrorCode } from './errors.js';
 import { verifyActorProof } from './crypto.js';
+import {
+  ALLOWED_SETTING_KEYS,
+  loadCashierMaxDiscountBps,
+  loadRateConfig,
+  loadTaxConfig,
+} from './settings-helpers.js';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AppDb = PgDatabase<any, any, any>;
@@ -99,21 +105,14 @@ export interface SyncPullOutput {
     menuItems: Array<typeof menuItems.$inferSelect>;
     playTables: Array<typeof playTables.$inferSelect>;
     ratePlans: Array<typeof ratePlans.$inferSelect>;
-    users: Array<Omit<typeof users.$inferSelect, 'pinProofKey' | 'pinVerifier' | 'passwordHash'>>;
+    users: Array<
+      Omit<typeof users.$inferSelect, 'pinProofKey' | 'pinVerifier' | 'passwordHash' | 'sessionVersion'>
+    >;
     settings: Array<typeof settings.$inferSelect>;
   };
   activeSessions: Array<typeof tableSessions.$inferSelect>;
   openOrders: Array<typeof orders.$inferSelect>;
 }
-
-const DEFAULT_TAX_CONFIG: TaxConfig = {
-  serviceChargeBps: 500,
-  taxRatesBps: {
-    fnb: 1000,
-    hiburan: 1000,
-    hiburan_khusus: 1000,
-  },
-};
 
 const CLOCK_WARN_THRESHOLD_MS = 5 * 60_000;
 
@@ -143,54 +142,7 @@ export async function withDeviceLock<T>(deviceId: string, fn: () => Promise<T>):
   }
 }
 
-async function loadTaxConfig(db: AppDb): Promise<TaxConfig> {
-  const rows = await db.select().from(settings);
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-  const serviceChargeBps =
-    typeof map.get('service_charge_bps') === 'number'
-      ? (map.get('service_charge_bps') as number)
-      : DEFAULT_TAX_CONFIG.serviceChargeBps;
-
-  const rawRates = map.get('tax_rates_bps') as Record<string, number> | undefined;
-  return {
-    serviceChargeBps,
-    taxRatesBps: {
-      fnb: typeof rawRates?.fnb === 'number' ? rawRates.fnb : DEFAULT_TAX_CONFIG.taxRatesBps.fnb,
-      hiburan:
-        typeof rawRates?.hiburan === 'number'
-          ? rawRates.hiburan
-          : DEFAULT_TAX_CONFIG.taxRatesBps.hiburan,
-      hiburan_khusus:
-        typeof rawRates?.hiburan_khusus === 'number'
-          ? rawRates.hiburan_khusus
-          : DEFAULT_TAX_CONFIG.taxRatesBps.hiburan_khusus,
-    },
-  };
-}
-
-async function loadRateConfig(db: AppDb): Promise<{
-  openTime: string;
-  closeTime: string;
-  roundUpMinutes: number;
-  minimumMinutes: number;
-  holidays: string[];
-}> {
-  const rows = await db.select().from(settings);
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-  const hours = map.get('business_hours') as { open?: string; close?: string } | undefined;
-  const holidays = Array.isArray(map.get('holidays')) ? (map.get('holidays') as string[]) : [];
-  return {
-    openTime: typeof hours?.open === 'string' ? hours.open : '10:00',
-    closeTime: typeof hours?.close === 'string' ? hours.close : '02:00',
-    roundUpMinutes:
-      typeof map.get('rounding_minutes') === 'number' ? (map.get('rounding_minutes') as number) : 15,
-    minimumMinutes:
-      typeof map.get('minimum_minutes') === 'number' ? (map.get('minimum_minutes') as number) : 60,
-    holidays,
-  };
-}
-
-async function recalculateAndPersistOrder(db: AppDb, orderId: string, discountOverride?: number) {
+export async function recalculateAndPersistOrder(db: AppDb, orderId: string, discountOverride?: number) {
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
   if (!order) {
     throw new ApiError('NOT_FOUND', 404, `Order ${orderId} not found`);
@@ -654,7 +606,8 @@ async function applyCommand(
         throw new ApiError('DISCOUNT_EXCEEDS_SUBTOTAL', 422, 'Diskon melebihi subtotal');
       }
 
-      const maxCashierDiscount = Math.floor(order.subtotal * 0.1);
+      const maxDiscountBps = await loadCashierMaxDiscountBps(db);
+      const maxCashierDiscount = Math.floor((order.subtotal * maxDiscountBps) / 10_000);
       if (discount > maxCashierDiscount && !can(actor.role, 'pos:discount_over_limit')) {
         const approverId = cmd.approverUserId ?? (typeof p.approverUserId === 'string' ? p.approverUserId : undefined);
         const approverProof = cmd.approverProof ?? (typeof p.approverProof === 'string' ? p.approverProof : undefined);
@@ -1687,7 +1640,7 @@ export async function handleSyncPull(
       playTables: tableRows,
       ratePlans: rateRows,
       users: userRows,
-      settings: settingRows,
+      settings: settingRows.filter((s) => ALLOWED_SETTING_KEYS.has(s.key)),
     },
     activeSessions,
     openOrders,

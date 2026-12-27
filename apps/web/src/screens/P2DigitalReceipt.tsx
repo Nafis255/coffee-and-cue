@@ -6,9 +6,9 @@ import {
   Check,
   CheckCircle2,
   Printer,
-  QrCode,
   Share2,
 } from 'lucide-react';
+import { renderQrDataUri } from '@coffee-and-cue/shared';
 import { formatRp } from '../lib/api.js';
 import { OUTLET_SETTINGS } from '../lib/publicCatalog.js';
 
@@ -156,7 +156,6 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
   const [loading, setLoading] = useState(token !== 'demo');
   const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [qrFailed, setQrFailed] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const feedbackTimerRef = useRef<number | null>(null);
 
@@ -484,17 +483,12 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
                 const origin =
                   typeof window !== 'undefined' ? window.location.origin : 'https://coffeecue.id';
                 const receiptUrl = `${origin}/r/${encodeURIComponent(receipt.receiptToken)}`;
-                return qrFailed ? (
-                  <div className="w-24 h-24 mx-auto rounded-xl bg-[#1E130D] text-[#FBF7F1] grid place-items-center">
-                    <QrCode className="w-12 h-12" aria-hidden="true" />
-                  </div>
-                ) : (
+                return (
                   <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=128x128&data=${encodeURIComponent(receiptUrl)}`}
+                    src={renderQrDataUri(receiptUrl)}
                     alt={`QR Struk Digital ${receipt.receiptToken}`}
                     width={104}
                     height={104}
-                    onError={() => setQrFailed(true)}
                     className="w-[104px] h-[104px] mx-auto rounded-xl bg-white p-1.5 border border-[#594336]/20"
                   />
                 );

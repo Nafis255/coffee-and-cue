@@ -41,6 +41,7 @@ interface PosTopBarProps {
 }
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 460, damping: 32 };
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
 
 export function PosTopBar({
   activeScreen,
@@ -195,30 +196,54 @@ export function PosTopBar({
 
         {/* Right: Connection Status, Theme Toggle & Switch Cashier */}
         <div className="flex items-center gap-2 shrink-0">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={onToggleOffline}
-            aria-pressed={isOffline}
-            title="Toggle simulasi offline"
-            className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
-              isOffline
-                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                : 'bg-felt-600/35 border-felt-400/40 text-felt-400 hover:bg-felt-600/50'
-            }`}
-          >
-            {isOffline ? (
-              <>
-                <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Offline</span>
-              </>
-            ) : (
-              <>
-                <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Online</span>
-              </>
-            )}
-          </motion.button>
+          {IS_DEMO_MODE ? (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              onClick={onToggleOffline}
+              aria-pressed={isOffline}
+              title="Toggle simulasi offline (Mode Demo)"
+              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                isOffline
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                  : 'bg-felt-600/35 border-felt-400/40 text-felt-400 hover:bg-felt-600/50'
+              }`}
+            >
+              {isOffline ? (
+                <>
+                  <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Offline</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Online</span>
+                </>
+              )}
+            </motion.button>
+          ) : (
+            <div
+              role="status"
+              aria-label={isOffline ? 'Status jaringan Offline' : 'Status jaringan Online'}
+              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border ${
+                isOffline
+                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                  : 'bg-felt-600/35 border-felt-400/40 text-felt-400'
+              }`}
+            >
+              {isOffline ? (
+                <>
+                  <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Offline</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Online</span>
+                </>
+              )}
+            </div>
+          )}
 
           {pendingSyncCount > 0 && (
             <button

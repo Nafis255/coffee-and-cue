@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +85,9 @@ export async function connectPostgresDatabase(
         await client.query(`ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT`);
         await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT`);
         await client.query(
+          `ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 1`
+        );
+        await client.query(
           `ALTER TABLE shifts ADD COLUMN IF NOT EXISTS left_in_drawer INTEGER CHECK (left_in_drawer IS NULL OR left_in_drawer >= 0)`
         );
         await client.query(
@@ -126,6 +130,97 @@ export async function connectPostgresDatabase(
     migrated,
     seededSummary,
     close: () => pool.end(),
+  };
+}
+
+export interface ProductionBootstrapOptions {
+  ownerEmail?: string;
+  ownerPassword?: string;
+  ownerName?: string;
+  ownerPin?: string;
+}
+
+export interface ProductionBootstrapResult {
+  settingsSeeded: boolean;
+  ownerCreated: boolean;
+  ownerEmail: string | null;
+  usersExisting: number;
+}
+
+function hashScryptDb(secret: string, salt?: string): string {
+  const actualSalt = salt ?? randomBytes(16).toString('hex');
+  const derived = scryptSync(secret, actualSalt, 32, { N: 16384, r: 8, p: 1 }).toString('hex');
+  return `scrypt$${actualSalt}$${derived}`;
+}
+
+/**
+ * Idempotent commercial production bootstrap (when DEMO_MODE=false):
+ * - Seeds baseline outlet settings if settings table is empty.
+ * - Creates the first active Owner account from env vars ONLY when users table has 0 rows.
+ * Never overwrites existing accounts or injects demo transactions/device tokens.
+ */
+export async function bootstrapProductionDatabase(
+  db: AnyPgDb,
+  options: ProductionBootstrapOptions = {}
+): Promise<ProductionBootstrapResult> {
+  const [settingsCountRow] = await db.select({ total: count() }).from(schema.settings);
+  let settingsSeeded = false;
+  if ((settingsCountRow?.total ?? 0) === 0) {
+    await db.insert(schema.settings).values([
+      { key: 'outlet_name', value: 'Coffee & Cue Makassar' },
+      { key: 'outlet_address', value: 'Jl. Penghibur No. 48, Losari, Makassar' },
+      { key: 'service_bps', value: 500 },
+      { key: 'tax_bps_fnb', value: 1000 },
+      { key: 'tax_bps_hiburan', value: 1000 },
+      { key: 'tax_bps_hiburan_khusus', value: 1500 },
+      { key: 'day_start_hour', value: 6 },
+      { key: 'utc_offset_minutes', value: 480 },
+      { key: 'session_round_up_minutes', value: 15 },
+      { key: 'session_minimum_minutes', value: 60 },
+      { key: 'cash_variance_note_threshold', value: 10_000 },
+      { key: 'cashier_max_discount_bps', value: 1000 },
+      { key: 'holidays', value: [] },
+      { key: 'open_time', value: '10:00' },
+      { key: 'close_time', value: '02:00' },
+      { key: 'receipt_width_mm', value: 80 },
+    ]);
+    settingsSeeded = true;
+  }
+
+  const [usersCountRow] = await db.select({ total: count() }).from(schema.users);
+  const usersExisting = Number(usersCountRow?.total ?? 0);
+  if (usersExisting > 0) {
+    return { settingsSeeded, ownerCreated: false, ownerEmail: null, usersExisting };
+  }
+
+  const email = options.ownerEmail?.trim().toLowerCase();
+  const password = options.ownerPassword;
+  if (!email || !password) {
+    return { settingsSeeded, ownerCreated: false, ownerEmail: null, usersExisting: 0 };
+  }
+
+  const pinSalt = randomBytes(8).toString('hex');
+  const pinProofKey = randomBytes(24).toString('hex');
+  const pinVerifier = options.ownerPin ? hashScryptDb(options.ownerPin, pinSalt) : null;
+
+  await db.insert(schema.users).values({
+    id: randomUUID(),
+    name: options.ownerName?.trim() || 'Pemilik Outlet',
+    role: 'owner',
+    email,
+    passwordHash: hashScryptDb(password),
+    pinProofSalt: pinSalt,
+    pinProofKey,
+    pinVerifier,
+    sessionVersion: 1,
+    active: true,
+  });
+
+  return {
+    settingsSeeded,
+    ownerCreated: true,
+    ownerEmail: email,
+    usersExisting: 1,
   };
 }
 

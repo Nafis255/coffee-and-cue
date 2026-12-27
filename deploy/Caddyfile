@@ -15,7 +15,15 @@
   handle /api/* {
     reverse_proxy api:3001 {
       flush_interval -1
+      header_up X-Real-IP {remote_host}
+      header_up X-Forwarded-For {remote_host}
     }
+  }
+
+  # Digital Receipt capability URLs: strip Referer header
+  handle /r/* {
+    header Referrer-Policy no-referrer
+    reverse_proxy web:80
   }
 
   # Offline-First POS PWA at /pos/ (preserves /pos/ prefix so /pos/assets/* & /pos/sw.js never collide with web)

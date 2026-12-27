@@ -14,7 +14,7 @@ import {
   Trash2,
   WifiOff,
 } from 'lucide-react';
-import type { PaymentMethod } from '@coffee-and-cue/shared';
+import { renderQrDataUri, type PaymentMethod } from '@coffee-and-cue/shared';
 import type { LocalOrder, LocalOutletSettings, LocalPayment, LocalUser } from '../lib/db.js';
 import { formatRp, newUuid } from '../lib/sync.js';
 import { printThermalReceipt, resolvePublicWebOrigin } from '../lib/receipt.js';
@@ -170,9 +170,9 @@ export function K6Payment({
             </div>
             <div className="pt-2 flex justify-center">
               <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=112x112&data=${encodeURIComponent(
-                  `${resolvePublicWebOrigin()}/r/${paidOrder.receiptToken}`
-                )}`}
+                src={renderQrDataUri(
+                  `${resolvePublicWebOrigin()}/r/${encodeURIComponent(paidOrder.receiptToken)}`
+                )}
                 alt={`QR Struk Digital ${paidOrder.receiptToken}`}
                 width={112}
                 height={112}

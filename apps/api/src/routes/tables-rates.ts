@@ -8,22 +8,20 @@ import {
   orders,
   playTables,
   ratePlans,
-  settings,
   shifts,
   tableSessions,
   users,
 } from '@coffee-and-cue/db';
 import {
-  calculateOrderTotals,
   calculateSessionCharge,
   can,
   validateRatePlans,
   type PermissionAction,
   type RatePlan,
-  type TaxCategory,
 } from '@coffee-and-cue/shared';
 import { ApiError } from '../errors.js';
-import { nextMasterVersion, type AppDb } from '../sync-engine.js';
+import { nextMasterVersion, recalculateAndPersistOrder, type AppDb } from '../sync-engine.js';
+import { loadRateConfig } from '../settings-helpers.js';
 import type { RealtimeEventBus } from '../realtime.js';
 
 export interface TablesRatesDeps {
@@ -66,22 +64,6 @@ const updateRatePlanSchema = createRatePlanSchema.partial().extend({
 const moveTableSchema = z.object({
   toTableId: z.string().uuid(),
 });
-
-async function loadRateConfig(db: AppDb) {
-  const rows = await db.select().from(settings);
-  const map = new Map(rows.map((r) => [r.key, r.value]));
-  const hours = map.get('business_hours') as { open?: string; close?: string } | undefined;
-  const holidays = Array.isArray(map.get('holidays')) ? (map.get('holidays') as string[]) : [];
-  return {
-    openTime: typeof hours?.open === 'string' ? hours.open : '10:00',
-    closeTime: typeof hours?.close === 'string' ? hours.close : '02:00',
-    roundUpMinutes:
-      typeof map.get('rounding_minutes') === 'number' ? (map.get('rounding_minutes') as number) : 15,
-    minimumMinutes:
-      typeof map.get('minimum_minutes') === 'number' ? (map.get('minimum_minutes') as number) : 60,
-    holidays,
-  };
-}
 
 function toSharedRatePlans(rows: Array<typeof ratePlans.$inferSelect>): RatePlan[] {
   return rows.map((rp) => ({
@@ -488,60 +470,47 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     if (!tableRow) throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
 
     const now = getNow();
-    const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
-    const rateConfig = await loadRateConfig(db);
-    const endAt = now.getTime() > session.startedAt.getTime() ? now : session.startedAt;
+    let finalAmount: number;
+    let finalBilledMinutes: number;
+    let finalRows: unknown[];
 
-    let charge;
-    try {
-      charge = calculateSessionCharge({
-        tableType: tableRow.type,
-        startedAt: session.startedAt,
-        endedAt: endAt,
-        ratePlans: toSharedRatePlans(dbPlans),
-        ...rateConfig,
-      });
-    } catch (err) {
-      throw new ApiError(
-        'NO_RATE_FOR_TIME',
-        422,
-        err instanceof Error ? err.message : 'Tarif tidak ditemukan untuk waktu ini'
-      );
+    if (session.plannedMinutes && session.plannedMinutes > 0 && session.amount > 0) {
+      // Option A: package duration fee locked at start/extend
+      finalAmount = session.amount;
+      finalBilledMinutes = session.plannedMinutes;
+      finalRows = Array.isArray(session.rateBreakdown) ? session.rateBreakdown : [];
+    } else {
+      const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
+      const rateConfig = await loadRateConfig(db);
+      const endAt = now.getTime() > session.startedAt.getTime() ? now : session.startedAt;
+
+      let charge;
+      try {
+        charge = calculateSessionCharge({
+          tableType: tableRow.type,
+          startedAt: session.startedAt,
+          endedAt: endAt,
+          ratePlans: toSharedRatePlans(dbPlans),
+          ...rateConfig,
+        });
+      } catch (err) {
+        throw new ApiError(
+          'NO_RATE_FOR_TIME',
+          422,
+          err instanceof Error ? err.message : 'Tarif tidak ditemukan untuk waktu ini'
+        );
+      }
+      finalAmount = charge.totalAmount;
+      finalBilledMinutes = charge.billedMinutes;
+      finalRows = charge.rows;
     }
 
     await db
       .update(tableSessions)
-      .set({ endedAt: now, amount: charge.totalAmount, rateBreakdown: charge.rows })
+      .set({ endedAt: now, amount: finalAmount, rateBreakdown: finalRows })
       .where(eq(tableSessions.id, session.id));
 
-    const allSessions = await db
-      .select()
-      .from(tableSessions)
-      .where(eq(tableSessions.orderId, session.orderId));
-    const lines = allSessions
-      .filter((s) => s.amount > 0)
-      .map((s) => ({
-        id: `session:${s.id}`,
-        qty: 1,
-        unitPrice: s.amount,
-        taxCategory: s.taxCategory as TaxCategory,
-        status: 'active' as const,
-      }));
-    const totals = calculateOrderTotals(lines, 0, {
-      serviceChargeBps: 500,
-      taxRatesBps: { fnb: 1000, hiburan: 1000, hiburan_khusus: 1000 },
-    });
-
-    await db
-      .update(orders)
-      .set({
-        subtotal: totals.subtotal,
-        service: totals.service,
-        tax: totals.tax,
-        total: totals.total,
-        taxBreakdown: totals.taxBreakdown,
-      })
-      .where(eq(orders.id, session.orderId));
+    const totals = await recalculateAndPersistOrder(db, session.orderId);
 
     realtimeBus.publish('table.updated', { tableId, sessionId: session.id, status: 'available' });
     realtimeBus.publish('order.updated', { orderId: session.orderId, total: totals.total });
@@ -549,9 +518,9 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     return c.json({
       sessionId: session.id,
       orderId: session.orderId,
-      amount: charge.totalAmount,
-      billedMinutes: charge.billedMinutes,
-      rows: charge.rows,
+      amount: finalAmount,
+      billedMinutes: finalBilledMinutes,
+      rows: finalRows,
       orderTotal: totals.total,
     });
   });

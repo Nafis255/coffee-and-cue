@@ -12,6 +12,8 @@ RUN pnpm install --frozen-lockfile
 COPY packages/shared ./packages/shared
 COPY packages/ui ./packages/ui
 COPY apps/web ./apps/web
+ARG VITE_DEMO_MODE=false
+ENV VITE_DEMO_MODE=$VITE_DEMO_MODE
 RUN pnpm --filter @coffee-and-cue/shared build \
   && pnpm --filter @coffee-and-cue/ui build \
   && pnpm --filter @coffee-and-cue/web build

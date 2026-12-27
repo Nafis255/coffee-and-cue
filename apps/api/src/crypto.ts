@@ -98,7 +98,7 @@ export function verifyActorProof(
 
 export function signSessionToken(
   secret: string,
-  payload: { userId: string; role: string; exp: number }
+  payload: { userId: string; role: string; exp: number; sv?: number }
 ): string {
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = createHmac('sha256', secret).update(data).digest('base64url');
@@ -109,7 +109,7 @@ export function verifySessionToken(
   secret: string,
   token: string,
   nowMs = Date.now()
-): { userId: string; role: string; exp: number } | null {
+): { userId: string; role: string; exp: number; sv?: number } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [data, sig] = parts;
@@ -123,6 +123,7 @@ export function verifySessionToken(
       userId: string;
       role: string;
       exp: number;
+      sv?: number;
     };
     if (nowMs > parsed.exp) return null;
     return parsed;

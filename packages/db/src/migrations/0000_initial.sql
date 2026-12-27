@@ -26,6 +26,7 @@ CREATE TABLE users (
   pin_verifier TEXT,
   pin_proof_salt TEXT,
   pin_proof_key TEXT,
+  session_version INTEGER NOT NULL DEFAULT 1,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   deactivated_at TIMESTAMPTZ,
   version INTEGER NOT NULL DEFAULT 1,
