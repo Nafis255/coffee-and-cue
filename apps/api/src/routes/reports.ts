@@ -39,7 +39,24 @@ const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
 const OP_DAY_START_HOUR = 6; // 06:00 WITA
 const OP_DAY_SHIFT_MS = (8 - OP_DAY_START_HOUR) * 60 * 60 * 1000; // +2h from UTC
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_REPORT_SPAN_DAYS = 366;
+const IN_ARRAY_CHUNK_SIZE = 2000;
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+async function fetchInChunks<T>(
+  ids: string[],
+  fetcher: (chunk: string[]) => Promise<T[]>,
+  chunkSize = IN_ARRAY_CHUNK_SIZE
+): Promise<T[]> {
+  if (ids.length === 0) return [];
+  if (ids.length <= chunkSize) return fetcher(ids);
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const part = await fetcher(ids.slice(i, i + chunkSize));
+    out.push(...part);
+  }
+  return out;
+}
 
 const MONTH_LABELS_ID = [
   'Jan',
@@ -113,6 +130,13 @@ function parseDateRange(
   const startDate = operationalDayStart(from);
   const endDate = operationalDayStart(addDaysToKey(to, 1));
   const spanDays = diffDaysInclusive(from, to);
+  if (spanDays > MAX_REPORT_SPAN_DAYS) {
+    throw new ApiError(
+      'VALIDATION_FAILED',
+      400,
+      `Rentang tanggal laporan maksimal ${MAX_REPORT_SPAN_DAYS} hari`
+    );
+  }
   return { from, to, startDate, endDate, spanDays };
 }
 
@@ -213,12 +237,18 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       const [paidItems, paidSessions, paidPayments] =
         paidIds.length > 0
           ? await Promise.all([
-              db
-                .select()
-                .from(orderItems)
-                .where(and(inArray(orderItems.orderId, paidIds), eq(orderItems.status, 'active'))),
-              db.select().from(tableSessions).where(inArray(tableSessions.orderId, paidIds)),
-              db.select().from(payments).where(inArray(payments.orderId, paidIds)),
+              fetchInChunks(paidIds, (chunk) =>
+                db
+                  .select()
+                  .from(orderItems)
+                  .where(and(inArray(orderItems.orderId, chunk), eq(orderItems.status, 'active')))
+              ),
+              fetchInChunks(paidIds, (chunk) =>
+                db.select().from(tableSessions).where(inArray(tableSessions.orderId, chunk))
+              ),
+              fetchInChunks(paidIds, (chunk) =>
+                db.select().from(payments).where(inArray(payments.orderId, chunk))
+              ),
             ])
           : [[], [], []];
 
@@ -364,11 +394,15 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
     const [paidItems, paidSessions] =
       paidIds.length > 0
         ? await Promise.all([
-            db
-              .select()
-              .from(orderItems)
-              .where(and(inArray(orderItems.orderId, paidIds), eq(orderItems.status, 'active'))),
-            db.select().from(tableSessions).where(inArray(tableSessions.orderId, paidIds)),
+            fetchInChunks(paidIds, (chunk) =>
+              db
+                .select()
+                .from(orderItems)
+                .where(and(inArray(orderItems.orderId, chunk), eq(orderItems.status, 'active')))
+            ),
+            fetchInChunks(paidIds, (chunk) =>
+              db.select().from(tableSessions).where(inArray(tableSessions.orderId, chunk))
+            ),
           ])
         : [[], []];
 
@@ -497,10 +531,12 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
     const paidIds = paidOrders.map((o) => o.id);
     const items =
       paidIds.length > 0
-        ? await db
-            .select()
-            .from(orderItems)
-            .where(and(inArray(orderItems.orderId, paidIds), eq(orderItems.status, 'active')))
+        ? await fetchInChunks(paidIds, (chunk) =>
+            db
+              .select()
+              .from(orderItems)
+              .where(and(inArray(orderItems.orderId, chunk), eq(orderItems.status, 'active')))
+          )
         : [];
 
     const agg = new Map<

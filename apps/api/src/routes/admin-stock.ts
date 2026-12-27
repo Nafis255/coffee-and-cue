@@ -623,28 +623,29 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     const actor = await requirePermission(c, 'admin:stock');
     const body = stockPurchaseSchema.parse(await c.req.json());
 
-    const [ing] = await db
-      .select()
-      .from(ingredients)
-      .where(eq(ingredients.id, body.ingredientId))
-      .limit(1);
-    if (!ing || ing.deletedAt) {
-      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
-    }
-
-    const currentBalance = await getIngredientBalance(db, ing.id);
-    const purchaseCostPer1000 = Math.round((body.totalCost * 1000) / body.qty);
-    const newAvgCostPer1000 = calculateWeightedAvgCost(
-      currentBalance,
-      ing.avgCostPer1000,
-      body.qty,
-      purchaseCostPer1000
-    );
-
     const now = getNow();
     const movementId = randomUUID();
 
-    await db.transaction(async (tx) => {
+    const outcome = await db.transaction(async (tx) => {
+      const [ing] = await tx
+        .select()
+        .from(ingredients)
+        .where(eq(ingredients.id, body.ingredientId))
+        .for('update')
+        .limit(1);
+      if (!ing || ing.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+      }
+
+      const currentBalance = await getIngredientBalance(tx, ing.id);
+      const purchaseCostPer1000 = Math.round((body.totalCost * 1000) / body.qty);
+      const newAvgCostPer1000 = calculateWeightedAvgCost(
+        currentBalance,
+        ing.avgCostPer1000,
+        body.qty,
+        purchaseCostPer1000
+      );
+
       await tx.insert(stockMovements).values({
         id: movementId,
         ingredientId: ing.id,
@@ -676,39 +677,40 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         },
         createdAt: now,
       });
-    });
 
-    return c.json(
-      {
+      return {
         movementId,
         ingredientId: ing.id,
         previousBalance: currentBalance,
         newBalance: currentBalance + body.qty,
         previousAvgCostPer1000: ing.avgCostPer1000,
         newAvgCostPer1000,
-      },
-      201
-    );
+      };
+    });
+
+    return c.json(outcome, 201);
   });
 
   app.post('/api/v1/stock/waste', async (c) => {
     const actor = await requirePermission(c, 'admin:stock');
     const body = stockWasteSchema.parse(await c.req.json());
 
-    const [ing] = await db
-      .select()
-      .from(ingredients)
-      .where(eq(ingredients.id, body.ingredientId))
-      .limit(1);
-    if (!ing || ing.deletedAt) {
-      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
-    }
-
-    const currentBalance = await getIngredientBalance(db, ing.id);
     const now = getNow();
     const movementId = randomUUID();
 
-    await db.transaction(async (tx) => {
+    const outcome = await db.transaction(async (tx) => {
+      const [ing] = await tx
+        .select()
+        .from(ingredients)
+        .where(eq(ingredients.id, body.ingredientId))
+        .for('update')
+        .limit(1);
+      if (!ing || ing.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+      }
+
+      const currentBalance = await getIngredientBalance(tx, ing.id);
+
       await tx.insert(stockMovements).values({
         id: movementId,
         ingredientId: ing.id,
@@ -729,50 +731,52 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         payload: { movementId, qty: body.qty, note: body.note },
         createdAt: now,
       });
-    });
 
-    return c.json(
-      {
+      return {
         movementId,
         ingredientId: ing.id,
         previousBalance: currentBalance,
         newBalance: currentBalance - body.qty,
-      },
-      201
-    );
+      };
+    });
+
+    return c.json(outcome, 201);
   });
 
   app.post('/api/v1/stock/opname', async (c) => {
     const actor = await requirePermission(c, 'admin:stock');
     const body = stockOpnameSchema.parse(await c.req.json());
-    const entries =
+    const entries = (
       'counts' in body
         ? body.counts.map((item) => ({ ingredientId: item.ingredientId, countedQty: item.physicalQty }))
-        : [{ ingredientId: body.ingredientId, countedQty: body.countedQty }];
+        : [{ ingredientId: body.ingredientId, countedQty: body.countedQty }]
+    ).sort((a, b) => a.ingredientId.localeCompare(b.ingredientId));
 
     const now = getNow();
-    const results: Array<{
-      movementId: string;
-      ingredientId: string;
-      previousBalance: number;
-      countedQty: number;
-      delta: number;
-    }> = [];
 
-    for (const entry of entries) {
-      const [ing] = await db
-        .select()
-        .from(ingredients)
-        .where(eq(ingredients.id, entry.ingredientId))
-        .limit(1);
-      if (!ing || ing.deletedAt) {
-        throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
-      }
-      const currentBalance = await getIngredientBalance(db, ing.id);
-      const delta = entry.countedQty - currentBalance;
-      const movementId = randomUUID();
+    const results = await db.transaction(async (tx) => {
+      const out: Array<{
+        movementId: string;
+        ingredientId: string;
+        previousBalance: number;
+        countedQty: number;
+        delta: number;
+      }> = [];
 
-      await db.transaction(async (tx) => {
+      for (const entry of entries) {
+        const [ing] = await tx
+          .select()
+          .from(ingredients)
+          .where(eq(ingredients.id, entry.ingredientId))
+          .for('update')
+          .limit(1);
+        if (!ing || ing.deletedAt) {
+          throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+        }
+        const currentBalance = await getIngredientBalance(tx, ing.id);
+        const delta = entry.countedQty - currentBalance;
+        const movementId = randomUUID();
+
         if (delta !== 0 || !('counts' in body)) {
           await tx.insert(stockMovements).values({
             id: movementId,
@@ -800,16 +804,18 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
           },
           createdAt: now,
         });
-      });
 
-      results.push({
-        movementId,
-        ingredientId: ing.id,
-        previousBalance: currentBalance,
-        countedQty: entry.countedQty,
-        delta,
-      });
-    }
+        out.push({
+          movementId,
+          ingredientId: ing.id,
+          previousBalance: currentBalance,
+          countedQty: entry.countedQty,
+          delta,
+        });
+      }
+
+      return out;
+    });
 
     if ('counts' in body) {
       return c.json({ adjustments: results }, 201);

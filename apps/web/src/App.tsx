@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
   api,
   clearSession,
@@ -8,24 +8,70 @@ import {
   type ApiMenuItem,
   type AuthUser,
 } from './lib/api.js';
-import { AdminShell, type AdminScreenId } from './components/AdminShell.js';
-import { SmoothScroll } from './components/SmoothScroll.js';
+import type { AdminScreenId } from './components/AdminShell.js';
 import { useRealtimeRefresh } from './lib/useRealtimeEvents.js';
-import { P1Landing } from './screens/P1LandingV2.js';
-import { P2DigitalReceipt } from './screens/P2DigitalReceipt.js';
 import { A1Login } from './screens/A1Login.js';
-import { A2Dashboard } from './screens/A2Dashboard.js';
-import { A3MenuManager } from './screens/A3MenuManager.js';
-import { A4RecipeEditor } from './screens/A4RecipeEditor.js';
-import { A5IngredientsStock } from './screens/A5IngredientsStock.js';
-import { A6Purchases } from './screens/A6Purchases.js';
-import { A7OpnameWaste } from './screens/A7OpnameWaste.js';
-import { A8TablesRates } from './screens/A8TablesRates.js';
-import { A9Reports } from './screens/A9Reports.js';
-import { A10OrderHistory } from './screens/A10OrderHistory.js';
-import { A11ActivityLogs } from './screens/A11ActivityLogs.js';
-import { A12UsersSettings } from './screens/A12UsersSettings.js';
-import { A13Devices } from './screens/A13Devices.js';
+
+const AdminShell = lazy(() =>
+  import('./components/AdminShell.js').then((m) => ({ default: m.AdminShell }))
+);
+const SmoothScroll = lazy(() =>
+  import('./components/SmoothScroll.js').then((m) => ({ default: m.SmoothScroll }))
+);
+const P1Landing = lazy(() =>
+  import('./screens/P1LandingV2.js').then((m) => ({ default: m.P1Landing }))
+);
+const P2DigitalReceipt = lazy(() =>
+  import('./screens/P2DigitalReceipt.js').then((m) => ({ default: m.P2DigitalReceipt }))
+);
+const A2Dashboard = lazy(() =>
+  import('./screens/A2Dashboard.js').then((m) => ({ default: m.A2Dashboard }))
+);
+const A3MenuManager = lazy(() =>
+  import('./screens/A3MenuManager.js').then((m) => ({ default: m.A3MenuManager }))
+);
+const A4RecipeEditor = lazy(() =>
+  import('./screens/A4RecipeEditor.js').then((m) => ({ default: m.A4RecipeEditor }))
+);
+const A5IngredientsStock = lazy(() =>
+  import('./screens/A5IngredientsStock.js').then((m) => ({ default: m.A5IngredientsStock }))
+);
+const A6Purchases = lazy(() =>
+  import('./screens/A6Purchases.js').then((m) => ({ default: m.A6Purchases }))
+);
+const A7OpnameWaste = lazy(() =>
+  import('./screens/A7OpnameWaste.js').then((m) => ({ default: m.A7OpnameWaste }))
+);
+const A8TablesRates = lazy(() =>
+  import('./screens/A8TablesRates.js').then((m) => ({ default: m.A8TablesRates }))
+);
+const A9Reports = lazy(() =>
+  import('./screens/A9Reports.js').then((m) => ({ default: m.A9Reports }))
+);
+const A10OrderHistory = lazy(() =>
+  import('./screens/A10OrderHistory.js').then((m) => ({ default: m.A10OrderHistory }))
+);
+const A11ActivityLogs = lazy(() =>
+  import('./screens/A11ActivityLogs.js').then((m) => ({ default: m.A11ActivityLogs }))
+);
+const A12UsersSettings = lazy(() =>
+  import('./screens/A12UsersSettings.js').then((m) => ({ default: m.A12UsersSettings }))
+);
+const A13Devices = lazy(() =>
+  import('./screens/A13Devices.js').then((m) => ({ default: m.A13Devices }))
+);
+
+function RouteLoadingFallback({ dark = false }: { dark?: boolean }) {
+  return (
+    <div
+      className={`min-h-screen flex items-center justify-center text-xs ${
+        dark ? 'bg-[#120C09] text-[#D8C9B8]' : 'bg-[#ece5dd] text-[#6d5c50]'
+      }`}
+    >
+      Memuat Coffee &amp; Cue...
+    </div>
+  );
+}
 
 export function App() {
   const [pathname, setPathname] = useState<string>(() =>
@@ -127,18 +173,22 @@ export function App() {
   };
 
   if (receiptToken) {
-    return <P2DigitalReceipt token={receiptToken} onBack={() => navigatePath('/')} />;
+    return (
+      <Suspense fallback={<RouteLoadingFallback dark />}>
+        <P2DigitalReceipt token={receiptToken} onBack={() => navigatePath('/')} />
+      </Suspense>
+    );
   }
 
   if (!isAdminRoute) {
     return (
-      <>
+      <Suspense fallback={<RouteLoadingFallback dark />}>
         <SmoothScroll resetKey={pathname} />
         <P1Landing
           onOpenAdmin={() => navigatePath('/admin')}
           onOpenReceiptDemo={() => navigatePath('/r/demo')}
         />
-      </>
+      </Suspense>
     );
   }
 
@@ -155,105 +205,113 @@ export function App() {
   }
 
   return (
-    <AdminShell
-      activeScreen={screen}
-      onNavigate={handleNavigate}
-      user={user}
-      onLogout={handleLogout}
-      playIntroOnMount={playAdminIntro}
-      onIntroComplete={() => setPlayAdminIntro(false)}
-    >
-      {loadError && (
-        <div className="mb-4 rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800 flex items-center justify-between gap-2">
-          <span>{loadError}</span>
-          <button
-            type="button"
-            onClick={() => void refreshData()}
-            className="rounded-full bg-rose-700 text-white px-3 py-1 text-[11px] cursor-pointer"
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <AdminShell
+        activeScreen={screen}
+        onNavigate={handleNavigate}
+        user={user}
+        onLogout={handleLogout}
+        playIntroOnMount={playAdminIntro}
+        onIntroComplete={() => setPlayAdminIntro(false)}
+      >
+        {loadError && (
+          <div className="mb-4 rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800 flex items-center justify-between gap-2">
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              className="rounded-full bg-rose-700 text-white px-3 py-1 text-[11px] cursor-pointer"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        )}
+
+        {loadingData && menus.length === 0 ? (
+          <div className="admin-card p-10 text-center text-xs text-[#8a786b]">
+            Memuat data dari server Coffee &amp; Cue...
+          </div>
+        ) : (
+          <Suspense
+            fallback={
+              <div className="admin-card p-10 text-center text-xs text-[#8a786b]">
+                Memuat layar panel pengelola...
+              </div>
+            }
           >
-            Coba Lagi
-          </button>
-        </div>
-      )}
+            {screen === 'A2' && (
+              <A2Dashboard
+                menus={menus}
+                ingredients={ingredients}
+                onEditRecipe={(menuId) => {
+                  setSelectedRecipeMenuId(menuId);
+                  handleNavigate('A4');
+                }}
+                onQuickPurchase={(ingredientId) => {
+                  setSelectedPurchaseIngredientId(ingredientId);
+                  handleNavigate('A6');
+                }}
+                onNavigate={handleNavigate}
+              />
+            )}
 
-      {loadingData && menus.length === 0 ? (
-        <div className="admin-card p-10 text-center text-xs text-[#8a786b]">
-          Memuat data dari server Coffee &amp; Cue...
-        </div>
-      ) : (
-        <>
-          {screen === 'A2' && (
-            <A2Dashboard
-              menus={menus}
-              ingredients={ingredients}
-              onEditRecipe={(menuId) => {
-                setSelectedRecipeMenuId(menuId);
-                handleNavigate('A4');
-              }}
-              onQuickPurchase={(ingredientId) => {
-                setSelectedPurchaseIngredientId(ingredientId);
-                handleNavigate('A6');
-              }}
-              onNavigate={handleNavigate}
-            />
-          )}
+            {screen === 'A3' && (
+              <A3MenuManager
+                menus={menus}
+                onRefresh={refreshData}
+                onOpenRecipe={(menuId) => {
+                  setSelectedRecipeMenuId(menuId);
+                  setScreen('A4');
+                }}
+              />
+            )}
 
-          {screen === 'A3' && (
-            <A3MenuManager
-              menus={menus}
-              onRefresh={refreshData}
-              onOpenRecipe={(menuId) => {
-                setSelectedRecipeMenuId(menuId);
-                setScreen('A4');
-              }}
-            />
-          )}
+            {screen === 'A4' && (
+              <A4RecipeEditor
+                menus={menus}
+                ingredients={ingredients}
+                initialMenuId={selectedRecipeMenuId}
+                onRefresh={refreshData}
+              />
+            )}
 
-          {screen === 'A4' && (
-            <A4RecipeEditor
-              menus={menus}
-              ingredients={ingredients}
-              initialMenuId={selectedRecipeMenuId}
-              onRefresh={refreshData}
-            />
-          )}
+            {screen === 'A5' && (
+              <A5IngredientsStock
+                ingredients={ingredients}
+                onRefresh={refreshData}
+                onQuickPurchase={(ingredientId) => {
+                  setSelectedPurchaseIngredientId(ingredientId);
+                  handleNavigate('A6');
+                }}
+              />
+            )}
 
-          {screen === 'A5' && (
-            <A5IngredientsStock
-              ingredients={ingredients}
-              onRefresh={refreshData}
-              onQuickPurchase={(ingredientId) => {
-                setSelectedPurchaseIngredientId(ingredientId);
-                handleNavigate('A6');
-              }}
-            />
-          )}
+            {screen === 'A6' && (
+              <A6Purchases
+                ingredients={ingredients}
+                initialIngredientId={selectedPurchaseIngredientId}
+                onRefresh={refreshData}
+              />
+            )}
 
-          {screen === 'A6' && (
-            <A6Purchases
-              ingredients={ingredients}
-              initialIngredientId={selectedPurchaseIngredientId}
-              onRefresh={refreshData}
-            />
-          )}
+            {screen === 'A7' && (
+              <A7OpnameWaste ingredients={ingredients} onRefresh={refreshData} />
+            )}
 
-          {screen === 'A7' && (
-            <A7OpnameWaste ingredients={ingredients} onRefresh={refreshData} />
-          )}
+            {screen === 'A8' && <A8TablesRates />}
 
-          {screen === 'A8' && <A8TablesRates />}
+            {screen === 'A9' && <A9Reports />}
 
-          {screen === 'A9' && <A9Reports />}
+            {screen === 'A10' && <A10OrderHistory />}
 
-          {screen === 'A10' && <A10OrderHistory />}
+            {screen === 'A11' && <A11ActivityLogs />}
 
-          {screen === 'A11' && <A11ActivityLogs />}
+            {screen === 'A12' && <A12UsersSettings currentUser={user} />}
 
-          {screen === 'A12' && <A12UsersSettings currentUser={user} />}
-
-          {screen === 'A13' && <A13Devices />}
-        </>
-      )}
-    </AdminShell>
+            {screen === 'A13' && <A13Devices />}
+          </Suspense>
+        )}
+      </AdminShell>
+    </Suspense>
   );
 }

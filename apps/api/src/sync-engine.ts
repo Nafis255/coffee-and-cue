@@ -1616,31 +1616,52 @@ export async function handleSyncPull(
       db.select().from(orders).where(eq(orders.status, 'open')),
     ]);
 
-  let maxVersion = cursor;
-  for (const r of menuRows) if (r.version > maxVersion) maxVersion = r.version;
-  for (const r of tableRows) if (r.version > maxVersion) maxVersion = r.version;
-  for (const r of rateRows) if (r.version > maxVersion) maxVersion = r.version;
-  for (const r of userRows) if (r.version > maxVersion) maxVersion = r.version;
-  for (const r of settingRows) if (r.version > maxVersion) maxVersion = r.version;
+  const saturatedMaxes: number[] = [];
+  if (menuRows.length === limit) saturatedMaxes.push(menuRows[menuRows.length - 1]!.version);
+  if (tableRows.length === limit) saturatedMaxes.push(tableRows[tableRows.length - 1]!.version);
+  if (rateRows.length === limit) saturatedMaxes.push(rateRows[rateRows.length - 1]!.version);
+  if (userRows.length === limit) saturatedMaxes.push(userRows[userRows.length - 1]!.version);
+  if (settingRows.length === limit) {
+    saturatedMaxes.push(settingRows[settingRows.length - 1]!.version);
+  }
 
-  const hasMore =
-    menuRows.length === limit ||
-    tableRows.length === limit ||
-    rateRows.length === limit ||
-    userRows.length === limit ||
-    settingRows.length === limit;
+  const hasMore = saturatedMaxes.length > 0;
+  let nextCursor = cursor;
+  let outMenuRows = menuRows;
+  let outTableRows = tableRows;
+  let outRateRows = rateRows;
+  let outUserRows = userRows;
+  let outSettingRows = settingRows;
+
+  if (hasMore) {
+    // Use the minimum last version across all saturated tables so no table's rows
+    // between pages are ever skipped when another table contains higher versions.
+    const safeCutoff = Math.min(...saturatedMaxes);
+    nextCursor = Math.max(cursor, safeCutoff);
+    outMenuRows = menuRows.filter((r) => r.version <= safeCutoff);
+    outTableRows = tableRows.filter((r) => r.version <= safeCutoff);
+    outRateRows = rateRows.filter((r) => r.version <= safeCutoff);
+    outUserRows = userRows.filter((r) => r.version <= safeCutoff);
+    outSettingRows = settingRows.filter((r) => r.version <= safeCutoff);
+  } else {
+    for (const r of menuRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of tableRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of rateRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of userRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of settingRows) if (r.version > nextCursor) nextCursor = r.version;
+  }
 
   return {
     serverTime: new Date().toISOString(),
     cursor,
-    nextCursor: maxVersion,
+    nextCursor,
     hasMore,
     changes: {
-      menuItems: menuRows,
-      playTables: tableRows,
-      ratePlans: rateRows,
-      users: userRows,
-      settings: settingRows.filter((s) => ALLOWED_SETTING_KEYS.has(s.key)),
+      menuItems: outMenuRows,
+      playTables: outTableRows,
+      ratePlans: outRateRows,
+      users: outUserRows,
+      settings: outSettingRows.filter((s) => ALLOWED_SETTING_KEYS.has(s.key)),
     },
     activeSessions,
     openOrders,
