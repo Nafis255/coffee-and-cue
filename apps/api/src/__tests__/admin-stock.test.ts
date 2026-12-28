@@ -168,7 +168,10 @@ describe('M2 Master Data, Recipe/HPP & Stock Movement APIs', () => {
     // 5. Soft delete menu
     const delRes = await ctx.app.request(`/api/v1/menu-items/${menu.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${ctx.managerToken}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ctx.managerToken}`,
+      },
     });
     expect(delRes.status).toBe(200);
 

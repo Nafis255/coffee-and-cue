@@ -86,6 +86,7 @@ async function main() {
     jobQueue,
     demoMode: env.DEMO_MODE,
     appUrl: env.APP_URL,
+    trustProxy: env.TRUST_PROXY,
   });
 
   const server = serve({ fetch: app.fetch, port: env.PORT }, (info) => {

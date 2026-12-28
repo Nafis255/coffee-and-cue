@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -21,6 +22,7 @@ import { ApiError, formatErrorBody } from './errors.js';
 import {
   hashSecretScrypt,
   hashToken,
+  isValidReceiptToken,
   signDeviceSessionToken,
   signSessionToken,
   verifyActorProof,
@@ -52,6 +54,7 @@ export interface CreateAppOptions {
   appUrl?: string;
   ipRateLimitMax?: number;
   authIpRateLimitMax?: number;
+  trustProxy?: boolean;
 }
 
 const syncCommandSchema = z.object({
@@ -100,6 +103,7 @@ const discardDeviceSchema = z.object({
   discardedCount: z.number().int().min(0),
   approverUserId: z.string().uuid(),
   approverProof: z.string().min(1),
+  nonce: z.string().min(16).max(128),
 });
 
 const MAX_AUTH_FAILS = 5;
@@ -113,7 +117,11 @@ function extractNamedCookie(cookieHeader: string | undefined, targetName: string
   for (const part of cookieHeader.split(';')) {
     const [rawName, ...rest] = part.trim().split('=');
     if (rawName === targetName && rest.length > 0) {
-      return decodeURIComponent(rest.join('='));
+      try {
+        return decodeURIComponent(rest.join('='));
+      } catch {
+        return undefined;
+      }
     }
   }
   return undefined;
@@ -178,6 +186,10 @@ export function createApp(options: CreateAppOptions) {
   const getNow = options.now ?? (() => new Date());
   const realtimeBus = options.realtimeBus ?? new RealtimeEventBus();
   const jobQueue = options.jobQueue;
+  const trustProxy = options.trustProxy ?? process.env.TRUST_PROXY === 'true';
+  const discardChallenges = new Map<string, { deviceId: string; expiresAtMs: number }>();
+  const DISCARD_CHALLENGE_TTL_MS = 2 * 60 * 1000;
+  const MAX_DISCARD_CHALLENGES = 500;
   const demoMode =
     options.demoMode ??
     (process.env.DEMO_MODE !== undefined
@@ -226,16 +238,28 @@ export function createApp(options: CreateAppOptions) {
   }
 
   function getClientIp(c: Context): string {
-    const fwd = c.req.header('X-Forwarded-For');
-    if (fwd) {
-      const parts = fwd
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
-      const rightmost = parts[parts.length - 1];
-      if (rightmost) return rightmost;
+    if (trustProxy) {
+      const fwd = c.req.header('X-Forwarded-For');
+      if (fwd) {
+        const parts = fwd
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const rightmost = parts[parts.length - 1];
+        if (rightmost) return rightmost;
+      }
+      const realIp = c.req.header('X-Real-IP')?.trim();
+      if (realIp) return realIp;
     }
-    return c.req.header('X-Real-IP')?.trim() || 'local';
+    try {
+      const info = getConnInfo(c);
+      if (info?.remote?.address) {
+        return info.remote.address;
+      }
+    } catch {
+      // Non-Node / in-memory test contexts do not expose a socket
+    }
+    return 'local';
   }
 
   function enforceIpRateLimit(c: Context, bucketPrefix: string, limit: number): void {
@@ -345,31 +369,50 @@ export function createApp(options: CreateAppOptions) {
   );
 
   app.use('*', async (c, next) => {
-    const method = c.req.method.toUpperCase();
-    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
-      const origin = c.req.header('Origin');
-      const cookieHeader = c.req.header('Cookie');
-      const hasSessionCookie = Boolean(
-        extractNamedCookie(cookieHeader, 'cc_session') ||
-          extractNamedCookie(cookieHeader, 'cc_device_session')
-      );
-      const hasExplicitHeaderAuth = Boolean(
-        c.req.header('Authorization')?.startsWith('Bearer ') || c.req.header('X-Device-Token')
-      );
-      if (hasSessionCookie && !hasExplicitHeaderAuth && origin && !allowedOrigins.has(origin)) {
-        throw new ApiError('FORBIDDEN', 403, 'Asal permintaan (Origin) tidak diizinkan');
-      }
-    }
-
     const path = c.req.path;
     if (path !== '/api/v1/health') {
       enforceIpRateLimit(c, 'api', ipRateLimitMax);
-      if (
-        path.startsWith('/api/v1/auth/') &&
-        path !== '/api/v1/auth/me' &&
-        path !== '/api/v1/auth/logout'
-      ) {
+      if (path.startsWith('/api/v1/auth/') && path !== '/api/v1/auth/me') {
         enforceIpRateLimit(c, 'auth', authIpRateLimitMax);
+      }
+    }
+
+    const method = c.req.method.toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const origin = c.req.header('Origin');
+      if (origin) {
+        if (!allowedOrigins.has(origin)) {
+          throw new ApiError('FORBIDDEN', 403, 'Asal permintaan (Origin) tidak diizinkan');
+        }
+      } else {
+        const secFetchSite = c.req.header('Sec-Fetch-Site')?.trim().toLowerCase();
+        if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+          throw new ApiError('FORBIDDEN', 403, 'Permintaan lintas situs tidak diizinkan');
+        }
+        const referer = c.req.header('Referer');
+        if (referer) {
+          let refererOrigin: string | null = null;
+          try {
+            refererOrigin = new URL(referer).origin;
+          } catch {
+            refererOrigin = null;
+          }
+          if (!refererOrigin || !allowedOrigins.has(refererOrigin)) {
+            throw new ApiError('FORBIDDEN', 403, 'Asal Referer permintaan tidak diizinkan');
+          }
+        }
+      }
+
+      if (path.startsWith('/api/')) {
+        const rawContentType = c.req.header('Content-Type') ?? '';
+        const mediaType = rawContentType.split(';')[0]?.trim().toLowerCase() ?? '';
+        if (mediaType !== 'application/json') {
+          throw new ApiError(
+            'VALIDATION_FAILED',
+            415,
+            'Header Content-Type: application/json wajib dikirim pada permintaan mutasi'
+          );
+        }
       }
     }
     const requestId = c.req.header('X-Request-Id') ?? randomUUID();
@@ -718,9 +761,9 @@ export function createApp(options: CreateAppOptions) {
       : cookieToken;
     if (token) {
       const session = verifySessionToken(sessionSecret, token, getNow().getTime());
-      if (session) {
+      if (session && session.scope !== 'pos_pin' && typeof session.sv === 'number') {
         const [u] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
-        if (u) {
+        if (u && u.active && session.sv === (u.sessionVersion ?? 1)) {
           await db
             .update(users)
             .set({ sessionVersion: (u.sessionVersion ?? 1) + 1 })
@@ -854,13 +897,46 @@ export function createApp(options: CreateAppOptions) {
     return c.json({ id: deviceId, revokedAt: revokedAt.toISOString() });
   });
 
+  app.post('/api/v1/auth/devices/current/discard-challenge', async (c) => {
+    const device = await requireDeviceAuth(c.req.header('X-Device-Token'));
+    const nowMs = getNow().getTime();
+    for (const [key, entry] of discardChallenges.entries()) {
+      if (entry.expiresAtMs <= nowMs) {
+        discardChallenges.delete(key);
+      }
+    }
+    if (discardChallenges.size >= MAX_DISCARD_CHALLENGES) {
+      const oldestKey = discardChallenges.keys().next().value;
+      if (oldestKey) discardChallenges.delete(oldestKey);
+    }
+    const nonce = randomBytes(16).toString('hex');
+    const expiresAtMs = nowMs + DISCARD_CHALLENGE_TTL_MS;
+    discardChallenges.set(nonce, { deviceId: device.id, expiresAtMs });
+    return c.json({
+      deviceId: device.id,
+      nonce,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+    });
+  });
+
   app.post('/api/v1/auth/devices/:id/discard', async (c) => {
     const device = await requireDeviceAuth(c.req.header('X-Device-Token'));
     const deviceId = c.req.param('id');
-    if (deviceId !== 'current' && device.id !== deviceId) {
+    if (device.id !== deviceId) {
       throw new ApiError('FORBIDDEN', 403, 'Token perangkat tidak cocok dengan ID perangkat');
     }
     const body = discardDeviceSchema.parse(await c.req.json());
+    const nowMs = getNow().getTime();
+    const challenge = discardChallenges.get(body.nonce);
+    discardChallenges.delete(body.nonce);
+    if (!challenge || challenge.deviceId !== device.id || challenge.expiresAtMs <= nowMs) {
+      throw new ApiError(
+        'FORBIDDEN',
+        403,
+        'Tantangan nonce paksa keluar tidak valid atau sudah kedaluwarsa'
+      );
+    }
+
     const [approver] = await db
       .select()
       .from(users)
@@ -871,19 +947,13 @@ export function createApp(options: CreateAppOptions) {
       approver &&
       approver.active &&
       can(approver.role, 'admin:devices') &&
-      (verifyActorProof(approver.pinProofKey, body.approverProof, {
+      verifyActorProof(approver.pinProofKey, body.approverProof, {
         mutationId: device.id,
         seq: body.discardedCount,
         type: 'device.discard',
         actorUserId: approver.id,
-      }) ||
-        (deviceId === 'current' &&
-          verifyActorProof(approver.pinProofKey, body.approverProof, {
-            mutationId: 'current',
-            seq: body.discardedCount,
-            type: 'device.discard',
-            actorUserId: approver.id,
-          })));
+        payload: { deviceId: device.id, nonce: body.nonce },
+      });
 
     if (!proofValid) {
       throw new ApiError('FORBIDDEN', 403, 'Persetujuan manajer/pemilik untuk paksa keluar tidak valid');
@@ -969,10 +1039,13 @@ export function createApp(options: CreateAppOptions) {
 
   app.get('/api/v1/public/receipts/:token', async (c) => {
     const token = c.req.param('token');
+    if (!isValidReceiptToken(token)) {
+      throw new ApiError('NOT_FOUND', 404, 'Struk tidak ditemukan');
+    }
     const [order] = await db
       .select()
       .from(orders)
-      .where(eq(orders.receiptToken, token))
+      .where(and(eq(orders.receiptToken, token), eq(orders.status, 'paid')))
       .limit(1);
     if (!order) {
       throw new ApiError('NOT_FOUND', 404, 'Struk tidak ditemukan');

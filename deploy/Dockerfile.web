@@ -19,6 +19,10 @@ RUN pnpm --filter @coffee-and-cue/shared build \
   && pnpm --filter @coffee-and-cue/web build
 
 FROM caddy:2-alpine
-COPY --from=builder /app/apps/web/dist /srv
-RUN printf ':80 {\n  root * /srv\n  try_files {path} /index.html\n  file_server\n}\n' > /etc/caddy/Caddyfile
-EXPOSE 80
+RUN addgroup -S caddy && adduser -S -G caddy -H -D caddy \
+  && mkdir -p /srv /config/caddy /data/caddy /etc/caddy \
+  && printf '{\n  admin off\n}\n\n:8080 {\n  root * /srv\n  try_files {path} /index.html\n  file_server\n}\n' > /etc/caddy/Caddyfile \
+  && chown -R caddy:caddy /srv /config /data /etc/caddy
+COPY --from=builder --chown=caddy:caddy /app/apps/web/dist /srv
+USER caddy
+EXPOSE 8080

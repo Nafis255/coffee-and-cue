@@ -274,14 +274,20 @@ describe('Security Audit Batch P2 Regressions (F-12, F-16, F-18, F-20)', () => {
     // F-20: Device 2 has NO open shift -> direct POST /tables/:id/start must reject 422 SHIFT_NOT_OPEN instead of borrowing Device 1's shift
     const foreignStart = await ctx.app.request(`/api/v1/tables/${ctx.regTableId}/start`, {
       method: 'POST',
-      headers: { 'X-Device-Token': ctx.device2Token },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': ctx.device2Token,
+      },
     });
     expect(foreignStart.status).toBe(422);
 
     // Device 1 starts table via direct API -> logs table.start activity
     const okStart = await ctx.app.request(`/api/v1/tables/${ctx.regTableId}/start`, {
       method: 'POST',
-      headers: { 'X-Device-Token': ctx.device1Token },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': ctx.device1Token,
+      },
     });
     expect(okStart.status).toBe(201);
     const startLogs = await ctx.db
@@ -367,7 +373,10 @@ describe('Security Audit Batch P2 Regressions (F-12, F-16, F-18, F-20)', () => {
       .where(eq(orders.id, orderId));
     const endDirect = await ctx.app.request(`/api/v1/tables/${ctx.regTable2Id}/end`, {
       method: 'POST',
-      headers: { 'X-Device-Token': ctx.device1Token },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': ctx.device1Token,
+      },
     });
     expect(endDirect.status).toBe(200);
     const [paidOrd] = await ctx.db.select().from(orders).where(eq(orders.id, orderId));

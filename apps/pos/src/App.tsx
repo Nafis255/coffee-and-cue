@@ -18,7 +18,7 @@ import {
   type LocalUser,
   type OutboxMutation,
 } from './lib/db.js';
-import { signActorProofBrowser } from './lib/crypto.js';
+import { generateReceiptTokenBrowser, signActorProofBrowser } from './lib/crypto.js';
 import {
   enqueueMutation,
   flushOutbox,
@@ -318,8 +318,7 @@ export function App() {
 
     const nowIso = new Date().toISOString();
     const orderId = editingOrder ? editingOrder.id : newUuid();
-    const receiptToken =
-      editingOrder?.receiptToken ?? newUuid().replace(/-/g, '').slice(0, 12).toUpperCase();
+    const receiptToken = editingOrder?.receiptToken ?? generateReceiptTokenBrowser();
 
     const savedOrder: LocalOrder = {
       id: orderId,
@@ -458,7 +457,7 @@ export function App() {
     const sessionId = newUuid();
     const now = new Date();
     const nowIso = now.toISOString();
-    const receiptToken = newUuid().replace(/-/g, '').slice(0, 12).toUpperCase();
+    const receiptToken = generateReceiptTokenBrowser();
     const plannedMinutes =
       opts?.plannedMinutes && opts.plannedMinutes > 0 ? Math.round(opts.plannedMinutes) : null;
 
@@ -864,13 +863,34 @@ export function App() {
 
   const handleForceDiscardDevice = async (approver: LocalUser) => {
     const pendingCount = outbox.filter((m) => m.status === 'pending').length;
+    const challengeRes = await fetch('/api/v1/auth/devices/current/discard-challenge', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': deviceToken,
+      },
+      body: JSON.stringify({}),
+    });
+    if (!challengeRes.ok) {
+      const errData = (await challengeRes.json().catch(() => null)) as {
+        error?: { message?: string };
+      } | null;
+      setLastSyncMessage(errData?.error?.message ?? 'Gagal mengambil tantangan paksa keluar perangkat');
+      return;
+    }
+    const { deviceId, nonce } = (await challengeRes.json()) as {
+      deviceId: string;
+      nonce: string;
+    };
+
     const approverProof = await signActorProofBrowser(approver.pinProofKey, {
-      mutationId: 'current',
+      mutationId: deviceId,
       seq: pendingCount,
       type: 'device.discard',
       actorUserId: approver.id,
+      payload: { deviceId, nonce },
     });
-    const res = await fetch('/api/v1/auth/devices/current/discard', {
+    const res = await fetch(`/api/v1/auth/devices/${encodeURIComponent(deviceId)}/discard`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -880,6 +900,7 @@ export function App() {
         discardedCount: pendingCount,
         approverUserId: approver.id,
         approverProof,
+        nonce,
       }),
     });
     if (!res.ok) {

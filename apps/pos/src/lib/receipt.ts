@@ -105,12 +105,25 @@ export class ScreenPreviewPrinter implements ThermalPrinterAdapter {
     if (typeof window === 'undefined') return;
     const win = window.open('', '_blank', 'width=430,height=740');
     if (!win) return;
-    const html = renderReceiptHtml(model, width).replace(
-      '</body>',
-      '<script>window.onload = () => { window.print(); };</script></body>'
-    );
+    const html = renderReceiptHtml(model, width);
+    win.document.open();
     win.document.write(html);
     win.document.close();
+
+    const triggerPrint = () => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        // Ignore if popup was closed before print triggered
+      }
+    };
+
+    if (win.document.readyState === 'complete') {
+      window.setTimeout(triggerPrint, 50);
+    } else {
+      win.addEventListener('load', triggerPrint, { once: true });
+    }
   }
 }
 

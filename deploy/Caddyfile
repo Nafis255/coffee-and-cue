@@ -10,7 +10,7 @@
     X-Frame-Options SAMEORIGIN
     Referrer-Policy strict-origin-when-cross-origin
     Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
-    Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
   }
 
   # Backend API & SSE Realtime Stream
@@ -28,17 +28,17 @@
   # Digital Receipt capability URLs: strip Referer header
   handle /r/* {
     header Referrer-Policy no-referrer
-    reverse_proxy web:80
+    reverse_proxy web:8080
   }
 
   # Offline-First POS PWA at /pos/ (preserves /pos/ prefix so /pos/assets/* & /pos/sw.js never collide with web)
   redir /pos /pos/ 308
   handle /pos/* {
-    reverse_proxy pos:80
+    reverse_proxy pos:8080
   }
 
   # Public Landing (P1), Digital Receipt (P2 /r/:token), and Admin Panel (/admin)
   handle {
-    reverse_proxy web:80
+    reverse_proxy web:8080
   }
 }

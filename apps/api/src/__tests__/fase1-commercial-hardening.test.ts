@@ -357,7 +357,10 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
 
     const endRes = await app.request(`/api/v1/tables/${tableId}/end`, {
       method: 'POST',
-      headers: { 'X-Device-Token': deviceToken },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Device-Token': deviceToken,
+      },
     });
     expect(endRes.status).toBe(200);
     const endJson = (await endRes.json()) as { amount: number; orderTotal: number };
@@ -447,6 +450,7 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
       demoMode: false,
       appUrl: 'https://pos.coffeecue.id',
       authIpRateLimitMax: 2,
+      trustProxy: true,
     });
 
     // SEC-NEW-05a: GET /api/v1/tables requires auth
@@ -477,7 +481,10 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
     const kitchenToken = ((await kitchenPinRes.json()) as { token: string }).token;
     const kitchenTableRes = await app.request(`/api/v1/tables/${tableId}/start`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${kitchenToken}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${kitchenToken}`,
+      },
     });
     expect(kitchenTableRes.status).toBe(403);
 
@@ -558,7 +565,11 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
     // Logout invalidates the refreshed cookie too
     const logoutRes = await app.request('/api/v1/auth/logout', {
       method: 'POST',
-      headers: { Cookie: refreshedCookie, Origin: 'https://pos.coffeecue.id' },
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: refreshedCookie,
+        Origin: 'https://pos.coffeecue.id',
+      },
     });
     expect(logoutRes.status).toBe(204);
     expect(

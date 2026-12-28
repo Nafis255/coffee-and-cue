@@ -21,6 +21,7 @@ import {
   type RatePlan,
 } from '@coffee-and-cue/shared';
 import { ApiError } from '../errors.js';
+import { generateReceiptToken } from '../crypto.js';
 import { nextMasterVersion, recalculateAndPersistOrder, type AppDb } from '../sync-engine.js';
 import { loadRateConfig } from '../settings-helpers.js';
 import type { RealtimeEventBus } from '../realtime.js';
@@ -375,7 +376,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     const now = getNow();
     const orderId = randomUUID();
     const sessionId = randomUUID();
-    const receiptToken = randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
+    const receiptToken = generateReceiptToken();
     const actorUserId = auth.kind === 'user' ? auth.user.id : openShift.userId;
 
     await db.transaction(async (tx) => {
@@ -709,6 +710,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
 
   // ==================== MASTER RATE PLANS CRUD (ANTI-OVERLAP) ====================
   app.get('/api/v1/rate-plans', async (c) => {
+    await requireDeviceOrAdminAuth(c);
     const rows = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
     return c.json({ ratePlans: rows });
   });

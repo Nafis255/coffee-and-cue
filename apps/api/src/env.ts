@@ -43,6 +43,10 @@ const envSchema = z
       .transform((val) => (val && val.length > 0 ? val : undefined))
       .pipe(z.string().regex(/^\d{4,6}$/).optional()),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
+    TRUST_PROXY: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((val) => val === 'true'),
   })
   .superRefine((val, ctx) => {
     if (val.NODE_ENV === 'production') {

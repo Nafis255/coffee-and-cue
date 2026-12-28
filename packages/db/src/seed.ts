@@ -1,4 +1,4 @@
-import { createHash, scryptSync } from 'node:crypto';
+import { createHash, randomBytes, scryptSync } from 'node:crypto';
 import {
   calculateOrderTotals,
   calculateRecipeHpp,
@@ -432,7 +432,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
           voidReason: null,
           voidedAt: null,
           voidedBy: null,
-          receiptToken: `rcpt-${orderSeq.toString(36)}-${d}`,
+          receiptToken: randomBytes(18).toString('base64url'),
           createdAt: startedAt,
           paidAt: endedAt,
           syncedAt: endedAt,
@@ -550,7 +550,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
         voidReason: null,
         voidedAt: null,
         voidedBy: null,
-        receiptToken: `rcpt-c-${orderSeq.toString(36)}-${d}`,
+        receiptToken: randomBytes(18).toString('base64url'),
         createdAt,
         paidAt: createdAt,
         syncedAt: createdAt,

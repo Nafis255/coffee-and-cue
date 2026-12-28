@@ -4,6 +4,16 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+export const RECEIPT_TOKEN_RE = /^[A-Za-z0-9_-]{24,64}$/;
+
+export function isValidReceiptToken(token: string): boolean {
+  return RECEIPT_TOKEN_RE.test(token);
+}
+
+export function generateReceiptToken(): string {
+  return randomBytes(18).toString('base64url');
+}
+
 const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1 } as const;
 
 export function hashSecretScrypt(secret: string, salt?: string): string {

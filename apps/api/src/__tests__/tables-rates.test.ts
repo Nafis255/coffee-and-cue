@@ -178,14 +178,20 @@ describe('M3 Tables, Rate Plans (Anti-Overlap) & Realtime Event Bus', () => {
     // Start session on M01 at 14:00 (authenticated)
     const startRes = await ctx.app.request(`/api/v1/tables/${t1.id}/start`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ctx.managerToken}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ctx.managerToken}`,
+      },
     });
     expect(startRes.status).toBe(201);
 
     // Cannot delete busy table M01
     const delBusy = await ctx.app.request(`/api/v1/tables/${t1.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${ctx.managerToken}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ctx.managerToken}`,
+      },
     });
     expect(delBusy.status).toBe(422);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -220,7 +226,10 @@ describe('M3 Tables, Rate Plans (Anti-Overlap) & Realtime Event Bus', () => {
     ctx.nowRef.current = new Date(2026, 5, 10, 16, 0, 0);
     const endRes = await ctx.app.request(`/api/v1/tables/${t2.id}/end`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ctx.managerToken}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ctx.managerToken}`,
+      },
     });
     expect(endRes.status).toBe(200);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

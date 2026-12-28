@@ -165,8 +165,18 @@ function pctDelta(current: number, previous: number): number | null {
   return Math.round(((current - previous) / previous) * 1000) / 10;
 }
 
-function csvEscape(value: unknown): string {
-  const raw = value === null || value === undefined ? '' : String(value);
+export function csvEscape(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : '';
+  }
+  if (typeof value === 'boolean') {
+    return String(value);
+  }
+  let raw = String(value);
+  if (/^[=+\-@\t\r]/.test(raw) || /^\s+[=+\-@]/.test(raw)) {
+    raw = `'${raw}`;
+  }
   if (/[",\r\n]/.test(raw)) {
     return `"${raw.replace(/"/g, '""')}"`;
   }

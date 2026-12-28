@@ -152,16 +152,38 @@ describe('Batch 3 — Phase A Commercial Security Hardening (SEC-01..SEC-06)', (
 
   it('SEC-01 & SEC-03: blocks unauthenticated table actions, /tables/live, /events, enforces open shift & SSE cap', async () => {
     // Unauthenticated requests must be rejected with 401
-    expect((await ctx.app.request(`/api/v1/tables/${ctx.tableId}/start`, { method: 'POST' })).status).toBe(401);
-    expect((await ctx.app.request(`/api/v1/tables/${ctx.tableId}/move`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toTableId: randomUUID() }) })).status).toBe(401);
-    expect((await ctx.app.request(`/api/v1/tables/${ctx.tableId}/end`, { method: 'POST' })).status).toBe(401);
+    expect(
+      (
+        await ctx.app.request(`/api/v1/tables/${ctx.tableId}/start`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        })
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await ctx.app.request(`/api/v1/tables/${ctx.tableId}/move`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ toTableId: randomUUID() }),
+        })
+      ).status
+    ).toBe(401);
+    expect(
+      (
+        await ctx.app.request(`/api/v1/tables/${ctx.tableId}/end`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        })
+      ).status
+    ).toBe(401);
     expect((await ctx.app.request('/api/v1/tables/live')).status).toBe(401);
     expect((await ctx.app.request('/api/v1/events')).status).toBe(401);
 
     // Authenticated start without an open shift MUST fail with 422 SHIFT_NOT_OPEN (no auto-create fallback)
     const noShiftRes = await ctx.app.request(`/api/v1/tables/${ctx.tableId}/start`, {
       method: 'POST',
-      headers: { Cookie: ctx.ownerCookie },
+      headers: { 'Content-Type': 'application/json', Cookie: ctx.ownerCookie },
     });
     expect(noShiftRes.status).toBe(422);
     expect(((await noShiftRes.json()) as { error: { code: string } }).error.code).toBe('SHIFT_NOT_OPEN');

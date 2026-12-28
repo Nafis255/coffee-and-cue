@@ -139,7 +139,10 @@ describe('P1 Audit Verification: Auth/Cookie/Lockout, Device Discard, RPT-01/06 
     expect(summaryRes.status).toBe(200);
 
     // Logout clears session cookie
-    const logoutRes = await app.request('/api/v1/auth/logout', { method: 'POST' });
+    const logoutRes = await app.request('/api/v1/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
     expect(logoutRes.status).toBe(204);
     expect(logoutRes.headers.get('Set-Cookie')).toContain('Max-Age=0');
   });
@@ -186,12 +189,23 @@ describe('P1 Audit Verification: Auth/Cookie/Lockout, Device Discard, RPT-01/06 
     const { app, db, deviceId, rawDeviceToken, managerId, managerProofKey, cashierId, cashierProofKey } =
       await setupP1Fixture();
 
+    // Request server-issued one-time challenge nonce for cashier test
+    const ch1Res = await app.request('/api/v1/auth/devices/current/discard-challenge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': rawDeviceToken },
+      body: JSON.stringify({}),
+    });
+    expect(ch1Res.status).toBe(200);
+    const ch1 = (await ch1Res.json()) as { deviceId: string; nonce: string };
+    expect(ch1.deviceId).toBe(deviceId);
+
     // Cashier proof is rejected (lacks admin:devices permission)
     const badProof = signActorProof(cashierProofKey, {
       mutationId: deviceId,
       seq: 3,
       type: 'device.discard',
       actorUserId: cashierId,
+      payload: { deviceId, nonce: ch1.nonce },
     });
     const forbiddenRes = await app.request(`/api/v1/auth/devices/${deviceId}/discard`, {
       method: 'POST',
@@ -200,16 +214,27 @@ describe('P1 Audit Verification: Auth/Cookie/Lockout, Device Discard, RPT-01/06 
         discardedCount: 3,
         approverUserId: cashierId,
         approverProof: badProof,
+        nonce: ch1.nonce,
       }),
     });
     expect(forbiddenRes.status).toBe(403);
 
-    // Manager HMAC proof succeeds
+    // Request fresh one-time challenge nonce for manager approval
+    const ch2Res = await app.request('/api/v1/auth/devices/current/discard-challenge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': rawDeviceToken },
+      body: JSON.stringify({}),
+    });
+    expect(ch2Res.status).toBe(200);
+    const ch2 = (await ch2Res.json()) as { deviceId: string; nonce: string };
+
+    // Manager HMAC proof bound to real deviceId + one-time nonce succeeds
     const validProof = signActorProof(managerProofKey, {
       mutationId: deviceId,
       seq: 3,
       type: 'device.discard',
       actorUserId: managerId,
+      payload: { deviceId, nonce: ch2.nonce },
     });
     const okRes = await app.request(`/api/v1/auth/devices/${deviceId}/discard`, {
       method: 'POST',
@@ -218,6 +243,7 @@ describe('P1 Audit Verification: Auth/Cookie/Lockout, Device Discard, RPT-01/06 
         discardedCount: 3,
         approverUserId: managerId,
         approverProof: validProof,
+        nonce: ch2.nonce,
       }),
     });
     expect(okRes.status).toBe(200);

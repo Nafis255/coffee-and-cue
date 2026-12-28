@@ -31,7 +31,7 @@ import {
   type TaxConfig,
 } from '@coffee-and-cue/shared';
 import { ApiError, type ErrorCode } from './errors.js';
-import { verifyActorProof } from './crypto.js';
+import { generateReceiptToken, isValidReceiptToken, verifyActorProof } from './crypto.js';
 import {
   ALLOWED_SETTING_KEYS,
   loadCashierMaxDiscountBps,
@@ -599,10 +599,19 @@ async function applyCommand(
       const shiftId = String(p.shiftId ?? '');
       const type = p.type as 'dine_in' | 'takeaway' | 'table_play';
       const dineInTable = typeof p.dineInTable === 'string' ? p.dineInTable : null;
-      const receiptToken =
-        typeof p.receiptToken === 'string' && p.receiptToken.length > 0
-          ? p.receiptToken
-          : randomUUID().replace(/-/g, '').slice(0, 16);
+      let receiptToken: string;
+      if (p.receiptToken !== undefined && p.receiptToken !== null && p.receiptToken !== '') {
+        if (typeof p.receiptToken !== 'string' || !isValidReceiptToken(p.receiptToken)) {
+          throw new ApiError(
+            'VALIDATION_FAILED',
+            400,
+            'receiptToken harus minimal 24 karakter URL-safe (>= 128-bit)'
+          );
+        }
+        receiptToken = p.receiptToken;
+      } else {
+        receiptToken = generateReceiptToken();
+      }
       const rawItems = Array.isArray(p.items)
         ? (p.items as Array<{ id: string; menuItemId: string; qty: number; unitPrice?: number }>)
         : [];
@@ -954,10 +963,19 @@ async function applyCommand(
       const tableId = String(p.tableId ?? '');
       const orderId = String(p.orderId ?? '');
       const shiftId = String(p.shiftId ?? '');
-      const receiptToken =
-        typeof p.receiptToken === 'string' && p.receiptToken.length > 0
-          ? p.receiptToken
-          : randomUUID().replace(/-/g, '').slice(0, 16);
+      let receiptToken: string;
+      if (p.receiptToken !== undefined && p.receiptToken !== null && p.receiptToken !== '') {
+        if (typeof p.receiptToken !== 'string' || !isValidReceiptToken(p.receiptToken)) {
+          throw new ApiError(
+            'VALIDATION_FAILED',
+            400,
+            'receiptToken harus minimal 24 karakter URL-safe (>= 128-bit)'
+          );
+        }
+        receiptToken = p.receiptToken;
+      } else {
+        receiptToken = generateReceiptToken();
+      }
 
       if (!sessionId || !tableId || !orderId || !shiftId) {
         throw new ApiError('VALIDATION_FAILED', 400, 'sessionId, tableId, orderId, shiftId wajib diisi');

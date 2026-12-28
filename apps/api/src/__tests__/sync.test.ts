@@ -831,8 +831,8 @@ describe('TDD §9.3 Sync Engine — 13 Mandatory Scenarios + Auth & Public Recei
 
   it('Public receipt endpoint returns order details without auth & revoking device blocks sync', async () => {
     const orderId = randomUUID();
-    const receiptToken = 'rcpt_makassar_001';
-    await push(ctx, [
+    const receiptToken = 'rcpt_makassar_001_secure24';
+    const createRes = await push(ctx, [
       makeCmd(ctx, {
         seq: 2,
         type: 'order.create',
@@ -844,6 +844,25 @@ describe('TDD §9.3 Sync Engine — 13 Mandatory Scenarios + Auth & Public Recei
           dineInTable: 'K-04',
           receiptToken,
           items: [{ id: randomUUID(), menuItemId: ctx.menuKopiId, qty: 2 }],
+        },
+      }),
+    ]);
+    const orderTotal = createRes.body.results[0].result.total as number;
+
+    // F-29: Open (unpaid) order must not be exposed via public receipt endpoint
+    const unpaidRes = await ctx.app.request(`/api/v1/public/receipts/${receiptToken}`);
+    expect(unpaidRes.status).toBe(404);
+
+    // Settle order -> public receipt now returns 200 without auth
+    await push(ctx, [
+      makeCmd(ctx, {
+        seq: 3,
+        type: 'order.pay',
+        occurredAt: new Date(2026, 5, 10, 14, 2, 0),
+        payload: {
+          orderId,
+          shiftId: ctx.shift1Id,
+          payments: [{ id: randomUUID(), method: 'qris', amount: orderTotal }],
         },
       }),
     ]);
@@ -880,7 +899,10 @@ describe('TDD §9.3 Sync Engine — 13 Mandatory Scenarios + Auth & Public Recei
 
     const revokeRes = await ctx.app.request(`/api/v1/auth/devices/${device.id}`, {
       method: 'DELETE',
-      headers: { Authorization: `Bearer ${ownerJwt}` },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerJwt}`,
+      },
     });
     expect(revokeRes.status).toBe(200);
 
