@@ -460,7 +460,11 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
     // SEC-NEW-05b: kitchen role cannot operate billiard tables
     const kitchenPinRes = await app.request('/api/v1/auth/pin', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.1' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '10.0.0.1',
+        'X-Device-Token': deviceToken,
+      },
       body: JSON.stringify({ userId: kitchenId, pin: '5566' }),
     });
     expect(kitchenPinRes.status).toBe(200);

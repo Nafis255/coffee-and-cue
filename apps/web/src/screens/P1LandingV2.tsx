@@ -21,7 +21,9 @@ import {
 import { formatRp } from '../lib/api.js';
 import { HeroDrinkOrnaments, type OrnamentTheme } from '../components/HeroDrinkOrnaments.js';
 
-const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 interface P1LandingProps {
   onOpenAdmin: () => void;

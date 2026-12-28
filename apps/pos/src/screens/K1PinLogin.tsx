@@ -13,7 +13,9 @@ interface K1PinLoginProps {
   onLoginSuccess: (user: LocalUser) => void;
 }
 
-const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 const ROLE_LABELS: Record<LocalUser['role'], string> = {
   owner: 'Pemilik',

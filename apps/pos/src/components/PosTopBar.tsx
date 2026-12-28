@@ -41,7 +41,9 @@ interface PosTopBarProps {
 }
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 460, damping: 32 };
-const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 export function PosTopBar({
   activeScreen,

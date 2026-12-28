@@ -177,7 +177,11 @@ export function createApp(options: CreateAppOptions) {
   const getNow = options.now ?? (() => new Date());
   const realtimeBus = options.realtimeBus ?? new RealtimeEventBus();
   const jobQueue = options.jobQueue;
-  const demoMode = options.demoMode ?? process.env.DEMO_MODE !== 'false';
+  const demoMode =
+    options.demoMode ??
+    (process.env.DEMO_MODE !== undefined
+      ? process.env.DEMO_MODE === 'true'
+      : process.env.NODE_ENV !== 'production');
   const appUrl = options.appUrl ?? process.env.APP_URL;
   const allowedOrigins = buildAllowedOrigins(appUrl);
   const ipRateLimitMax = options.ipRateLimitMax ?? 600;
@@ -371,7 +375,10 @@ export function createApp(options: CreateAppOptions) {
     return c.json(formatErrorBody(internalErr, requestId), 500);
   });
 
-  async function requireAdminAuth(c: Context) {
+  async function authenticateSessionToken(
+    c: Context,
+    opts?: { allowPosPinScope?: boolean }
+  ) {
     const authHeader = c.req.header('Authorization');
     const cookieToken = extractNamedCookie(c.req.header('Cookie'), 'cc_session');
     const token = authHeader?.startsWith('Bearer ')
@@ -384,14 +391,25 @@ export function createApp(options: CreateAppOptions) {
     if (!session) {
       throw new ApiError('UNAUTHENTICATED', 401, 'Sesi tidak valid atau kedaluwarsa');
     }
+    if (!opts?.allowPosPinScope && session.scope === 'pos_pin') {
+      throw new ApiError(
+        'FORBIDDEN',
+        403,
+        'Token PIN kasir tidak dapat digunakan untuk akses Panel Pengelola'
+      );
+    }
     const [user] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
     if (!user || !user.active) {
       throw new ApiError('USER_INACTIVE', 403, 'Pengguna tidak aktif');
     }
-    if (session.sv !== undefined && session.sv !== (user.sessionVersion ?? 1)) {
+    if (typeof session.sv !== 'number' || session.sv !== (user.sessionVersion ?? 1)) {
       throw new ApiError('UNAUTHENTICATED', 401, 'Sesi telah dicabut. Silakan masuk kembali.');
     }
     return user;
+  }
+
+  async function requireAdminAuth(c: Context) {
+    return authenticateSessionToken(c, { allowPosPinScope: false });
   }
 
   async function requireDeviceAuth(deviceToken: string | undefined) {
@@ -417,7 +435,7 @@ export function createApp(options: CreateAppOptions) {
     const authHeader = c.req.header('Authorization');
     const sessionCookie = extractNamedCookie(c.req.header('Cookie'), 'cc_session');
     if (authHeader?.startsWith('Bearer ') || sessionCookie) {
-      const user = await requireAdminAuth(c);
+      const user = await authenticateSessionToken(c, { allowPosPinScope: true });
       if (!can(user.role, 'pos:operate')) {
         throw new ApiError('FORBIDDEN', 403, `Peran ${user.role} tidak memiliki izin operasional kasir`);
       }
@@ -676,28 +694,34 @@ export function createApp(options: CreateAppOptions) {
   });
 
   app.post('/api/v1/auth/pin', async (c) => {
+    const device = await requireDeviceAuth(c.req.header('X-Device-Token'));
     const body = pinAuthSchema.parse(await c.req.json());
-    const rawDeviceToken = c.req.header('X-Device-Token');
-    const clientScope = rawDeviceToken ?? 'anonymous';
-    const lockKey = `pin:${body.userId}:${hashToken(clientScope).slice(0, 12)}`;
+    const globalLockKey = `pin:${body.userId}`;
+    const deviceLockKey = `pin:${body.userId}:${device.id}`;
     const nowMs = getNow().getTime();
-    assertNotLocked(lockKey, nowMs);
+    assertNotLocked(globalLockKey, nowMs);
+    assertNotLocked(deviceLockKey, nowMs);
+
+    const recordPinFailure = () => {
+      recordAuthFailure(globalLockKey, nowMs);
+      recordAuthFailure(deviceLockKey, nowMs);
+    };
 
     const [user] = await db.select().from(users).where(eq(users.id, body.userId)).limit(1);
     if (!user) {
-      recordAuthFailure(lockKey, nowMs);
+      recordPinFailure();
       throw new ApiError('UNAUTHENTICATED', 401, 'Pengguna atau PIN tidak valid');
     }
     if (!user.active) {
       throw new ApiError('USER_INACTIVE', 403, 'Akun pengguna tidak aktif');
     }
     if (!user.pinVerifier) {
-      recordAuthFailure(lockKey, nowMs);
+      recordPinFailure();
       throw new ApiError('UNAUTHENTICATED', 401, 'Akun ini belum memiliki PIN kasir');
     }
     const pinCheck = verifySecretScrypt(body.pin, user.pinVerifier, user.pinProofSalt);
     if (!pinCheck.valid) {
-      recordAuthFailure(lockKey, nowMs);
+      recordPinFailure();
       throw new ApiError('UNAUTHENTICATED', 401, 'PIN tidak valid');
     }
     if (pinCheck.needsUpgrade) {
@@ -710,18 +734,10 @@ export function createApp(options: CreateAppOptions) {
         })
         .where(eq(users.id, user.id));
     }
-    clearAuthFailures(lockKey);
+    clearAuthFailures(globalLockKey);
+    clearAuthFailures(deviceLockKey);
 
-    if (rawDeviceToken) {
-      const [dev] = await db
-        .select()
-        .from(devices)
-        .where(eq(devices.tokenHash, hashToken(rawDeviceToken)))
-        .limit(1);
-      if (dev && !dev.revokedAt) {
-        issueDeviceSessionCookie(c, dev.id);
-      }
-    }
+    issueDeviceSessionCookie(c, device.id);
 
     const exp = nowMs + SESSION_TTL_MS;
     const token = signSessionToken(sessionSecret, {
@@ -729,6 +745,7 @@ export function createApp(options: CreateAppOptions) {
       role: user.role,
       exp,
       sv: user.sessionVersion ?? 1,
+      scope: 'pos_pin',
     });
     return c.json({
       token,

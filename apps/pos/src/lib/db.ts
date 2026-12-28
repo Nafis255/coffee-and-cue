@@ -429,7 +429,9 @@ export async function recordPinAttempt(
   };
 }
 
-const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 export async function ensureLocalSeed(): Promise<void> {
   if (IS_DEMO_MODE) {

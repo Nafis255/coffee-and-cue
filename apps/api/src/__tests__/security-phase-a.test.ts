@@ -208,10 +208,10 @@ describe('Batch 3 — Phase A Commercial Security Hardening (SEC-01..SEC-06)', (
   });
 
   it('SEC-04: fails closed on null pinVerifier, hashes with scrypt, disables demo password fallback in prod, and supports change-password', async () => {
-    // Null pinVerifier must reject with 401
+    // Null pinVerifier must reject with 401 (even with valid paired device token)
     const nullPinRes = await ctx.app.request('/api/v1/auth/pin', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Device-Token': ctx.deviceToken },
       body: JSON.stringify({ userId: ctx.noPinUserId, pin: '1234' }),
     });
     expect(nullPinRes.status).toBe(401);

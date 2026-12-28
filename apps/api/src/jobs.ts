@@ -138,7 +138,7 @@ export function createJobQueue(deps: {
   getNow?: () => Date;
 }): JobQueueController {
   const getNow = deps.getNow ?? (() => new Date());
-  const demoMode = deps.demoMode ?? true;
+  const demoMode = deps.demoMode ?? false;
 
   const runDirect = (name: JobName, payload: Record<string, unknown> = {}) =>
     executeJobLogic(

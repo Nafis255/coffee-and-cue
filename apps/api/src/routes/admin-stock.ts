@@ -926,25 +926,37 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
 
     const version = await nextMasterVersion(db);
     const updates: Record<string, unknown> = { version };
+    let bumpSessionVersion = false;
     if (body.name !== undefined) updates.name = body.name;
-    if (body.role !== undefined) updates.role = body.role;
+    if (body.role !== undefined) {
+      updates.role = body.role;
+      if (body.role !== existing.role) {
+        bumpSessionVersion = true;
+      }
+    }
     if (body.email !== undefined) updates.email = body.email;
     if (body.active !== undefined) {
       updates.active = body.active;
       updates.deactivatedAt = body.active ? null : getNow();
       if (!body.active) {
-        updates.sessionVersion = (existing.sessionVersion ?? 1) + 1;
+        bumpSessionVersion = true;
+        updates.pinProofSalt = randomBytes(8).toString('hex');
+        updates.pinProofKey = randomBytes(24).toString('hex');
       }
     }
     if (body.password !== undefined) {
       updates.passwordHash = hashSecretScrypt(body.password);
-      updates.sessionVersion = (existing.sessionVersion ?? 1) + 1;
+      bumpSessionVersion = true;
     }
     if (body.pin !== undefined) {
       const salt = randomBytes(8).toString('hex');
       updates.pinProofSalt = salt;
       updates.pinProofKey = randomBytes(24).toString('hex');
       updates.pinVerifier = hashSecretScrypt(body.pin, salt);
+      bumpSessionVersion = true;
+    }
+    if (bumpSessionVersion) {
+      updates.sessionVersion = (existing.sessionVersion ?? 1) + 1;
     }
 
     const [updated] = await db

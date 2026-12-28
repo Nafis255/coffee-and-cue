@@ -96,10 +96,15 @@ export function verifyActorProof(
   return timingSafeEqual(a, b);
 }
 
-export function signSessionToken(
-  secret: string,
-  payload: { userId: string; role: string; exp: number; sv?: number }
-): string {
+export interface SessionTokenPayload {
+  userId: string;
+  role: string;
+  exp: number;
+  sv?: number;
+  scope?: 'admin' | 'pos_pin';
+}
+
+export function signSessionToken(secret: string, payload: SessionTokenPayload): string {
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = createHmac('sha256', secret).update(data).digest('base64url');
   return `${data}.${sig}`;
@@ -109,7 +114,7 @@ export function verifySessionToken(
   secret: string,
   token: string,
   nowMs = Date.now()
-): { userId: string; role: string; exp: number; sv?: number } | null {
+): SessionTokenPayload | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [data, sig] = parts;
@@ -119,12 +124,9 @@ export function verifySessionToken(
   const b = Buffer.from(sig, 'utf8');
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as {
-      userId: string;
-      role: string;
-      exp: number;
-      sv?: number;
-    };
+    const parsed = JSON.parse(
+      Buffer.from(data, 'base64url').toString('utf8')
+    ) as SessionTokenPayload;
     if (nowMs > parsed.exp) return null;
     return parsed;
   } catch {

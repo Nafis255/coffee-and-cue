@@ -14,9 +14,10 @@ const envSchema = z
       .trim()
       .optional()
       .transform((val) => (val && val.length > 0 ? val : undefined)),
-    DEMO_MODE: z
+    DEMO_MODE: z.enum(['true', 'false']).optional(),
+    ALLOW_PRODUCTION_DEMO: z
       .enum(['true', 'false'])
-      .default('true')
+      .default('false')
       .transform((val) => val === 'true'),
     DEMO_SEED_DAYS: z.coerce.number().int().min(1).max(365).default(14),
     INITIAL_OWNER_EMAIL: z
@@ -52,19 +53,31 @@ const envSchema = z
           message: 'DATABASE_URL wajib diisi di lingkungan production (TDD §10.2)',
         });
       }
-      if (
-        val.SESSION_SECRET === 'dev-coffee-cue-secret' ||
-        val.SESSION_SECRET === 'change-me-in-production' ||
-        val.SESSION_SECRET.length < 16
-      ) {
+      if (val.DEMO_MODE === 'true' && !val.ALLOW_PRODUCTION_DEMO) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['DEMO_MODE'],
+          message:
+            'DEMO_MODE=true dilarang di lingkungan production kecuali ALLOW_PRODUCTION_DEMO=true diset eksplisit',
+        });
+      }
+      const placeholderSecretPattern =
+        /change-?me|dev-coffee-cue|example|placeholder|^default|^secret$/i;
+      if (val.SESSION_SECRET.length < 32 || placeholderSecretPattern.test(val.SESSION_SECRET)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['SESSION_SECRET'],
-          message: 'SESSION_SECRET produksi harus minimal 16 karakter acak yang aman',
+          message:
+            'SESSION_SECRET produksi harus minimal 32 karakter acak yang aman (bukan placeholder)',
         });
       }
     }
-  });
+  })
+  .transform((val) => ({
+    ...val,
+    DEMO_MODE:
+      val.DEMO_MODE !== undefined ? val.DEMO_MODE === 'true' : val.NODE_ENV !== 'production',
+  }));
 
 export type AppEnv = z.infer<typeof envSchema>;
 

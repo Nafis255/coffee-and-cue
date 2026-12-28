@@ -1,4 +1,8 @@
-import { sha256HexBrowser, signActorProofBrowser } from './crypto.js';
+import {
+  hashPinVerifierBrowser,
+  signActorProofBrowser,
+  verifyPinVerifierBrowser,
+} from './crypto.js';
 import {
   getMeta,
   posDb,
@@ -11,6 +15,10 @@ import {
   type LocalUser,
   type OutboxMutation,
 } from './db.js';
+
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 export function formatRp(amount: number): string {
   const neg = amount < 0;
@@ -227,8 +235,10 @@ export type VerifyPinResult =
  */
 export async function verifyStaffPin(
   user: LocalUser,
-  candidatePin: string
+  candidatePin: string,
+  options?: { mode?: 'login' | 'approve' }
 ): Promise<VerifyPinResult> {
+  const mode = options?.mode ?? 'login';
   const simulateOffline = await getMeta<boolean>('simulateOffline', false);
   const isOnline = !simulateOffline && (typeof navigator === 'undefined' || navigator.onLine);
 
@@ -255,21 +265,37 @@ export async function verifyStaffPin(
             pinProofSalt?: string | null;
           };
         };
+        const resolvedRole = data.user.role || user.role;
+        const isPrivilegedRole = resolvedRole === 'owner' || resolvedRole === 'manager';
         const salt = data.user.pinProofSalt ?? user.pinProofSalt ?? null;
         const proofKey = data.user.pinProofKey ?? user.pinProofKey;
-        const verifier = salt ? await sha256HexBrowser(`${salt}:${candidatePin}`) : user.pinVerifier;
-        const updated: LocalUser = {
+        const shouldPersistSecrets = mode === 'login' && !isPrivilegedRole;
+
+        const verifier =
+          shouldPersistSecrets && salt
+            ? await hashPinVerifierBrowser(salt, candidatePin)
+            : undefined;
+
+        const storedUser: LocalUser = {
           ...user,
           name: data.user.name || user.name,
-          role: data.user.role || user.role,
-          pin: user.pin && user.pin === candidatePin ? user.pin : '',
-          pinProofKey: proofKey,
+          role: resolvedRole,
+          pin: IS_DEMO_MODE && user.pin && user.pin === candidatePin ? user.pin : '',
+          pinProofKey: shouldPersistSecrets ? proofKey : '',
           pinProofSalt: salt,
-          ...(verifier ? { pinVerifier: verifier } : {}),
+          pinVerifier: shouldPersistSecrets ? verifier : undefined,
           active: true,
         };
-        await posDb.users.put(updated);
-        return { ok: true, user: updated };
+        await posDb.users.put(storedUser);
+
+        // Return ephemeral in-memory proofKey for the active session or single approval
+        return {
+          ok: true,
+          user: {
+            ...storedUser,
+            pinProofKey: proofKey,
+          },
+        };
       }
 
       if (res.status === 401 || res.status === 403 || res.status === 429) {
@@ -277,7 +303,11 @@ export async function verifyStaffPin(
           error?: { code?: string; message?: string };
         } | null;
         if (res.status === 403 && errBody?.error?.code === 'USER_INACTIVE') {
-          await posDb.users.update(user.id, { active: false });
+          await posDb.users.update(user.id, {
+            active: false,
+            pinProofKey: '',
+            pinVerifier: undefined,
+          });
         }
         return {
           ok: false,
@@ -290,15 +320,28 @@ export async function verifyStaffPin(
     }
   }
 
+  const isPrivilegedOffline = user.role === 'owner' || user.role === 'manager';
+  if (isPrivilegedOffline && !IS_DEMO_MODE) {
+    return {
+      ok: false,
+      message:
+        'Verifikasi PIN manajer atau pemilik memerlukan koneksi online ke server untuk keamanan.',
+    };
+  }
+
   if (user.pinVerifier && user.pinProofSalt) {
-    const candidateHash = await sha256HexBrowser(`${user.pinProofSalt}:${candidatePin}`);
-    if (candidateHash === user.pinVerifier) {
+    const validOffline = await verifyPinVerifierBrowser(
+      user.pinProofSalt,
+      candidatePin,
+      user.pinVerifier
+    );
+    if (validOffline) {
       return { ok: true, user };
     }
     return { ok: false, message: 'PIN tidak sesuai.' };
   }
 
-  if (user.pin) {
+  if (IS_DEMO_MODE && user.pin) {
     if (candidatePin === user.pin) {
       return { ok: true, user };
     }
@@ -477,14 +520,16 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
           const saltChanged = Boolean(
             prev?.pinProofSalt && u.pinProofSalt && prev.pinProofSalt !== u.pinProofSalt
           );
+          const isPrivileged = u.role === 'owner' || u.role === 'manager';
+          const clearCachedSecrets = saltChanged || (isPrivileged && !IS_DEMO_MODE);
           await posDb.users.put({
             id: u.id,
             name: u.name,
             role: u.role,
-            pin: saltChanged ? '' : (prev?.pin ?? ''),
-            pinProofKey: saltChanged ? '' : (prev?.pinProofKey ?? ''),
+            pin: clearCachedSecrets ? '' : (prev?.pin ?? ''),
+            pinProofKey: clearCachedSecrets ? '' : (prev?.pinProofKey ?? ''),
             pinProofSalt: u.pinProofSalt ?? prev?.pinProofSalt ?? null,
-            pinVerifier: saltChanged ? undefined : prev?.pinVerifier,
+            pinVerifier: clearCachedSecrets ? undefined : prev?.pinVerifier,
             version: u.version ?? prev?.version,
             active: u.deactivatedAt ? false : u.active,
           });

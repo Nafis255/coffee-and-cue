@@ -149,12 +149,9 @@ export function App() {
     (async () => {
       await ensureLocalSeed();
       if (!mounted) return;
+      // Clear any legacy persisted activeUserId so page reloads always require PIN authentication
+      await setMeta('activeUserId', null);
       await refreshState();
-      const savedUserId = await getMeta<string | null>('activeUserId', null);
-      if (savedUserId) {
-        const found = await posDb.users.get(savedUserId);
-        if (found && mounted) setActiveUser(found);
-      }
       if (mounted) setReady(true);
     })();
     return () => {
@@ -230,13 +227,19 @@ export function App() {
 
   const handleLogin = async (user: LocalUser) => {
     setActiveUser(user);
-    await setMeta('activeUserId', user.id);
     await refreshState();
   };
 
   const handleLogout = async () => {
+    const previousUser = activeUser;
     setActiveUser(null);
     await setMeta('activeUserId', null);
+    if (previousUser && (previousUser.role === 'owner' || previousUser.role === 'manager')) {
+      await posDb.users.update(previousUser.id, {
+        pinProofKey: '',
+        pinVerifier: undefined,
+      });
+    }
   };
 
   const handleOpenShift = async (openingCash: number) => {

@@ -15,7 +15,9 @@ interface ManagerPinModalProps {
   onCancel: () => void;
 }
 
-const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 export function ManagerPinModal({
   open,
@@ -56,7 +58,7 @@ export function ManagerPinModal({
       setError(`PIN ${selected.name} dikunci sementara (${Math.ceil(lock.remainingSeconds / 60)} menit).`);
       return;
     }
-    const result = await verifyStaffPin(selected, pin);
+    const result = await verifyStaffPin(selected, pin, { mode: 'approve' });
     if (result.ok) {
       await recordPinAttempt(selected.id, true);
       onApprove(result.user);

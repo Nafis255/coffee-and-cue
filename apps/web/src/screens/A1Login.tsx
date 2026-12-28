@@ -7,7 +7,9 @@ interface A1LoginProps {
   onLoginSuccess: (user: AuthUser) => void;
 }
 
-const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE !== 'false';
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 export function A1Login({ onLoginSuccess }: A1LoginProps) {
   const [email, setEmail] = useState(IS_DEMO_MODE ? 'andi@coffeecue.id' : '');
