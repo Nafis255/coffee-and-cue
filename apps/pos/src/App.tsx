@@ -999,12 +999,47 @@ export function App() {
     await setMeta('theme', next);
   };
 
+  const probeCandidateDeviceToken = async (
+    candidate: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const isOnline = !simulateOffline && (typeof navigator === 'undefined' || navigator.onLine);
+    if (!isOnline) {
+      return { ok: true };
+    }
+    try {
+      const res = await fetch('/api/v1/sync/pull?cursor=0', {
+        credentials: 'include',
+        headers: { 'X-Device-Token': candidate },
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        return {
+          ok: false,
+          error: errBody?.error?.message ?? `Kode aktivasi ditolak server (HTTP ${res.status}).`,
+        };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Tidak dapat memverifikasi kode aktivasi ke server.' };
+    }
+  };
+
   const handleSaveDeviceToken = async (token: string) => {
     const clean = token.trim();
-    setDeviceToken(clean);
-    await setMeta('deviceToken', clean);
-    await setMeta('pullCursor', 0);
     if (clean) {
+      // F-19: Verify candidate token BEFORE overwriting the active deviceToken & pullCursor
+      const probe = await probeCandidateDeviceToken(clean);
+      if (!probe.ok) {
+        setLastSyncMessage(
+          `Kode aktivasi baru ditolak (kode lama tetap dipertahankan): ${probe.error ?? 'tidak valid'}`
+        );
+        return;
+      }
+      setDeviceToken(clean);
+      await setMeta('deviceToken', clean);
+      await setMeta('pullCursor', 0);
       const pullRes = await pullMasterData();
       await refreshState();
       setLastSyncMessage(
@@ -1013,6 +1048,9 @@ export function App() {
           : 'Perangkat terhubung dan data staf/menu terbaru telah ditarik.'
       );
     } else {
+      setDeviceToken('');
+      await setMeta('deviceToken', '');
+      await setMeta('pullCursor', 0);
       setLastSyncMessage('Kode aktivasi kasir dikosongkan.');
     }
   };
@@ -1023,6 +1061,11 @@ export function App() {
     const clean = token.trim();
     if (!clean) {
       return { ok: false, error: 'Masukkan Kode Aktivasi Kasir dari Panel Pengelola terlebih dahulu.' };
+    }
+    // F-19: Validate candidate token before overwriting persisted deviceToken/pullCursor
+    const probe = await probeCandidateDeviceToken(clean);
+    if (!probe.ok) {
+      return { ok: false, error: probe.error ?? 'Kode aktivasi kasir tidak valid.' };
     }
     setDeviceToken(clean);
     await setMeta('deviceToken', clean);

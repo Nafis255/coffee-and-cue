@@ -111,6 +111,13 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
       await tokenField.fill(deviceToken);
       await page.getByRole('button', { name: 'Simpan Kode' }).click();
 
+      // F-19: Replacing an already-configured device token requires Manager/Owner PIN authorization
+      const pinModalInput = page.getByPlaceholder(/Masukkan PIN Manajer/i);
+      if (await pinModalInput.isVisible().catch(() => false)) {
+        await pinModalInput.fill('1122');
+        await page.getByRole('button', { name: /Setujui/i }).click();
+      }
+
       await context.setOffline(false);
       await page.getByRole('button', { name: /Sinkronkan Sekarang/i }).click();
 

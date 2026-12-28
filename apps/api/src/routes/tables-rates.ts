@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
 import {
   activityLogs,
+  devices,
   orders,
   playTables,
   ratePlans,
@@ -24,15 +25,20 @@ import { nextMasterVersion, recalculateAndPersistOrder, type AppDb } from '../sy
 import { loadRateConfig } from '../settings-helpers.js';
 import type { RealtimeEventBus } from '../realtime.js';
 
+export type DeviceOrAdminAuth =
+  | { kind: 'user'; user: typeof users.$inferSelect }
+  | { kind: 'device'; device: typeof devices.$inferSelect };
+
 export interface TablesRatesDeps {
   db: AppDb;
   realtimeBus: RealtimeEventBus;
   requireAdminAuth: (c: Context) => Promise<typeof users.$inferSelect>;
-  requireDeviceOrAdminAuth: (c: Context) => Promise<unknown>;
+  requireDeviceOrAdminAuth: (c: Context) => Promise<DeviceOrAdminAuth>;
   getNow: () => Date;
 }
 
 const MAX_SSE_CONNECTIONS = 100;
+const MAX_SSE_PER_PRINCIPAL = 5;
 
 const createTableSchema = z.object({
   code: z.string().trim().min(1).max(24),
@@ -88,9 +94,21 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     return actor;
   }
 
+  const ssePerPrincipal = new Map<string, number>();
+
   // ==================== REALTIME STREAM (SSE) ====================
   app.get('/api/v1/events', async (c) => {
-    await requireDeviceOrAdminAuth(c);
+    const auth = await requireDeviceOrAdminAuth(c);
+    const principalKey =
+      auth.kind === 'user' ? `user:${auth.user.id}` : `device:${auth.device.id}`;
+    const principalCount = ssePerPrincipal.get(principalKey) ?? 0;
+    if (principalCount >= MAX_SSE_PER_PRINCIPAL) {
+      throw new ApiError(
+        'RATE_LIMITED',
+        429,
+        'Batas koneksi realtime per pengguna/perangkat tercapai.'
+      );
+    }
     if (realtimeBus.subscriberCount >= MAX_SSE_CONNECTIONS) {
       throw new ApiError(
         'RATE_LIMITED',
@@ -98,33 +116,53 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
         'Batas koneksi realtime aktif tercapai. Silakan coba lagi sebentar.'
       );
     }
+    ssePerPrincipal.set(principalKey, principalCount + 1);
+
     return streamSSE(c, async (stream) => {
-      await stream.writeSSE({
-        event: 'connected',
-        data: JSON.stringify({ serverTime: getNow().toISOString() }),
-      });
-
-      const unsubscribe = realtimeBus.subscribe((evt) => {
-        void stream.writeSSE({
-          event: evt.type,
-          data: JSON.stringify(evt),
-        });
-      });
-
       let closed = false;
-      stream.onAbort(() => {
+      let cleanedUp = false;
+      let unsubscribe: (() => void) | null = null;
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
         closed = true;
-        unsubscribe();
-      });
+        unsubscribe?.();
+        const cur = ssePerPrincipal.get(principalKey) ?? 1;
+        if (cur <= 1) ssePerPrincipal.delete(principalKey);
+        else ssePerPrincipal.set(principalKey, cur - 1);
+      };
 
-      while (!closed) {
-        await stream.sleep(25_000);
-        if (!closed) {
+      try {
+        await stream.writeSSE({
+          event: 'connected',
+          data: JSON.stringify({ serverTime: getNow().toISOString() }),
+        });
+
+        unsubscribe = realtimeBus.subscribe((evt) => {
+          void stream.writeSSE({
+            event: evt.type,
+            data: JSON.stringify(evt),
+          });
+        });
+
+        stream.onAbort(cleanup);
+
+        while (!closed) {
+          await stream.sleep(25_000);
+          if (closed) break;
+          // F-13: Re-validate session/device revocation, expiry & RBAC on every heartbeat
+          try {
+            await requireDeviceOrAdminAuth(c);
+          } catch {
+            break;
+          }
           await stream.writeSSE({
             event: 'ping',
             data: JSON.stringify({ serverTime: getNow().toISOString() }),
           });
         }
+      } finally {
+        cleanup();
       }
     });
   });
@@ -305,7 +343,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
 
   // ==================== DIRECT LIVE TABLE ACTIONS (POS/ADMIN) ====================
   app.post('/api/v1/tables/:id/start', async (c) => {
-    await requireDeviceOrAdminAuth(c);
+    const auth = await requireDeviceOrAdminAuth(c);
     const tableId = c.req.param('id');
     const [tableRow] = await db.select().from(playTables).where(eq(playTables.id, tableId)).limit(1);
     if (!tableRow || !tableRow.active || tableRow.deletedAt) {
@@ -321,8 +359,15 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       throw new ApiError('TABLE_BUSY', 409, `Meja ${tableRow.code} sedang digunakan`);
     }
 
-    // Require an active open shift (no insecure fallback shift auto-creation)
-    const [openShift] = await db.select().from(shifts).where(isNull(shifts.closedAt)).limit(1);
+    // F-20: Scope shift lookup to caller device when authenticated as a POS device
+    const [openShift] =
+      auth.kind === 'device'
+        ? await db
+            .select()
+            .from(shifts)
+            .where(and(isNull(shifts.closedAt), eq(shifts.deviceId, auth.device.id)))
+            .limit(1)
+        : await db.select().from(shifts).where(isNull(shifts.closedAt)).limit(1);
     if (!openShift) {
       throw new ApiError('SHIFT_NOT_OPEN', 422, 'Belum ada shift kasir yang terbuka');
     }
@@ -331,6 +376,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     const orderId = randomUUID();
     const sessionId = randomUUID();
     const receiptToken = randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
+    const actorUserId = auth.kind === 'user' ? auth.user.id : openShift.userId;
 
     await db.transaction(async (tx) => {
       await tx.insert(orders).values({
@@ -358,6 +404,21 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
         amount: 0,
         rateBreakdown: [],
       });
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actorUserId,
+        action: 'table.start',
+        entity: 'table_session',
+        entityId: sessionId,
+        payload: {
+          tableId,
+          tableCode: tableRow.code,
+          orderId,
+          source: auth.kind,
+        },
+        createdAt: now,
+      });
     });
 
     realtimeBus.publish('table.updated', { tableId, sessionId, orderId, status: 'occupied' });
@@ -370,7 +431,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.post('/api/v1/tables/:id/move', async (c) => {
-    await requireDeviceOrAdminAuth(c);
+    const auth = await requireDeviceOrAdminAuth(c);
     const fromTableId = c.req.param('id');
     const body = moveTableSchema.parse(await c.req.json());
 
@@ -398,45 +459,126 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       throw new ApiError('TABLE_BUSY', 409, `Meja ${toTable.code} sedang digunakan`);
     }
 
+    const [ord] = await db.select().from(orders).where(eq(orders.id, fromSession.orderId)).limit(1);
+    const [ordShift] = ord
+      ? await db.select().from(shifts).where(eq(shifts.id, ord.shiftId)).limit(1)
+      : [undefined];
+    const actorUserId = auth.kind === 'user' ? auth.user.id : ordShift?.userId ?? null;
+
     const now = getNow();
-    const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
-    const rateConfig = await loadRateConfig(db);
-
-    const endAt = now.getTime() > fromSession.startedAt.getTime() ? now : fromSession.startedAt;
-    let chargeAmount = 0;
-    let rateRows: unknown[] = [];
-    try {
-      const charge = calculateSessionCharge({
-        tableType: fromTable.type,
-        startedAt: fromSession.startedAt,
-        endedAt: endAt,
-        ratePlans: toSharedRatePlans(dbPlans),
-        ...rateConfig,
-      });
-      chargeAmount = charge.totalAmount;
-      rateRows = charge.rows;
-    } catch {
-      chargeAmount = 0;
-      rateRows = [];
-    }
-
     const toSessionId = randomUUID();
-    await db.transaction(async (tx) => {
-      await tx
-        .update(tableSessions)
-        .set({ endedAt: now, amount: chargeAmount, rateBreakdown: rateRows })
-        .where(eq(tableSessions.id, fromSession.id));
+    let chargeAmount = 0;
 
-      await tx.insert(tableSessions).values({
-        id: toSessionId,
-        tableId: toTable.id,
-        orderId: fromSession.orderId,
-        taxCategory: toTable.taxCategory,
-        startedAt: now,
-        amount: 0,
-        rateBreakdown: [],
+    if (fromSession.plannedMinutes && fromSession.plannedMinutes > 0) {
+      // F-18: Disallow free cross-tier Regular->VIP prepaid move unless manager/owner
+      if (
+        fromTable.type !== toTable.type &&
+        !(auth.kind === 'user' && can(auth.user.role, 'pos:discount_over_limit'))
+      ) {
+        throw new ApiError(
+          'FORBIDDEN',
+          403,
+          'Pindah meja paket lintas tipe (Regular/VIP) memerlukan otorisasi manajer/owner'
+        );
+      }
+      const elapsedMin = Math.max(
+        0,
+        Math.floor((now.getTime() - fromSession.startedAt.getTime()) / 60_000)
+      );
+      const remainingMin = Math.max(1, fromSession.plannedMinutes - elapsedMin);
+      chargeAmount = fromSession.amount;
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(tableSessions)
+          .set({ endedAt: now })
+          .where(eq(tableSessions.id, fromSession.id));
+
+        await tx.insert(tableSessions).values({
+          id: toSessionId,
+          tableId: toTable.id,
+          orderId: fromSession.orderId,
+          taxCategory: toTable.taxCategory,
+          startedAt: now,
+          plannedMinutes: remainingMin,
+          amount: 0,
+          rateBreakdown: [{ note: 'transferred_prepaid', fromSessionId: fromSession.id }],
+        });
+
+        if (actorUserId) {
+          await tx.insert(activityLogs).values({
+            id: randomUUID(),
+            userId: actorUserId,
+            action: 'table.move',
+            entity: 'table_session',
+            entityId: toSessionId,
+            payload: { fromTableId, toTableId: toTable.id, fromSessionId: fromSession.id, prepaid: true },
+            createdAt: now,
+          });
+        }
       });
-    });
+    } else {
+      const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
+      const rateConfig = await loadRateConfig(db);
+      const endAt = now.getTime() > fromSession.startedAt.getTime() ? now : fromSession.startedAt;
+      let rateRows: unknown[] = [];
+      try {
+        const charge = calculateSessionCharge({
+          tableType: fromTable.type,
+          startedAt: fromSession.startedAt,
+          endedAt: endAt,
+          ratePlans: toSharedRatePlans(dbPlans),
+          ...rateConfig,
+        });
+        chargeAmount = charge.totalAmount;
+        rateRows = charge.rows;
+      } catch (err) {
+        // F-18: Propagate rate calculation errors instead of silently zeroing accumulated charges
+        throw new ApiError(
+          'NO_RATE_FOR_TIME',
+          422,
+          err instanceof Error ? err.message : 'Tarif tidak ditemukan untuk perpindahan meja'
+        );
+      }
+
+      await db.transaction(async (tx) => {
+        await tx
+          .update(tableSessions)
+          .set({ endedAt: now, amount: chargeAmount, rateBreakdown: rateRows })
+          .where(eq(tableSessions.id, fromSession.id));
+
+        await tx.insert(tableSessions).values({
+          id: toSessionId,
+          tableId: toTable.id,
+          orderId: fromSession.orderId,
+          taxCategory: toTable.taxCategory,
+          startedAt: now,
+          amount: 0,
+          rateBreakdown: [],
+        });
+
+        if (ord && ord.status === 'open') {
+          await recalculateAndPersistOrder(tx, fromSession.orderId);
+        }
+
+        if (actorUserId) {
+          await tx.insert(activityLogs).values({
+            id: randomUUID(),
+            userId: actorUserId,
+            action: 'table.move',
+            entity: 'table_session',
+            entityId: toSessionId,
+            payload: {
+              fromTableId,
+              toTableId: toTable.id,
+              fromSessionId: fromSession.id,
+              previousAmount: chargeAmount,
+            },
+            createdAt: now,
+          });
+        }
+      });
+    }
 
     realtimeBus.publish('table.updated', { tableId: fromTableId, status: 'available' });
     realtimeBus.publish('table.updated', {
@@ -455,7 +597,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
   });
 
   app.post('/api/v1/tables/:id/end', async (c) => {
-    await requireDeviceOrAdminAuth(c);
+    const auth = await requireDeviceOrAdminAuth(c);
     const tableId = c.req.param('id');
     const [session] = await db
       .select()
@@ -469,12 +611,33 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     const [tableRow] = await db.select().from(playTables).where(eq(playTables.id, tableId)).limit(1);
     if (!tableRow) throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
 
+    const [ord] = await db.select().from(orders).where(eq(orders.id, session.orderId)).limit(1);
+    const [ordShift] = ord
+      ? await db.select().from(shifts).where(eq(shifts.id, ord.shiftId)).limit(1)
+      : [undefined];
+    const actorUserId = auth.kind === 'user' ? auth.user.id : ordShift?.userId ?? null;
+
     const now = getNow();
     let finalAmount: number;
     let finalBilledMinutes: number;
     let finalRows: unknown[];
 
-    if (session.plannedMinutes && session.plannedMinutes > 0 && session.amount > 0) {
+    const isTransferredPrepaid =
+      session.plannedMinutes !== null &&
+      session.plannedMinutes > 0 &&
+      Array.isArray(session.rateBreakdown) &&
+      session.rateBreakdown.some(
+        (row) =>
+          typeof row === 'object' &&
+          row !== null &&
+          (row as { note?: string }).note === 'transferred_prepaid'
+      );
+
+    if (isTransferredPrepaid) {
+      finalAmount = 0;
+      finalBilledMinutes = session.plannedMinutes ?? 0;
+      finalRows = Array.isArray(session.rateBreakdown) ? session.rateBreakdown : [];
+    } else if (session.plannedMinutes && session.plannedMinutes > 0 && session.amount > 0) {
       // Option A: package duration fee locked at start/extend
       finalAmount = session.amount;
       finalBilledMinutes = session.plannedMinutes;
@@ -505,15 +668,34 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       finalRows = charge.rows;
     }
 
-    await db
-      .update(tableSessions)
-      .set({ endedAt: now, amount: finalAmount, rateBreakdown: finalRows })
-      .where(eq(tableSessions.id, session.id));
+    let orderTotal = ord?.total ?? finalAmount;
+    await db.transaction(async (tx) => {
+      await tx
+        .update(tableSessions)
+        .set({ endedAt: now, amount: finalAmount, rateBreakdown: finalRows })
+        .where(eq(tableSessions.id, session.id));
 
-    const totals = await recalculateAndPersistOrder(db, session.orderId);
+      // F-18: Never mutate totals of already-paid or voided orders
+      if (ord && ord.status === 'open') {
+        const totals = await recalculateAndPersistOrder(tx, session.orderId);
+        orderTotal = totals.total;
+      }
+
+      if (actorUserId) {
+        await tx.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actorUserId,
+          action: 'table.end',
+          entity: 'table_session',
+          entityId: session.id,
+          payload: { tableId, orderId: session.orderId, amount: finalAmount },
+          createdAt: now,
+        });
+      }
+    });
 
     realtimeBus.publish('table.updated', { tableId, sessionId: session.id, status: 'available' });
-    realtimeBus.publish('order.updated', { orderId: session.orderId, total: totals.total });
+    realtimeBus.publish('order.updated', { orderId: session.orderId, total: orderTotal });
 
     return c.json({
       sessionId: session.id,
@@ -521,7 +703,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       amount: finalAmount,
       billedMinutes: finalBilledMinutes,
       rows: finalRows,
-      orderTotal: totals.total,
+      orderTotal,
     });
   });
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Delete, KeyRound, Link2, Lock, ShieldCheck } from 'lucide-react';
+import { ManagerPinModal } from '../components/ManagerPinModal.js';
 import { posAsset } from '../lib/assets.js';
 import { checkPinLockout, recordPinAttempt, type LocalUser } from '../lib/db.js';
 import { verifyStaffPin } from '../lib/sync.js';
@@ -38,6 +39,7 @@ export function K1PinLogin({
   const [verifying, setVerifying] = useState(false);
   const [lockRemainingSec, setLockRemainingSec] = useState<number>(0);
   const [showPairing, setShowPairing] = useState(false);
+  const [showPairManagerModal, setShowPairManagerModal] = useState(false);
   const [pairTokenInput, setPairTokenInput] = useState(deviceToken);
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairFeedback, setPairFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -335,7 +337,11 @@ export function K1PinLogin({
                 type="button"
                 onClick={() => {
                   setPairFeedback(null);
-                  setShowPairing(true);
+                  if (deviceToken && activeUsers.some((u) => u.role === 'owner' || u.role === 'manager')) {
+                    setShowPairManagerModal(true);
+                  } else {
+                    setShowPairing(true);
+                  }
                 }}
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D9A66C] hover:underline cursor-pointer"
               >
@@ -446,6 +452,20 @@ export function K1PinLogin({
           )}
         </div>
       </div>
+
+      <ManagerPinModal
+        open={showPairManagerModal}
+        title="Otorisasi Ganti Perangkat Kasir"
+        description="Perangkat ini sudah terhubung dengan server. Masukkan PIN Manajer atau Pemilik untuk mengganti Kode Aktivasi Kasir."
+        requiredPermission="admin:devices"
+        users={users}
+        theme={theme}
+        onApprove={() => {
+          setShowPairManagerModal(false);
+          setShowPairing(true);
+        }}
+        onCancel={() => setShowPairManagerModal(false)}
+      />
     </div>
   );
 }

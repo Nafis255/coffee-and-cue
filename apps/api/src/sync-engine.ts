@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, gt, isNull, lte, desc } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, lte, ne } from 'drizzle-orm';
 import type { PgDatabase } from 'drizzle-orm/pg-core';
 import {
   activityLogs,
@@ -794,7 +794,12 @@ async function applyCommand(
       if (shiftRow.deviceId !== deviceId) {
         throw new ApiError('FORBIDDEN', 403, 'Pembayaran tidak boleh dicatat ke shift perangkat lain');
       }
-      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      const [order] = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .for('update')
+        .limit(1);
       if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
       if (order.status !== 'open') {
         throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
@@ -823,6 +828,20 @@ async function applyCommand(
         });
       }
 
+      // F-17: Conditional atomic state transition prevents cross-device double payment
+      const [paidOrder] = await db
+        .update(orders)
+        .set({
+          status: 'paid',
+          paidAt: effectiveAt,
+          version: order.version + 1,
+        })
+        .where(and(eq(orders.id, orderId), eq(orders.status, 'open')))
+        .returning({ id: orders.id });
+      if (!paidOrder) {
+        throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah dibayar atau ditutup perangkat lain');
+      }
+
       for (const pm of rawPayments) {
         await db.insert(payments).values({
           id: pm.id,
@@ -836,15 +855,6 @@ async function applyCommand(
         });
       }
 
-      await db
-        .update(orders)
-        .set({
-          status: 'paid',
-          paidAt: effectiveAt,
-          version: order.version + 1,
-        })
-        .where(eq(orders.id, orderId));
-
       await recordStockMovementsForOrder(db, orderId, actor.id, 'sale', effectiveAt);
 
       return { orderId, status: 'paid', total: order.total, paidAt: effectiveAt.toISOString() };
@@ -856,7 +866,12 @@ async function applyCommand(
       if (!reason) {
         throw new ApiError('REASON_REQUIRED', 400, 'Alasan void pesanan wajib diisi');
       }
-      const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+      const [order] = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .for('update')
+        .limit(1);
       if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
       if (order.status === 'void') {
         throw new ApiError('INVALID_TRANSITION', 422, 'Pesanan sudah dibatalkan');
@@ -890,7 +905,8 @@ async function applyCommand(
       }
 
       const wasPaid = order.status === 'paid';
-      await db
+      // F-17: Conditional atomic state transition prevents double void_return stock inflation
+      const [voidedOrder] = await db
         .update(orders)
         .set({
           status: 'void',
@@ -899,7 +915,11 @@ async function applyCommand(
           voidedBy: actor.id,
           version: order.version + 1,
         })
-        .where(eq(orders.id, orderId));
+        .where(and(eq(orders.id, orderId), ne(orders.status, 'void')))
+        .returning({ id: orders.id });
+      if (!voidedOrder) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Pesanan sudah dibatalkan');
+      }
 
       // F-21: Close any running billiard sessions attached to the voided order
       for (const ses of attachedSessions) {
@@ -987,8 +1007,15 @@ async function applyCommand(
         rawPlanned !== undefined && rawPlanned !== null
           ? Math.round(Number(rawPlanned))
           : null;
-      if (plannedMinutes !== null && (!Number.isInteger(plannedMinutes) || plannedMinutes <= 0)) {
-        throw new ApiError('VALIDATION_FAILED', 400, 'plannedMinutes harus bilangan bulat > 0');
+      if (
+        plannedMinutes !== null &&
+        (!Number.isInteger(plannedMinutes) || plannedMinutes <= 0 || plannedMinutes > 1440)
+      ) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'plannedMinutes harus bilangan bulat antara 1 hingga 1440 menit'
+        );
       }
 
       let initialAmount = 0;
@@ -1057,8 +1084,12 @@ async function applyCommand(
     case 'table.extend': {
       const sessionId = String(p.sessionId ?? '');
       const addMinutes = Math.round(Number(p.addMinutes ?? 0));
-      if (!sessionId || !Number.isInteger(addMinutes) || addMinutes <= 0) {
-        throw new ApiError('VALIDATION_FAILED', 400, 'sessionId dan addMinutes (> 0) wajib diisi');
+      if (!sessionId || !Number.isInteger(addMinutes) || addMinutes <= 0 || addMinutes > 1440) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'sessionId dan addMinutes (1 hingga 1440 menit) wajib diisi'
+        );
       }
       const [session] = await db
         .select()
@@ -1085,6 +1116,13 @@ async function applyCommand(
       if (!tableRow) throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
 
       const newPlannedMinutes = (session.plannedMinutes ?? 60) + addMinutes;
+      if (newPlannedMinutes > 1440) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'Total durasi paket sesi tidak boleh melebihi 1440 menit (24 jam)'
+        );
+      }
       const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
       const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
         id: rp.id,
@@ -1149,9 +1187,21 @@ async function applyCommand(
 
       // Opsi A (Fixed Package / Countdown): lock session amount to plannedMinutes (no overtime charge)
       if (session.plannedMinutes && session.plannedMinutes > 0) {
+        const isTransferredPrepaid =
+          Array.isArray(session.rateBreakdown) &&
+          session.rateBreakdown.some(
+            (row) =>
+              typeof row === 'object' &&
+              row !== null &&
+              (row as { note?: string }).note === 'transferred_prepaid'
+          );
         let lockedAmount = session.amount;
         let lockedBreakdown = session.rateBreakdown;
-        if (lockedAmount === 0 && (!Array.isArray(lockedBreakdown) || lockedBreakdown.length === 0)) {
+        if (
+          !isTransferredPrepaid &&
+          lockedAmount === 0 &&
+          (!Array.isArray(lockedBreakdown) || lockedBreakdown.length === 0)
+        ) {
           const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
           const sharedPlans: RatePlan[] = dbPlans.map((rp) => ({
             id: rp.id,
@@ -1299,6 +1349,17 @@ async function applyCommand(
       if (!fromTable) throw new ApiError('NOT_FOUND', 404, 'Meja asal tidak ditemukan');
 
       if (fromSession.plannedMinutes && fromSession.plannedMinutes > 0) {
+        // F-18: Disallow free cross-tier Regular<->VIP prepaid upgrade without manager approval
+        if (fromTable.type !== toTable.type && !can(actor.role, 'pos:discount_over_limit')) {
+          await verifySyncApprover(
+            db,
+            cmd,
+            'pos:discount_over_limit',
+            effectiveAt,
+            serverNow,
+            'Pindah meja paket lintas tipe (Regular/VIP) memerlukan persetujuan manajer/owner'
+          );
+        }
         const elapsedMin = Math.max(
           0,
           Math.floor((effectiveAt.getTime() - fromSession.startedAt.getTime()) / 60_000)
@@ -1318,7 +1379,7 @@ async function applyCommand(
           startedAt: effectiveAt,
           plannedMinutes: remainingMin,
           amount: 0,
-          rateBreakdown: [],
+          rateBreakdown: [{ note: 'transferred_prepaid', fromSessionId }],
         });
 
         const [ord] = await db

@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -309,6 +310,40 @@ export function createApp(options: CreateAppOptions) {
     })
   );
 
+  app.use(
+    '/api/v1/auth/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: (c) => {
+        const requestId = c.req.header('X-Request-Id') ?? randomUUID();
+        return c.json(
+          formatErrorBody(
+            new ApiError('VALIDATION_FAILED', 413, 'Ukuran payload autentikasi melebihi batas (16 KB)'),
+            requestId
+          ),
+          413
+        );
+      },
+    })
+  );
+
+  app.use(
+    '/api/v1/*',
+    bodyLimit({
+      maxSize: 512 * 1024,
+      onError: (c) => {
+        const requestId = c.req.header('X-Request-Id') ?? randomUUID();
+        return c.json(
+          formatErrorBody(
+            new ApiError('VALIDATION_FAILED', 413, 'Ukuran payload melebihi batas maksimum (512 KB)'),
+            requestId
+          ),
+          413
+        );
+      },
+    })
+  );
+
   app.use('*', async (c, next) => {
     const method = c.req.method.toUpperCase();
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
@@ -362,7 +397,11 @@ export function createApp(options: CreateAppOptions) {
     }
     if (err instanceof z.ZodError) {
       const apiErr = new ApiError('VALIDATION_FAILED', 400, 'Payload permintaan tidak valid', {
-        issues: err.issues,
+        issues: err.issues.slice(0, 15).map((issue) => ({
+          path: issue.path,
+          message: issue.message,
+        })),
+        truncated: err.issues.length > 15,
       });
       return c.json(formatErrorBody(apiErr, requestId), 400);
     }
@@ -882,7 +921,15 @@ export function createApp(options: CreateAppOptions) {
       throw new ApiError('VALIDATION_FAILED', 400, 'Format X-Device-Time tidak valid');
     }
 
-    const parsed = syncPushBodySchema.parse(await c.req.json());
+    const rawSyncBody = (await c.req.json()) as { commands?: unknown };
+    if (Array.isArray(rawSyncBody?.commands) && rawSyncBody.commands.length > 100) {
+      throw new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        'Maksimal 100 perintah per batch sinkronisasi'
+      );
+    }
+    const parsed = syncPushBodySchema.parse(rawSyncBody);
     const out = await handleSyncPush(db, {
       device,
       deviceTime,

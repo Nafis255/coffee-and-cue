@@ -85,6 +85,7 @@ export function K9SyncStatus({
   const [showManagerSettings, setShowManagerSettings] = useState(!deviceToken);
   const [syncing, setSyncing] = useState(false);
   const [showDiscardModal, setShowDiscardModal] = useState(false);
+  const [showSaveTokenModal, setShowSaveTokenModal] = useState(false);
   const [confirmClearRejected, setConfirmClearRejected] = useState(false);
 
   const pending = outbox.filter((m) => m.status === 'pending');
@@ -238,7 +239,13 @@ export function K9SyncStatus({
               />
               <button
                 type="button"
-                onClick={() => onSaveDeviceToken(tokenInput.trim())}
+                onClick={() => {
+                  if (deviceToken) {
+                    setShowSaveTokenModal(true);
+                  } else {
+                    onSaveDeviceToken(tokenInput.trim());
+                  }
+                }}
                 className={`rounded-full px-4 py-2 text-xs font-semibold cursor-pointer ${
                   isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
                 }`}
@@ -262,6 +269,20 @@ export function K9SyncStatus({
           </div>
         )}
       </div>
+
+      <ManagerPinModal
+        open={showSaveTokenModal}
+        title="Otorisasi Ubah Kode Aktivasi Kasir"
+        description="Mengganti atau mengosongkan Kode Aktivasi Kasir pada perangkat yang sudah terhubung memerlukan PIN Manajer atau Pemilik."
+        requiredPermission="admin:devices"
+        users={users}
+        theme={theme}
+        onApprove={() => {
+          setShowSaveTokenModal(false);
+          onSaveDeviceToken(tokenInput.trim());
+        }}
+        onCancel={() => setShowSaveTokenModal(false)}
+      />
 
       <ManagerPinModal
         open={showDiscardModal}

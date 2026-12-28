@@ -15,6 +15,9 @@
 
   # Backend API & SSE Realtime Stream
   handle /api/* {
+    request_body {
+      max_size 1MB
+    }
     reverse_proxy api:3001 {
       flush_interval -1
       header_up X-Real-IP {remote_host}

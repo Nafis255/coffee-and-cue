@@ -74,12 +74,14 @@ const updateMenuSchema = createMenuSchema.partial().extend({
 });
 
 const recipePutSchema = z.object({
-  lines: z.array(
-    z.object({
-      ingredientId: z.string().uuid(),
-      qty: z.number().positive(),
-    })
-  ),
+  lines: z
+    .array(
+      z.object({
+        ingredientId: z.string().uuid(),
+        qty: z.number().positive(),
+      })
+    )
+    .max(200),
 });
 
 const createIngredientSchema = z.object({
@@ -122,7 +124,8 @@ const stockOpnameBatchSchema = z.object({
         physicalQty: z.number().min(0),
       })
     )
-    .min(1),
+    .min(1)
+    .max(500),
   note: z.string().trim().max(240).optional(),
 });
 
@@ -400,7 +403,11 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   app.put('/api/v1/menu-items/:id/recipe', async (c) => {
     const actor = await requirePermission(c, 'admin:menu_recipe');
     const id = c.req.param('id');
-    const body = recipePutSchema.parse(await c.req.json());
+    const rawRecipe = (await c.req.json()) as { lines?: unknown };
+    if (Array.isArray(rawRecipe?.lines) && rawRecipe.lines.length > 200) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Maksimal 200 baris bahan per resep');
+    }
+    const body = recipePutSchema.parse(rawRecipe);
 
     const [menu] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
     if (!menu || menu.deletedAt) {
@@ -745,7 +752,11 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
 
   app.post('/api/v1/stock/opname', async (c) => {
     const actor = await requirePermission(c, 'admin:stock');
-    const body = stockOpnameSchema.parse(await c.req.json());
+    const rawOpname = (await c.req.json()) as { counts?: unknown };
+    if (Array.isArray(rawOpname?.counts) && rawOpname.counts.length > 500) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Maksimal 500 bahan per batch stok opname');
+    }
+    const body = stockOpnameSchema.parse(rawOpname);
     const entries = (
       'counts' in body
         ? body.counts.map((item) => ({ ingredientId: item.ingredientId, countedQty: item.physicalQty }))
@@ -894,99 +905,121 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     const id = c.req.param('id');
     const body = updateUserSchema.parse(await c.req.json());
 
-    const [existing] = await db.select().from(users).where(eq(users.id, id)).limit(1);
-    if (!existing) {
-      throw new ApiError('NOT_FOUND', 404, 'Pengguna tidak ditemukan');
-    }
-    if (body.version !== undefined && body.version !== existing.version) {
-      throw new ApiError('VERSION_CONFLICT', 409, 'Data pengguna telah diubah sesi lain.');
-    }
-
-    if (body.active === false && existing.id === actor.id) {
-      throw new ApiError('INVALID_TRANSITION', 422, 'Tidak dapat menonaktifkan akun Anda sendiri');
-    }
-    const losesOwnerPrivilege =
-      existing.role === 'owner' &&
-      existing.active &&
-      (body.active === false || (body.role !== undefined && body.role !== 'owner'));
-    if (losesOwnerPrivilege) {
-      const activeOwners = await db
-        .select({ id: users.id })
+    const updated = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
         .from(users)
-        .where(and(eq(users.role, 'owner'), eq(users.active, true)));
-      const otherActiveOwners = activeOwners.filter((o) => o.id !== existing.id);
-      if (otherActiveOwners.length === 0) {
+        .where(eq(users.id, id))
+        .for('update')
+        .limit(1);
+      if (!existing) {
+        throw new ApiError('NOT_FOUND', 404, 'Pengguna tidak ditemukan');
+      }
+      if (body.version !== undefined && body.version !== existing.version) {
+        throw new ApiError('VERSION_CONFLICT', 409, 'Data pengguna telah diubah sesi lain.');
+      }
+
+      if (body.active === false && existing.id === actor.id) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Tidak dapat menonaktifkan akun Anda sendiri');
+      }
+      if (
+        existing.id === actor.id &&
+        existing.role === 'owner' &&
+        body.role !== undefined &&
+        body.role !== 'owner'
+      ) {
         throw new ApiError(
           'INVALID_TRANSITION',
           422,
-          'Tidak dapat menonaktifkan atau menurunkan peran pemilik (owner) aktif terakhir'
+          'Tidak dapat menurunkan peran pemilik (owner) akun Anda sendiri'
         );
       }
-    }
+      const losesOwnerPrivilege =
+        existing.role === 'owner' &&
+        existing.active &&
+        (body.active === false || (body.role !== undefined && body.role !== 'owner'));
+      if (losesOwnerPrivilege) {
+        const activeOwners = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(and(eq(users.role, 'owner'), eq(users.active, true)))
+          .for('update');
+        const otherActiveOwners = activeOwners.filter((o) => o.id !== existing.id);
+        if (otherActiveOwners.length === 0) {
+          throw new ApiError(
+            'INVALID_TRANSITION',
+            422,
+            'Tidak dapat menonaktifkan atau menurunkan peran pemilik (owner) aktif terakhir'
+          );
+        }
+      }
 
-    const version = await nextMasterVersion(db);
-    const updates: Record<string, unknown> = { version };
-    let bumpSessionVersion = false;
-    if (body.name !== undefined) updates.name = body.name;
-    if (body.role !== undefined) {
-      updates.role = body.role;
-      if (body.role !== existing.role) {
+      const version = await nextMasterVersion(tx);
+      const updates: Record<string, unknown> = { version };
+      let bumpSessionVersion = false;
+      if (body.name !== undefined) updates.name = body.name;
+      if (body.role !== undefined) {
+        updates.role = body.role;
+        if (body.role !== existing.role) {
+          bumpSessionVersion = true;
+        }
+      }
+      if (body.email !== undefined) updates.email = body.email;
+      if (body.active !== undefined) {
+        updates.active = body.active;
+        updates.deactivatedAt = body.active ? null : getNow();
+        if (!body.active) {
+          bumpSessionVersion = true;
+          updates.pinProofSalt = randomBytes(8).toString('hex');
+          updates.pinProofKey = randomBytes(24).toString('hex');
+        }
+      }
+      if (body.password !== undefined) {
+        updates.passwordHash = hashSecretScrypt(body.password);
         bumpSessionVersion = true;
       }
-    }
-    if (body.email !== undefined) updates.email = body.email;
-    if (body.active !== undefined) {
-      updates.active = body.active;
-      updates.deactivatedAt = body.active ? null : getNow();
-      if (!body.active) {
-        bumpSessionVersion = true;
-        updates.pinProofSalt = randomBytes(8).toString('hex');
+      if (body.pin !== undefined) {
+        const salt = randomBytes(8).toString('hex');
+        updates.pinProofSalt = salt;
         updates.pinProofKey = randomBytes(24).toString('hex');
+        updates.pinVerifier = hashSecretScrypt(body.pin, salt);
+        bumpSessionVersion = true;
       }
-    }
-    if (body.password !== undefined) {
-      updates.passwordHash = hashSecretScrypt(body.password);
-      bumpSessionVersion = true;
-    }
-    if (body.pin !== undefined) {
-      const salt = randomBytes(8).toString('hex');
-      updates.pinProofSalt = salt;
-      updates.pinProofKey = randomBytes(24).toString('hex');
-      updates.pinVerifier = hashSecretScrypt(body.pin, salt);
-      bumpSessionVersion = true;
-    }
-    if (bumpSessionVersion) {
-      updates.sessionVersion = (existing.sessionVersion ?? 1) + 1;
-    }
+      if (bumpSessionVersion) {
+        updates.sessionVersion = (existing.sessionVersion ?? 1) + 1;
+      }
 
-    const [updated] = await db
-      .update(users)
-      .set(updates)
-      .where(eq(users.id, id))
-      .returning({
-        id: users.id,
-        name: users.name,
-        role: users.role,
-        email: users.email,
-        active: users.active,
-        deactivatedAt: users.deactivatedAt,
-        version: users.version,
+      const [row] = await tx
+        .update(users)
+        .set(updates)
+        .where(eq(users.id, id))
+        .returning({
+          id: users.id,
+          name: users.name,
+          role: users.role,
+          email: users.email,
+          active: users.active,
+          deactivatedAt: users.deactivatedAt,
+          version: users.version,
+        });
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'user.update',
+        entity: 'user',
+        entityId: id,
+        payload: {
+          name: row?.name ?? existing.name,
+          ...(body.role !== undefined ? { role: body.role } : {}),
+          ...(body.active !== undefined ? { active: body.active } : {}),
+          ...(body.pin !== undefined ? { pinReset: true } : {}),
+          ...(body.password !== undefined ? { passwordReset: true } : {}),
+        },
+        createdAt: getNow(),
       });
 
-    await db.insert(activityLogs).values({
-      id: randomUUID(),
-      userId: actor.id,
-      action: 'user.update',
-      entity: 'user',
-      entityId: id,
-      payload: {
-        name: updated?.name ?? existing.name,
-        ...(body.role !== undefined ? { role: body.role } : {}),
-        ...(body.active !== undefined ? { active: body.active } : {}),
-        ...(body.pin !== undefined ? { pinReset: true } : {}),
-        ...(body.password !== undefined ? { passwordReset: true } : {}),
-      },
-      createdAt: getNow(),
+      return row;
     });
     emitMasterChanged('user', id);
 

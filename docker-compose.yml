@@ -72,7 +72,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-coffeecue}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./backups:/backups
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-coffeecue}"]
       interval: 10s

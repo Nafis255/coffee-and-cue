@@ -162,6 +162,11 @@ export function calculateSessionCharge(input: SessionChargeInput): SessionCharge
   const dayType: 'weekday' | 'weekend' = isWeekend ? 'weekend' : 'weekday';
 
   const actualMinutes = diffMs === 0 ? 0 : Math.ceil(diffMs / 60_000);
+  if (actualMinutes > 24 * 60) {
+    throw new RangeError(
+      `SESSION_DURATION_EXCEEDS_MAX: session duration ${actualMinutes}m exceeds 1440m safety cap`
+    );
+  }
   if (actualMinutes === 0) {
     return {
       actualMinutes: 0,

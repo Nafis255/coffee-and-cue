@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm';
 import {
   activityLogs,
   devices,
@@ -1240,28 +1240,74 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
     }
     const reason = parsed.data.reason;
 
-    const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
-    if (!order) {
-      throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
-    }
-    if (order.status === 'void') {
-      throw new ApiError('INVALID_TRANSITION', 422, 'Pesanan sudah dibatalkan');
-    }
-
     const now = getNow();
-    const wasPaid = order.status === 'paid';
+    const { wasPaid, closedSessions } = await db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .for('update')
+        .limit(1);
+      if (!order) {
+        throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
+      }
+      if (order.status === 'void') {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Pesanan sudah dibatalkan');
+      }
 
-    // Close any still-running table session attached to this order so the table is released
-    const openSessions = await db
-      .select()
-      .from(tableSessions)
-      .where(and(eq(tableSessions.orderId, orderId), isNull(tableSessions.endedAt)));
+      const [updatedOrder] = await tx
+        .update(orders)
+        .set({
+          status: 'void',
+          voidReason: reason,
+          voidedAt: now,
+          voidedBy: actor.id,
+          version: order.version + 1,
+        })
+        .where(and(eq(orders.id, orderId), ne(orders.status, 'void')))
+        .returning({ id: orders.id });
 
-    for (const sess of openSessions) {
-      await db
-        .update(tableSessions)
-        .set({ endedAt: now, amount: 0 })
-        .where(eq(tableSessions.id, sess.id));
+      if (!updatedOrder) {
+        throw new ApiError('INVALID_TRANSITION', 422, 'Pesanan sudah dibatalkan');
+      }
+
+      const paidFlag = order.status === 'paid';
+      const openSessions = await tx
+        .select()
+        .from(tableSessions)
+        .where(and(eq(tableSessions.orderId, orderId), isNull(tableSessions.endedAt)));
+
+      for (const sess of openSessions) {
+        await tx
+          .update(tableSessions)
+          .set({ endedAt: now, amount: 0 })
+          .where(eq(tableSessions.id, sess.id));
+      }
+
+      if (paidFlag) {
+        await recordStockMovementsForOrder(tx, orderId, actor.id, 'void_return', now);
+      }
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        approverUserId: actor.id,
+        action: 'order.void',
+        entity: 'order',
+        entityId: orderId,
+        payload: {
+          reason,
+          wasPaid: paidFlag,
+          total: order.total,
+          source: 'admin',
+        },
+        createdAt: now,
+      });
+
+      return { wasPaid: paidFlag, closedSessions: openSessions };
+    });
+
+    for (const sess of closedSessions) {
       realtimeBus.publish('table.updated', {
         action: 'voided',
         tableId: sess.tableId,
@@ -1269,37 +1315,6 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
         orderId,
       });
     }
-
-    await db
-      .update(orders)
-      .set({
-        status: 'void',
-        voidReason: reason,
-        voidedAt: now,
-        voidedBy: actor.id,
-        version: order.version + 1,
-      })
-      .where(eq(orders.id, orderId));
-
-    if (wasPaid) {
-      await recordStockMovementsForOrder(db, orderId, actor.id, 'void_return', now);
-    }
-
-    await db.insert(activityLogs).values({
-      id: randomUUID(),
-      userId: actor.id,
-      approverUserId: actor.id,
-      action: 'order.void',
-      entity: 'order',
-      entityId: orderId,
-      payload: {
-        reason,
-        wasPaid,
-        total: order.total,
-        source: 'admin',
-      },
-      createdAt: now,
-    });
 
     realtimeBus.publish('order.updated', {
       action: 'void',
