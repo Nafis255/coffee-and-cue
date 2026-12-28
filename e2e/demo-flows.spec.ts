@@ -94,13 +94,20 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
       const receiptToken = (await page.locator('.font-mono').first().textContent())?.trim() ?? '';
       expect(receiptToken.length).toBeGreaterThanOrEqual(8);
 
-      await page.getByRole('button', { name: /Kembali ke Beranda Kasir/i }).click();
+      await page.getByRole('button', { name: /Kembali ke Menu/i }).click();
 
-      // Pair fresh device token in K9 while still offline, then restore network and push outbox
-      await page.getByRole('button', { name: /Sinkronisasi/i }).click();
+      // Pair fresh device activation code in K9 while still offline (opened via Antrean pill), then restore network and push outbox
+      await page.getByRole('button', { name: /Antrean \(|Perlu Cek \(/i }).click();
       await expect(page.getByText(/Status Sinkronisasi Data/i)).toBeVisible();
 
-      const tokenField = page.getByPlaceholder(/Tempel kode perangkat/i);
+      const managerSettingsBtn = page.getByRole('button', {
+        name: /Pengaturan Perangkat \(Khusus Manajer\)/i,
+      });
+      if (await managerSettingsBtn.isVisible()) {
+        await managerSettingsBtn.click();
+      }
+
+      const tokenField = page.getByPlaceholder(/Tempel kode aktivasi kasir/i);
       await tokenField.fill(deviceToken);
       await page.getByRole('button', { name: 'Simpan Kode' }).click();
 

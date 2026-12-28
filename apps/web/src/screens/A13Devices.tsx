@@ -77,8 +77,8 @@ export function A13Devices() {
           kasir
         </h1>
         <p className="mt-1 text-xs text-[#faecdc]/65">
-          Daftarkan tablet atau komputer kasir baru untuk mendapatkan kode perangkat yang dimasukkan
-          di menu Sinkronisasi pada aplikasi Kasir.
+          Daftarkan tablet atau komputer kasir baru untuk mendapatkan Kode Aktivasi Kasir yang
+          dimasukkan pada layar masuk atau Pengaturan Perangkat di aplikasi Kasir.
         </p>
       </section>
 
@@ -92,7 +92,7 @@ export function A13Devices() {
         <div className="rounded-2xl bg-[#3a2619] text-[#fbf1e6] p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-xs font-semibold text-[#f0cfa6]">
-              Kode Perangkat Baru (hanya tampil satu kali):
+              Kode Aktivasi Kasir Baru (hanya tampil satu kali):
             </div>
             <code className="text-xs font-mono break-all">{issuedToken}</code>
           </div>

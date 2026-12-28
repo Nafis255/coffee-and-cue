@@ -201,7 +201,7 @@ export function K1PinLogin({
                   }`}
                 >
                   Perangkat kasir ini belum terhubung ke server outlet. Masukkan{' '}
-                  <strong className="font-semibold">Kode Perangkat</strong> dari Panel Pengelola
+                  <strong className="font-semibold">Kode Aktivasi Kasir</strong> dari Panel Pengelola
                   (menu Perangkat Kasir) di bawah untuk mengunduh daftar staf dan menu.
                 </div>
               )}
@@ -291,7 +291,7 @@ export function K1PinLogin({
                   type="password"
                   value={pairTokenInput}
                   onChange={(e) => setPairTokenInput(e.target.value)}
-                  placeholder="Tempel kode perangkat (cc_dev_...)"
+                  placeholder="Tempel kode aktivasi kasir dari Panel Pengelola..."
                   autoComplete="off"
                   className={`w-full rounded-xl border px-3 py-2 text-xs font-mono outline-none ${
                     isNight

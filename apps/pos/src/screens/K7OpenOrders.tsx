@@ -109,7 +109,7 @@ export function K7OpenOrders({
       {visibleOrders.length === 0 ? (
         <div className={`rounded-3xl p-12 text-center text-sm opacity-65 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
           {tab === 'open'
-            ? 'Belum ada pesanan terbuka. Buat pesanan baru di Beranda Kasir (K3) atau Denah Meja (K4).'
+            ? 'Belum ada pesanan terbuka. Buat pesanan baru di tab Menu atau Meja Biliar.'
             : 'Belum ada pesanan lunas pada shift ini.'}
         </div>
       ) : (

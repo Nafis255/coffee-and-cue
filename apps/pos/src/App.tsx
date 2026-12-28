@@ -1004,11 +1004,11 @@ export function App() {
       await refreshState();
       setLastSyncMessage(
         pullRes.error
-          ? `Kode perangkat tersimpan, tetapi sinkronisasi gagal: ${pullRes.error}`
+          ? `Kode aktivasi kasir tersimpan, tetapi sinkronisasi gagal: ${pullRes.error}`
           : 'Perangkat terhubung dan data staf/menu terbaru telah ditarik.'
       );
     } else {
-      setLastSyncMessage('Kode perangkat dikosongkan.');
+      setLastSyncMessage('Kode aktivasi kasir dikosongkan.');
     }
   };
 
@@ -1017,7 +1017,7 @@ export function App() {
   ): Promise<{ ok: boolean; error?: string }> => {
     const clean = token.trim();
     if (!clean) {
-      return { ok: false, error: 'Masukkan kode perangkat dari Panel Pengelola terlebih dahulu.' };
+      return { ok: false, error: 'Masukkan Kode Aktivasi Kasir dari Panel Pengelola terlebih dahulu.' };
     }
     setDeviceToken(clean);
     await setMeta('deviceToken', clean);

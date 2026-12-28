@@ -112,7 +112,7 @@ export async function flushOutbox(): Promise<SyncRunSummary> {
       applied: 0,
       rejected: 0,
       offline: false,
-      error: 'Perangkat belum dihubungkan ke server (kode perangkat kosong). Transaksi tetap aman tersimpan di perangkat ini.',
+      error: 'Perangkat belum diaktifkan (Kode Aktivasi Kasir kosong). Transaksi tetap aman tersimpan di perangkat ini.',
     };
   }
 
@@ -365,7 +365,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
           updatedMenus: totalUpdatedMenus,
           error:
             res.status === 401
-              ? 'Kode perangkat tidak dikenali atau sudah dicabut.'
+              ? 'Kode aktivasi kasir tidak dikenali atau sudah dicabut.'
               : `Gagal terhubung ke server (kode ${res.status}).`,
         };
       }

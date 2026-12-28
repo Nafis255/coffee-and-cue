@@ -92,13 +92,6 @@ export function PosTopBar({
     { id: 'K3', label: 'Menu', icon: LayoutGrid },
     { id: 'K4', label: 'Meja Biliar', icon: Timer, badge: runningTablesCount > 0 ? runningTablesCount : undefined },
     { id: 'K7', label: 'Terbuka', icon: ReceiptText, badge: openOrdersCount },
-    {
-      id: 'K9',
-      label: 'Sinkronisasi',
-      icon: RefreshCw,
-      badge: pendingSyncCount + rejectedSyncCount,
-      alert: rejectedSyncCount > 0,
-    },
   ];
 
   return (
@@ -245,18 +238,24 @@ export function PosTopBar({
             </div>
           )}
 
-          {pendingSyncCount > 0 && (
+          {(pendingSyncCount > 0 || rejectedSyncCount > 0) && (
             <button
               type="button"
               onClick={() => onNavigate('K9')}
-              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold hidden xl:flex items-center gap-1.5 border tabular-nums transition-colors cursor-pointer ${
-                isOffline
-                  ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                  : 'bg-caramel-400 text-ink-on-accent border-caramel-400 hover:bg-caramel-300'
+              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 border tabular-nums transition-colors cursor-pointer ${
+                rejectedSyncCount > 0
+                  ? 'bg-red-500/20 border-red-400/50 text-red-200 hover:bg-red-500/30'
+                  : isOffline
+                    ? 'bg-amber-500/15 border-amber-400/35 text-amber-200 hover:bg-amber-500/25'
+                    : 'bg-caramel-400 text-ink-on-accent border-caramel-400 hover:bg-caramel-300'
               }`}
             >
-              <CloudUpload className="w-4 h-4" aria-hidden="true" />
-              <span>Antrean ({pendingSyncCount})</span>
+              <CloudUpload className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>
+                {rejectedSyncCount > 0
+                  ? `Perlu Cek (${rejectedSyncCount})`
+                  : `Antrean (${pendingSyncCount})`}
+              </span>
             </button>
           )}
 
@@ -275,9 +274,9 @@ export function PosTopBar({
               onClick={() => setExitMenuOpen((v) => !v)}
               aria-expanded={exitMenuOpen}
               aria-haspopup="menu"
-              title="Menu shift & ganti kasir"
+              title="Menu shift, kasir & sinkronisasi"
               className={`min-h-[44px] px-3.5 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                activeScreen === 'K8'
+                activeScreen === 'K8' || activeScreen === 'K9'
                   ? 'bg-[#D9A66C] border-[#D9A66C] text-[#1A100A]'
                   : exitMenuOpen
                     ? 'bg-[#2C1E16] border-[#D9A66C] text-[#F5ECE2]'
@@ -285,12 +284,14 @@ export function PosTopBar({
               }`}
             >
               <LogOut
-                className={`w-4 h-4 ${activeScreen === 'K8' ? 'text-[#1A100A]' : 'text-[#D9A66C]'}`}
+                className={`w-4 h-4 ${
+                  activeScreen === 'K8' || activeScreen === 'K9' ? 'text-[#1A100A]' : 'text-[#D9A66C]'
+                }`}
               />
               <span className="hidden sm:inline">{user.name.split(' ')[0]}</span>
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform ${
-                  activeScreen === 'K8' ? 'text-[#1A100A]' : 'text-[#C4B2A2]'
+                  activeScreen === 'K8' || activeScreen === 'K9' ? 'text-[#1A100A]' : 'text-[#C4B2A2]'
                 } ${exitMenuOpen ? 'rotate-180' : ''}`}
               />
             </button>
@@ -354,6 +355,37 @@ export function PosTopBar({
                         </div>
                         <div className="text-[11px] text-[#C4B2A2] leading-snug mt-0.5">
                           Beli es batu/kurir COD atau tambah uang kembalian di tengah shift.
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setExitMenuOpen(false);
+                        onNavigate('K9');
+                      }}
+                      className="w-full rounded-xl px-3 py-2.5 text-left hover:bg-white/8 transition flex items-start gap-2.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-4 h-4 text-[#D9A66C] shrink-0 mt-0.5" />
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#F5ECE2]">
+                          <span>Sinkronisasi Data</span>
+                          {pendingSyncCount + rejectedSyncCount > 0 && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${
+                                rejectedSyncCount > 0
+                                  ? 'bg-red-500 text-white'
+                                  : 'bg-[#D9A66C]/25 text-[#D9A66C]'
+                              }`}
+                            >
+                              {pendingSyncCount + rejectedSyncCount}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#C4B2A2] leading-snug mt-0.5">
+                          Cek antrean transaksi offline atau pengaturan perangkat kasir.
                         </div>
                       </div>
                     </button>

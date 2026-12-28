@@ -237,7 +237,7 @@ export function K6Payment({
             onClick={onBack}
             className="mt-5 text-xs font-semibold text-caramel-400 hover:underline cursor-pointer"
           >
-            Kembali ke Beranda Kasir (K3)
+            Kembali ke Menu
           </button>
         </div>
       </div>

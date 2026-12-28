@@ -364,7 +364,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
               <button
                 type="button"
                 onClick={onLogout}
-                aria-label="Keluar ke Login (A1)"
+                aria-label="Keluar"
                 className="group relative w-9 h-9 rounded-full text-[#faecdc]/65 hover:text-white hover:bg-white/10 grid place-items-center transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
@@ -376,7 +376,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                     aria-hidden="true"
                     className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 rotate-45 bg-[#24170f] border-l border-b border-[#e3bd8f]/25"
                   />
-                  Keluar ke Login (A1)
+                  Keluar
                 </span>
               </button>
             </div>

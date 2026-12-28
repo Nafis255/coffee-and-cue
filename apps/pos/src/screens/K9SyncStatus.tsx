@@ -2,10 +2,12 @@ import { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   Clock,
   KeyRound,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type { LocalUser, OutboxMutation } from '../lib/db.js';
@@ -80,6 +82,7 @@ export function K9SyncStatus({
 }: K9SyncStatusProps) {
   const isNight = theme === 'night';
   const [tokenInput, setTokenInput] = useState(deviceToken);
+  const [showManagerSettings, setShowManagerSettings] = useState(!deviceToken);
   const [syncing, setSyncing] = useState(false);
   const [showDiscardModal, setShowDiscardModal] = useState(false);
   const [confirmClearRejected, setConfirmClearRejected] = useState(false);
@@ -156,45 +159,108 @@ export function K9SyncStatus({
         </div>
       )}
 
-      {/* Device Token Pairing */}
+      {/* Cashier-friendly device status + collapsible Manager-only activation code */}
       <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#D9A66C] mb-2">
-          <KeyRound className="h-4 w-4" />
-          <span>Kode Penghubung Perangkat</span>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <input
-            type="text"
-            value={tokenInput}
-            onChange={(e) => setTokenInput(e.target.value)}
-            placeholder="Tempel kode perangkat dari menu Perangkat Kasir di Panel Pengelola..."
-            className={`flex-1 min-w-[240px] rounded-xl px-3.5 py-2 text-xs font-mono outline-none ${
-              isNight ? 'bg-black/35 border border-white/15' : 'bg-white border border-[#1A100A]/15'
-            }`}
-          />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div
+              className={`mt-0.5 rounded-2xl p-2 ${
+                deviceToken
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-amber-500/15 text-amber-400'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold">Status Perangkat Kasir</span>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    deviceToken
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-amber-500/15 text-amber-400'
+                  }`}
+                >
+                  {deviceToken ? 'Terhubung' : 'Belum Terhubung'}
+                </span>
+              </div>
+              <p className={`text-xs mt-0.5 ${isNight ? 'text-[#B5A391]' : 'text-[#6B5746]'}`}>
+                {deviceToken
+                  ? 'Perangkat ini sudah terhubung dengan server outlet. Tidak perlu diubah saat operasional harian.'
+                  : 'Masukkan Kode Aktivasi Kasir dari Panel Pengelola untuk menghubungkan perangkat ini.'}
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
-            onClick={() => onSaveDeviceToken(tokenInput.trim())}
-            className={`rounded-full px-4 py-2 text-xs font-semibold cursor-pointer ${
-              isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
+            onClick={() => setShowManagerSettings((v) => !v)}
+            aria-expanded={showManagerSettings}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition cursor-pointer ${
+              isNight
+                ? 'bg-white/8 hover:bg-white/14 text-[#E6D9C8]'
+                : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/14 text-[#3A271B]'
             }`}
           >
-            Simpan Kode
-          </button>
-          <button
-            type="button"
-            disabled={isOffline}
-            title={
-              isOffline
-                ? 'Hanya dapat dilakukan saat terhubung ke internet'
-                : 'Putuskan perangkat ini & buang antrean dengan PIN Manajer'
-            }
-            onClick={() => setShowDiscardModal(true)}
-            className="rounded-full bg-red-500/15 hover:bg-red-500/25 text-red-400 px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
-          >
-            Putuskan Perangkat &amp; Buang Antrean
+            <KeyRound className="h-3.5 w-3.5 text-[#D9A66C]" />
+            <span>Pengaturan Perangkat (Khusus Manajer)</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${showManagerSettings ? 'rotate-180' : ''}`}
+            />
           </button>
         </div>
+
+        {showManagerSettings && (
+          <div
+            className={`mt-4 pt-4 border-t space-y-2.5 ${
+              isNight ? 'border-white/10' : 'border-[#1A100A]/10'
+            }`}
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#D9A66C]">
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Kode Aktivasi Kasir</span>
+            </div>
+            <p className={`text-[11px] ${isNight ? 'text-[#A89684]' : 'text-[#6B5746]'}`}>
+              Hanya diisi oleh Pemilik atau Manajer saat menyiapkan atau mengganti perangkat kasir
+              baru. Kode dibuat melalui menu Perangkat Kasir di Panel Pengelola.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                autoComplete="off"
+                placeholder="Tempel kode aktivasi kasir dari Panel Pengelola..."
+                className={`flex-1 min-w-[240px] rounded-xl px-3.5 py-2 text-xs font-mono outline-none ${
+                  isNight ? 'bg-black/35 border border-white/15' : 'bg-white border border-[#1A100A]/15'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => onSaveDeviceToken(tokenInput.trim())}
+                className={`rounded-full px-4 py-2 text-xs font-semibold cursor-pointer ${
+                  isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
+                }`}
+              >
+                Simpan Kode
+              </button>
+              <button
+                type="button"
+                disabled={isOffline}
+                title={
+                  isOffline
+                    ? 'Hanya dapat dilakukan saat terhubung ke internet'
+                    : 'Putuskan perangkat ini & buang antrean dengan PIN Manajer'
+                }
+                onClick={() => setShowDiscardModal(true)}
+                className="rounded-full bg-red-500/15 hover:bg-red-500/25 text-red-400 px-4 py-2 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+              >
+                Putuskan Perangkat &amp; Buang Antrean
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <ManagerPinModal
