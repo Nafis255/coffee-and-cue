@@ -43,7 +43,7 @@ export function K1PinLogin({
   const [pairFeedback, setPairFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const isNight = theme === 'night';
-  const activeUsers = users.filter((u) => u.active);
+  const activeUsers = users.filter((u) => u.active && u.role !== 'kitchen');
   const needsInitialPairing = activeUsers.length === 0 || !deviceToken;
   const pairingOpen = showPairing || needsInitialPairing;
   const selectedUser = activeUsers.find((u) => u.id === selectedUserId) ?? activeUsers[0];

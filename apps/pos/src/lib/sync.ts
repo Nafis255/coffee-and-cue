@@ -67,6 +67,8 @@ export async function enqueueMutation(params: {
     seq,
     type: params.type,
     actorUserId: params.actor.id,
+    occurredAt,
+    payload: params.payload,
   });
 
   let approverUserId: string | undefined;
@@ -78,6 +80,8 @@ export async function enqueueMutation(params: {
       seq,
       type: params.type,
       actorUserId: params.approver.id,
+      occurredAt,
+      payload: params.payload,
     });
   }
 

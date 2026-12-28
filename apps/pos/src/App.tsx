@@ -856,7 +856,7 @@ export function App() {
     await enqueueMutation({
       type: 'order.voidItem',
       actor: activeUser,
-      payload: { orderId, itemId, reason },
+      payload: { orderId, orderItemId: itemId, reason },
     });
     await refreshState();
     void runSync();
@@ -954,7 +954,8 @@ export function App() {
   const handleCloseShift = async (
     closingCash: number,
     closeNote: string,
-    handover: ShiftCloseHandover
+    handover: ShiftCloseHandover,
+    approver?: LocalUser
   ) => {
     if (!activeUser || !activeShift) return;
     await posDb.shifts.update(activeShift.id, {
@@ -967,6 +968,7 @@ export function App() {
     await enqueueMutation({
       type: 'shift.close',
       actor: activeUser,
+      approver,
       payload: {
         shiftId: activeShift.id,
         closingCash,

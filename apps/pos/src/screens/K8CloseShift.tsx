@@ -17,7 +17,12 @@ interface K8CloseShiftProps {
   orders: LocalOrder[];
   theme: 'night' | 'day';
   varianceNoteThreshold?: number;
-  onCloseShift: (closingCash: number, closeNote: string, handover: ShiftCloseHandover) => Promise<void>;
+  onCloseShift: (
+    closingCash: number,
+    closeNote: string,
+    handover: ShiftCloseHandover,
+    approver?: LocalUser
+  ) => Promise<void>;
 }
 
 function cleanDigits(raw: string): string {
@@ -159,7 +164,7 @@ export function K8CloseShift({
       }
       const handoverSummary = `[${tags.join(' | ')}]`;
       const combinedNote = note.trim() ? `${note.trim()} ${handoverSummary}` : handoverSummary;
-      await onCloseShift(countedCash, combinedNote, { leftInDrawer, cashDrop });
+      await onCloseShift(countedCash, combinedNote, { leftInDrawer, cashDrop }, approver);
     } finally {
       setSubmitting(false);
     }

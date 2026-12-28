@@ -704,6 +704,8 @@ describe('M4 Reports, Orders & Audit Log API', () => {
           seq,
           type,
           actorUserId: newStaff.id,
+          occurredAt,
+          payload,
         }),
         occurredAt,
         payload,

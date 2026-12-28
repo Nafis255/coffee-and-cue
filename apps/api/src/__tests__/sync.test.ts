@@ -184,6 +184,8 @@ async function setupFixture(): Promise<TestCtx> {
   // Open shift 1 on device 1
   const shift1Id = randomUUID();
   const openMutId = randomUUID();
+  const openOccurredAt = new Date(2026, 5, 10, 10, 0, 0).toISOString();
+  const openPayload = { shiftId: shift1Id, openingCash: 500_000 };
   const openCmd = {
     mutationId: openMutId,
     seq: 1,
@@ -194,9 +196,11 @@ async function setupFixture(): Promise<TestCtx> {
       seq: 1,
       type: 'shift.open',
       actorUserId: cashierId,
+      occurredAt: openOccurredAt,
+      payload: openPayload,
     }),
-    occurredAt: new Date(2026, 5, 10, 10, 0, 0).toISOString(),
-    payload: { shiftId: shift1Id, openingCash: 500_000 },
+    occurredAt: openOccurredAt,
+    payload: openPayload,
   };
 
   const res = await app.request('/api/v1/sync/push', {
@@ -248,6 +252,7 @@ function makeCmd(
   const mutationId = opts.mutationId ?? randomUUID();
   const actorUserId = opts.actorUserId ?? ctx.cashierId;
   const proofKey = opts.proofKey ?? ctx.cashierProofKey;
+  const occurredAtIso = opts.occurredAt.toISOString();
   return {
     mutationId,
     seq: opts.seq,
@@ -258,8 +263,10 @@ function makeCmd(
       seq: opts.seq,
       type: opts.type,
       actorUserId,
+      occurredAt: occurredAtIso,
+      payload: opts.payload,
     }),
-    occurredAt: opts.occurredAt.toISOString(),
+    occurredAt: occurredAtIso,
     ...(opts.skewAtCreationMs !== undefined ? { skewAtCreationMs: opts.skewAtCreationMs } : {}),
     ...(opts.retryOf ? { retryOf: opts.retryOf } : {}),
     payload: opts.payload,
@@ -579,7 +586,7 @@ describe('TDD §9.3 Sync Engine — 13 Mandatory Scenarios + Auth & Public Recei
     expect(finalStock).toBe(50_000 - 250 * 18);
   }, 30_000);
 
-  it('#7 Menu price changed by admin while offline: command price kept, sync.price_mismatch logged', async () => {
+  it('#7 Menu price changed by admin while offline: server-authoritative price enforced & sync.price_mismatch logged', async () => {
     await ctx.db
       .update(menuItems)
       .set({ price: 35_000, version: 2 })
@@ -603,7 +610,7 @@ describe('TDD §9.3 Sync Engine — 13 Mandatory Scenarios + Auth & Public Recei
 
     expect(res.body.results[0].status).toBe('applied');
     const [oi] = await ctx.db.select().from(orderItems).where(eq(orderItems.id, itemId));
-    expect(oi?.unitPrice).toBe(28_000);
+    expect(oi?.unitPrice).toBe(35_000);
 
     const logs = await ctx.db
       .select()
@@ -613,6 +620,7 @@ describe('TDD §9.3 Sync Engine — 13 Mandatory Scenarios + Auth & Public Recei
     const mismatchPayload = logs[0]?.payload as Record<string, unknown> | undefined;
     expect(mismatchPayload?.commandPrice).toBe(28_000);
     expect(mismatchPayload?.currentPrice).toBe(35_000);
+    expect(mismatchPayload?.enforcedPrice).toBe(35_000);
   });
 
   it('#8 User deactivated while offline: before deactivated_at applied, after rejected USER_INACTIVE', async () => {

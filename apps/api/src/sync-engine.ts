@@ -277,10 +277,8 @@ async function insertOrderItems(
       throw new ApiError('VALIDATION_FAILED', 400, 'Jumlah item harus bilangan bulat positif');
     }
 
-    const effectivePrice =
-      typeof item.unitPrice === 'number' && Number.isInteger(item.unitPrice) && item.unitPrice >= 0
-        ? item.unitPrice
-        : menuRow.price;
+    // F-05: Always enforce server-authoritative menu price (never accept arbitrary client unitPrice)
+    const effectivePrice = menuRow.price;
 
     if (typeof item.unitPrice === 'number' && item.unitPrice !== menuRow.price) {
       await db.insert(activityLogs).values({
@@ -294,6 +292,7 @@ async function insertOrderItems(
           menuItemId: menuRow.id,
           commandPrice: item.unitPrice,
           currentPrice: menuRow.price,
+          enforcedPrice: effectivePrice,
         },
         createdAt: effectiveAt,
       });
@@ -356,12 +355,61 @@ export async function recordStockMovementsForOrder(
   }
 }
 
+const MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
+const MAX_FUTURE_DRIFT_MS = 10 * 60 * 1000;
+const MAX_OFFLINE_BACKDATE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_DEACTIVATION_GRACE_MS = 24 * 60 * 60 * 1000;
+
+async function verifySyncApprover(
+  db: AppDb,
+  cmd: IncomingSyncCommand,
+  requiredPermission: Parameters<typeof can>[1],
+  effectiveAt: Date,
+  serverNow: Date,
+  missingMessage: string,
+  missingCode: ErrorCode = 'FORBIDDEN'
+): Promise<typeof users.$inferSelect> {
+  const p = cmd.payload;
+  const approverId =
+    cmd.approverUserId ?? (typeof p.approverUserId === 'string' ? p.approverUserId : undefined);
+  const approverProof =
+    cmd.approverProof ?? (typeof p.approverProof === 'string' ? p.approverProof : undefined);
+  if (!approverId || !approverProof) {
+    throw new ApiError(missingCode, 403, missingMessage);
+  }
+  const [approver] = await db.select().from(users).where(eq(users.id, approverId)).limit(1);
+  if (!approver) {
+    throw new ApiError('FORBIDDEN', 403, 'Bukti persetujuan manajer tidak valid');
+  }
+  const approverActiveAtTime =
+    approver.active ||
+    (approver.deactivatedAt !== null &&
+      effectiveAt < approver.deactivatedAt &&
+      serverNow.getTime() - approver.deactivatedAt.getTime() <= MAX_DEACTIVATION_GRACE_MS);
+  if (
+    !approverActiveAtTime ||
+    !can(approver.role, requiredPermission) ||
+    !verifyActorProof(approver.pinProofKey, approverProof, {
+      mutationId: cmd.mutationId,
+      seq: cmd.seq,
+      type: cmd.type,
+      actorUserId: approver.id,
+      occurredAt: cmd.occurredAt,
+      payload: cmd.payload,
+    })
+  ) {
+    throw new ApiError('FORBIDDEN', 403, 'Bukti persetujuan manajer tidak valid');
+  }
+  return approver;
+}
+
 async function applyCommand(
   db: AppDb,
   deviceId: string,
   cmd: IncomingSyncCommand,
   actor: typeof users.$inferSelect,
-  effectiveAt: Date
+  effectiveAt: Date,
+  serverNow: Date
 ): Promise<Record<string, unknown>> {
   const p = cmd.payload;
 
@@ -404,12 +452,37 @@ async function applyCommand(
       if (shiftRow.closedAt) {
         throw new ApiError('SHIFT_NOT_OPEN', 422, 'Shift sudah ditutup');
       }
+      if (shiftRow.deviceId !== deviceId) {
+        throw new ApiError('FORBIDDEN', 403, 'Shift milik perangkat lain tidak dapat diubah');
+      }
+      let cashMvApproverId: string | null = null;
+      if (shiftRow.userId !== actor.id && !can(actor.role, 'admin:reports')) {
+        const approver = await verifySyncApprover(
+          db,
+          cmd,
+          'admin:reports',
+          effectiveAt,
+          serverNow,
+          'Perubahan kas pada shift kasir lain memerlukan persetujuan manajer/owner'
+        );
+        cashMvApproverId = approver.id;
+      }
 
       if (action === 'delete') {
         await db
           .update(shiftCashMovements)
           .set({ deletedAt: effectiveAt })
           .where(and(eq(shiftCashMovements.id, movementId), eq(shiftCashMovements.shiftId, shiftId)));
+        await db.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          approverUserId: cashMvApproverId,
+          action: 'shift.cash_movement_deleted',
+          entity: 'shift',
+          entityId: shiftId,
+          payload: { movementId },
+          createdAt: effectiveAt,
+        });
         return { shiftId, movementId, deleted: true };
       }
 
@@ -483,6 +556,21 @@ async function applyCommand(
       if (shiftRow.closedAt) {
         throw new ApiError('INVALID_TRANSITION', 422, 'Shift sudah ditutup');
       }
+      if (shiftRow.deviceId !== deviceId) {
+        throw new ApiError('FORBIDDEN', 403, 'Shift milik perangkat lain tidak dapat ditutup');
+      }
+      let closeApproverId: string | null = null;
+      if (shiftRow.userId !== actor.id && !can(actor.role, 'admin:reports')) {
+        const approver = await verifySyncApprover(
+          db,
+          cmd,
+          'admin:reports',
+          effectiveAt,
+          serverNow,
+          'Menutup shift kasir lain memerlukan persetujuan manajer/owner'
+        );
+        closeApproverId = approver.id;
+      }
       await db
         .update(shifts)
         .set({
@@ -493,6 +581,16 @@ async function applyCommand(
           closeNote,
         })
         .where(eq(shifts.id, shiftId));
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        approverUserId: closeApproverId,
+        action: 'shift.close',
+        entity: 'shift',
+        entityId: shiftId,
+        payload: { closingCash, leftInDrawer, cashDrop },
+        createdAt: effectiveAt,
+      });
       return { shiftId, closedAt: effectiveAt.toISOString(), leftInDrawer, cashDrop };
     }
 
@@ -587,6 +685,37 @@ async function applyCommand(
         .where(eq(orderItems.id, orderItemId));
 
       const totals = await recalculateAndPersistOrder(db, orderId);
+
+      // F-07: Prevent cashier discount-cap bypass via inflate -> applyDiscount -> voidItem
+      if (totals.discount > 0 && !can(actor.role, 'pos:discount_over_limit')) {
+        const maxDiscountBps = await loadCashierMaxDiscountBps(db);
+        const maxCashierDiscount = Math.floor((totals.subtotal * maxDiscountBps) / 10_000);
+        if (totals.discount > maxCashierDiscount) {
+          const [approvedLog] = await db
+            .select({ id: activityLogs.id })
+            .from(activityLogs)
+            .where(
+              and(
+                eq(activityLogs.entity, 'order'),
+                eq(activityLogs.entityId, orderId),
+                eq(activityLogs.action, 'order.discount_approved')
+              )
+            )
+            .limit(1);
+          if (!approvedLog) {
+            await verifySyncApprover(
+              db,
+              cmd,
+              'pos:discount_over_limit',
+              effectiveAt,
+              serverNow,
+              'Pembatalan item membuat diskon melebihi batas kasir; butuh persetujuan manajer',
+              'DISCOUNT_NEEDS_APPROVAL'
+            );
+          }
+        }
+      }
+
       return { orderId, orderItemId, total: totals.total };
     }
 
@@ -608,29 +737,38 @@ async function applyCommand(
 
       const maxDiscountBps = await loadCashierMaxDiscountBps(db);
       const maxCashierDiscount = Math.floor((order.subtotal * maxDiscountBps) / 10_000);
-      if (discount > maxCashierDiscount && !can(actor.role, 'pos:discount_over_limit')) {
-        const approverId = cmd.approverUserId ?? (typeof p.approverUserId === 'string' ? p.approverUserId : undefined);
-        const approverProof = cmd.approverProof ?? (typeof p.approverProof === 'string' ? p.approverProof : undefined);
-        if (!approverId || !approverProof) {
-          throw new ApiError('DISCOUNT_NEEDS_APPROVAL', 403, 'Diskon melebihi batas kasir, butuh persetujuan manajer');
-        }
-        const [approver] = await db.select().from(users).where(eq(users.id, approverId)).limit(1);
-        if (
-          !approver ||
-          !can(approver.role, 'pos:discount_over_limit') ||
-          !verifyActorProof(approver.pinProofKey, approverProof, {
-            mutationId: cmd.mutationId,
-            seq: cmd.seq,
-            type: cmd.type,
-            actorUserId: approver.id,
-          })
-        ) {
-          throw new ApiError('FORBIDDEN', 403, 'Bukti persetujuan manajer tidak valid');
+      let discountApproverId: string | null = null;
+      if (discount > maxCashierDiscount) {
+        if (can(actor.role, 'pos:discount_over_limit')) {
+          discountApproverId = actor.id;
+        } else {
+          const approver = await verifySyncApprover(
+            db,
+            cmd,
+            'pos:discount_over_limit',
+            effectiveAt,
+            serverNow,
+            'Diskon melebihi batas kasir, butuh persetujuan manajer',
+            'DISCOUNT_NEEDS_APPROVAL'
+          );
+          discountApproverId = approver.id;
         }
       }
 
       await db.update(orders).set({ discountReason: reason }).where(eq(orders.id, orderId));
       const totals = await recalculateAndPersistOrder(db, orderId, discount);
+      if (discountApproverId) {
+        await db.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          approverUserId: discountApproverId,
+          action: 'order.discount_approved',
+          entity: 'order',
+          entityId: orderId,
+          payload: { discount: totals.discount, subtotal: totals.subtotal, reason },
+          createdAt: effectiveAt,
+        });
+      }
       return { orderId, discount: totals.discount, total: totals.total };
     }
 
@@ -649,10 +787,23 @@ async function applyCommand(
       if (!orderId || !shiftId || rawPayments.length === 0) {
         throw new ApiError('VALIDATION_FAILED', 400, 'orderId, shiftId, dan payments wajib diisi');
       }
+      const [shiftRow] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
+      if (!shiftRow || shiftRow.closedAt) {
+        throw new ApiError('SHIFT_NOT_OPEN', 422, 'Shift kasir belum dibuka atau sudah ditutup');
+      }
+      if (shiftRow.deviceId !== deviceId) {
+        throw new ApiError('FORBIDDEN', 403, 'Pembayaran tidak boleh dicatat ke shift perangkat lain');
+      }
       const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
       if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
       if (order.status !== 'open') {
         throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
+      }
+
+      for (const pm of rawPayments) {
+        if (!Number.isInteger(pm.amount) || pm.amount < 0 || (order.total > 0 && pm.amount <= 0)) {
+          throw new ApiError('VALIDATION_FAILED', 400, 'Nominal pembayaran tidak valid');
+        }
       }
 
       const [runningSession] = await db
@@ -711,26 +862,30 @@ async function applyCommand(
         throw new ApiError('INVALID_TRANSITION', 422, 'Pesanan sudah dibatalkan');
       }
 
+      const activeItems = await db
+        .select({ id: orderItems.id })
+        .from(orderItems)
+        .where(and(eq(orderItems.orderId, orderId), eq(orderItems.status, 'active')));
+      const attachedSessions = await db
+        .select()
+        .from(tableSessions)
+        .where(eq(tableSessions.orderId, orderId));
+
+      const requiresManagerVoidApproval =
+        order.status === 'paid' || activeItems.length > 0 || attachedSessions.length > 0;
+
       let approverUserId: string | null = null;
-      if (order.status === 'paid' && !can(actor.role, 'pos:void_paid_order')) {
-        const approverId = cmd.approverUserId ?? (typeof p.approverUserId === 'string' ? p.approverUserId : undefined);
-        const approverProof = cmd.approverProof ?? (typeof p.approverProof === 'string' ? p.approverProof : undefined);
-        if (!approverId || !approverProof) {
-          throw new ApiError('FORBIDDEN', 403, 'Void pesanan lunas memerlukan persetujuan manajer/owner');
-        }
-        const [approver] = await db.select().from(users).where(eq(users.id, approverId)).limit(1);
-        if (
-          !approver ||
-          !can(approver.role, 'pos:void_paid_order') ||
-          !verifyActorProof(approver.pinProofKey, approverProof, {
-            mutationId: cmd.mutationId,
-            seq: cmd.seq,
-            type: cmd.type,
-            actorUserId: approver.id,
-          })
-        ) {
-          throw new ApiError('FORBIDDEN', 403, 'Bukti persetujuan manajer tidak valid');
-        }
+      if (requiresManagerVoidApproval && !can(actor.role, 'pos:void_paid_order')) {
+        const approver = await verifySyncApprover(
+          db,
+          cmd,
+          'pos:void_paid_order',
+          effectiveAt,
+          serverNow,
+          order.status === 'paid'
+            ? 'Void pesanan lunas memerlukan persetujuan manajer/owner'
+            : 'Void pesanan berisi item/sesi aktif memerlukan persetujuan manajer/owner'
+        );
         approverUserId = approver.id;
       }
 
@@ -746,6 +901,16 @@ async function applyCommand(
         })
         .where(eq(orders.id, orderId));
 
+      // F-21: Close any running billiard sessions attached to the voided order
+      for (const ses of attachedSessions) {
+        if (!ses.endedAt) {
+          await db
+            .update(tableSessions)
+            .set({ endedAt: effectiveAt, amount: 0 })
+            .where(eq(tableSessions.id, ses.id));
+        }
+      }
+
       if (wasPaid) {
         await recordStockMovementsForOrder(db, orderId, actor.id, 'void_return', effectiveAt);
       }
@@ -757,7 +922,7 @@ async function applyCommand(
         action: 'order.void',
         entity: 'order',
         entityId: orderId,
-        payload: { reason, wasPaid },
+        payload: { reason, wasPaid, closedSessions: attachedSessions.filter((s) => !s.endedAt).length },
         createdAt: effectiveAt,
       });
 
@@ -1046,12 +1211,20 @@ async function applyCommand(
       }));
       const rateConfig = await loadRateConfig(db);
 
+      // F-08: Prevent zero-duration Rp 0 billiard bypass when endedAt === startedAt
+      const billableEndedAt =
+        effectiveAt.getTime() <= session.startedAt.getTime()
+          ? new Date(
+              Math.max(serverNow.getTime(), session.startedAt.getTime() + 60_000)
+            )
+          : effectiveAt;
+
       let charge: ReturnType<typeof calculateSessionCharge>;
       try {
         charge = calculateSessionCharge({
           tableType: tableRow.type,
           startedAt: session.startedAt,
-          endedAt: effectiveAt,
+          endedAt: billableEndedAt,
           ratePlans: sharedPlans,
           ...rateConfig,
         });
@@ -1070,7 +1243,7 @@ async function applyCommand(
       await db
         .update(tableSessions)
         .set({
-          endedAt: effectiveAt,
+          endedAt: billableEndedAt,
           amount: charge.totalAmount,
           rateBreakdown: charge.rows,
         })
@@ -1080,7 +1253,7 @@ async function applyCommand(
       return {
         sessionId,
         orderId: session.orderId,
-        endedAt: effectiveAt.toISOString(),
+        endedAt: billableEndedAt.toISOString(),
         amount: charge.totalAmount,
         billedMinutes: charge.billedMinutes,
         orderTotal: totals.total,
@@ -1331,6 +1504,8 @@ export async function handleSyncPush(
           seq: cmd.seq,
           type: cmd.type,
           actorUserId: cmd.actorUserId,
+          occurredAt: cmd.occurredAt,
+          payload: cmd.payload,
         })
       ) {
         const errPayload = {
@@ -1366,10 +1541,97 @@ export async function handleSyncPush(
         continue;
       }
 
-      // 3. Clock skew correction & monotonicity clamping (TDD §9.3 #5 & #11)
+      // 2b. F-09: Enforce pos:operate RBAC on every POS sync command (blocks kitchen role)
+      if (!can(actor.role, 'pos:operate')) {
+        const errPayload = {
+          code: 'FORBIDDEN' as ErrorCode,
+          message: `Peran ${actor.role} tidak memiliki izin operasional kasir`,
+        };
+        await db.insert(syncMutations).values({
+          mutationId: cmd.mutationId,
+          deviceId: params.device.id,
+          seq: cmd.seq,
+          type: cmd.type,
+          actorUserId: actor.id,
+          occurredAt: new Date(cmd.occurredAt),
+          payload: cmd.payload,
+          status: 'rejected',
+          result: { error: errPayload },
+          retryOf: cmd.retryOf ?? null,
+          skewAtCreationMs: cmd.skewAtCreationMs ?? requestSkewMs,
+          approverUserId: cmd.approverUserId ?? null,
+        });
+        if (cmd.seq > highestSeq) highestSeq = cmd.seq;
+        for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+          rejectedEntityIds.add(eid);
+        }
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'rejected',
+          error: errPayload,
+        });
+        continue;
+      }
+
+      // 3. F-08: Clock skew validation, window bounds & monotonicity clamping (TDD §9.3 #5 & #11)
       const rawOccurredAt = new Date(cmd.occurredAt);
       const skewUsedMs = typeof cmd.skewAtCreationMs === 'number' ? cmd.skewAtCreationMs : requestSkewMs;
       const correctedAt = new Date(rawOccurredAt.getTime() + skewUsedMs);
+      const clockOutOfBounds =
+        Number.isNaN(rawOccurredAt.getTime()) ||
+        !Number.isFinite(skewUsedMs) ||
+        Math.abs(skewUsedMs) > MAX_CLOCK_SKEW_MS ||
+        correctedAt.getTime() > serverNow.getTime() + MAX_FUTURE_DRIFT_MS ||
+        correctedAt.getTime() < serverNow.getTime() - MAX_OFFLINE_BACKDATE_MS;
+
+      if (clockOutOfBounds) {
+        const errPayload = {
+          code: 'VALIDATION_FAILED' as ErrorCode,
+          message: 'Timestamp perintah berada di luar batas toleransi waktu server',
+        };
+        await db.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'sync.clock_anomaly',
+          entity: 'device',
+          entityId: params.device.id,
+          payload: {
+            mutationId: cmd.mutationId,
+            seq: cmd.seq,
+            rawOccurredAt: cmd.occurredAt,
+            skewUsedMs,
+            rejected: true,
+          },
+          createdAt: serverNow,
+        });
+        await db.insert(syncMutations).values({
+          mutationId: cmd.mutationId,
+          deviceId: params.device.id,
+          seq: cmd.seq,
+          type: cmd.type,
+          actorUserId: actor.id,
+          occurredAt: serverNow,
+          payload: cmd.payload,
+          status: 'rejected',
+          result: { error: errPayload },
+          retryOf: cmd.retryOf ?? null,
+          skewAtCreationMs: Number.isFinite(skewUsedMs) ? Math.trunc(skewUsedMs) : 0,
+          approverUserId: cmd.approverUserId ?? null,
+        });
+        if (cmd.seq > highestSeq) highestSeq = cmd.seq;
+        for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+          rejectedEntityIds.add(eid);
+        }
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'rejected',
+          error: errPayload,
+        });
+        continue;
+      }
+
       let effectiveAt = correctedAt;
 
       if (lastEffectiveMs > 0 && effectiveAt.getTime() < lastEffectiveMs) {
@@ -1392,10 +1654,12 @@ export async function handleSyncPush(
         effectiveAt = clampedAt;
       }
 
-      // 4. User deactivation check against corrected timestamp (TDD §9.3 #8)
+      // 4. User deactivation check against corrected timestamp + 24h offline grace window (TDD §9.3 #8, F-08)
       if (!actor.active || (actor.deactivatedAt && effectiveAt >= actor.deactivatedAt)) {
         const isAllowedBeforeDeactivation =
-          actor.deactivatedAt !== null && effectiveAt < actor.deactivatedAt;
+          actor.deactivatedAt !== null &&
+          effectiveAt < actor.deactivatedAt &&
+          serverNow.getTime() - actor.deactivatedAt.getTime() <= MAX_DEACTIVATION_GRACE_MS;
 
         if (!isAllowedBeforeDeactivation) {
           const errPayload = {
@@ -1468,7 +1732,14 @@ export async function handleSyncPush(
       // 6. Execute command inside a transaction so partial writes roll back cleanly
       try {
         const cmdResult = await db.transaction(async (tx) => {
-          const appliedRes = await applyCommand(tx, params.device.id, cmd, actor, effectiveAt);
+          const appliedRes = await applyCommand(
+            tx,
+            params.device.id,
+            cmd,
+            actor,
+            effectiveAt,
+            serverNow
+          );
           await tx.insert(syncMutations).values({
             mutationId: cmd.mutationId,
             deviceId: params.device.id,

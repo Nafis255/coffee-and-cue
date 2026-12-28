@@ -152,6 +152,13 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
     const mut1 = randomUUID();
     const mut2 = randomUUID();
     const nowIso = '2026-12-28T04:00:00.000Z';
+    const orderCreatePayload = {
+      orderId,
+      shiftId,
+      type: 'dine_in',
+      items: [{ id: randomUUID(), menuItemId: menuId, qty: 1 }],
+    };
+    const discountPayload = { orderId, discount: 7_000, reason: 'Promo' };
     const pushRes = await app.request('/api/v1/sync/push', {
       method: 'POST',
       headers: {
@@ -171,14 +178,11 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
               seq: 1,
               type: 'order.create',
               actorUserId: cashierId,
+              occurredAt: nowIso,
+              payload: orderCreatePayload,
             }),
             occurredAt: nowIso,
-            payload: {
-              orderId,
-              shiftId,
-              type: 'dine_in',
-              items: [{ id: randomUUID(), menuItemId: menuId, qty: 1 }],
-            },
+            payload: orderCreatePayload,
           },
           {
             // 7% discount (Rp 7.000) exceeds configured cashier_max_discount_bps = 500 (5% = Rp 5.000)
@@ -191,9 +195,11 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
               seq: 2,
               type: 'order.applyDiscount',
               actorUserId: cashierId,
+              occurredAt: nowIso,
+              payload: discountPayload,
             }),
             occurredAt: nowIso,
-            payload: { orderId, discount: 7_000, reason: 'Promo' },
+            payload: discountPayload,
           },
         ],
       }),

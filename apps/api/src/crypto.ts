@@ -75,18 +75,42 @@ export function verifyDeviceSessionToken(
   }
 }
 
-export function signActorProof(
-  proofKey: string,
-  params: { mutationId: string; seq: number; type: string; actorUserId: string }
-): string {
-  const payload = `${params.mutationId}:${params.seq}:${params.type}:${params.actorUserId}`;
-  return createHmac('sha256', proofKey).update(payload).digest('hex');
+export function canonicalizeJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? 'null' : canonicalizeJson(item))).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeJson(obj[k])}`).join(',')}}`;
+}
+
+export interface ActorProofParams {
+  mutationId: string;
+  seq: number;
+  type: string;
+  actorUserId: string;
+  occurredAt?: string;
+  payload?: Record<string, unknown>;
+}
+
+export function signActorProof(proofKey: string, params: ActorProofParams): string {
+  const base = `${params.mutationId}:${params.seq}:${params.type}:${params.actorUserId}`;
+  const preimage =
+    params.occurredAt !== undefined || params.payload !== undefined
+      ? `${base}:${params.occurredAt ?? ''}:${hashToken(canonicalizeJson(params.payload ?? {}))}`
+      : base;
+  return createHmac('sha256', proofKey).update(preimage).digest('hex');
 }
 
 export function verifyActorProof(
   proofKey: string | null | undefined,
   proof: string,
-  params: { mutationId: string; seq: number; type: string; actorUserId: string }
+  params: ActorProofParams
 ): boolean {
   if (!proofKey || !proof) return false;
   const expected = signActorProof(proofKey, params);

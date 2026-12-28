@@ -438,7 +438,7 @@ describe('P1 Audit Verification: Auth/Cookie/Lockout, Device Discard, RPT-01/06 
       adjustments: Array<{ ingredientId: string; delta: number; countedQty: number }>;
     };
     expect(opnameJson.adjustments).toHaveLength(2);
-    expect(opnameJson.adjustments[0]?.delta).toBe(-80);
-    expect(opnameJson.adjustments[1]?.delta).toBe(1500);
+    expect(opnameJson.adjustments.find((a) => a.ingredientId === ing1.id)?.delta).toBe(-80);
+    expect(opnameJson.adjustments.find((a) => a.ingredientId === ing2.id)?.delta).toBe(1500);
   });
 });
