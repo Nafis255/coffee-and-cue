@@ -27,12 +27,13 @@ function wrapPgliteExecutor(client: PGlite): SqlQueryExecutor {
 }
 
 describe('Fase 3 Versioned SQL Migrations (@coffee-and-cue/db)', () => {
-  it('applies 0000_initial.sql and 0001_commercial_hardening.sql in order and is idempotent', async () => {
+  it('applies 0000..0003 migrations in order, creates master_version_seq, and verifies checksums', async () => {
     const files = listMigrationFiles();
     expect(files.map((f) => f.id)).toEqual([
       '0000_initial.sql',
       '0001_commercial_hardening.sql',
       '0002_wave1_deactivation_grace.sql',
+      '0003_performance_indexes.sql',
     ]);
 
     const client = new PGlite();
@@ -43,6 +44,7 @@ describe('Fase 3 Versioned SQL Migrations (@coffee-and-cue/db)', () => {
       '0000_initial.sql',
       '0001_commercial_hardening.sql',
       '0002_wave1_deactivation_grace.sql',
+      '0003_performance_indexes.sql',
     ]);
     expect(first.alreadyApplied).toEqual([]);
 
@@ -52,13 +54,26 @@ describe('Fase 3 Versioned SQL Migrations (@coffee-and-cue/db)', () => {
       '0000_initial.sql',
       '0001_commercial_hardening.sql',
       '0002_wave1_deactivation_grace.sql',
+      '0003_performance_indexes.sql',
     ]);
 
     const tracked = await client.query<{ id: string; checksum: string }>(
       'SELECT id, checksum FROM schema_migrations ORDER BY id ASC'
     );
-    expect(tracked.rows).toHaveLength(3);
+    expect(tracked.rows).toHaveLength(4);
     expect(tracked.rows[0]?.checksum).toHaveLength(64);
+
+    const seqNext = await client.query<{ v: number }>(
+      "SELECT nextval('master_version_seq')::int AS v"
+    );
+    expect(seqNext.rows[0]?.v).toBeGreaterThanOrEqual(2);
+
+    // Tampered checksum in schema_migrations must fail closed
+    await client.query(
+      "UPDATE schema_migrations SET checksum = '0000000000000000000000000000000000000000000000000000000000000000' WHERE id = '0003_performance_indexes.sql'"
+    );
+    await expect(runVersionedMigrations(executor)).rejects.toThrow(/Checksum migrasi/);
+
     await client.close();
   });
 
@@ -74,6 +89,7 @@ describe('Fase 3 Versioned SQL Migrations (@coffee-and-cue/db)', () => {
     expect(result.applied).toEqual([
       '0001_commercial_hardening.sql',
       '0002_wave1_deactivation_grace.sql',
+      '0003_performance_indexes.sql',
     ]);
     await client.close();
   });

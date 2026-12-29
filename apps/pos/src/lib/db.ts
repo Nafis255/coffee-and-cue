@@ -472,3 +472,147 @@ export async function ensureLocalSeed(): Promise<void> {
     }
   }
 }
+
+export interface PrunePosDbOptions {
+  outboxRetentionDays?: number;
+  orderRetentionDays?: number;
+  shiftRetentionDays?: number;
+  maxAppliedOutbox?: number;
+  nowMs?: number;
+}
+
+export interface PrunePosDbSummary {
+  deletedOutbox: number;
+  deletedOrders: number;
+  deletedShifts: number;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface PosPruningPlan {
+  outboxIdsToDelete: string[];
+  orderIdsToDelete: string[];
+  shiftIdsToDelete: string[];
+}
+
+export function computePosPruningPlan(
+  snapshot: {
+    outbox: OutboxMutation[];
+    shifts: LocalShift[];
+    orders: LocalOrder[];
+  },
+  options: PrunePosDbOptions = {}
+): PosPruningPlan {
+  const nowMs = options.nowMs ?? Date.now();
+  const outboxCutoffIso = new Date(
+    nowMs - (options.outboxRetentionDays ?? 7) * DAY_MS
+  ).toISOString();
+  const orderCutoffIso = new Date(
+    nowMs - (options.orderRetentionDays ?? 14) * DAY_MS
+  ).toISOString();
+  const shiftCutoffIso = new Date(
+    nowMs - (options.shiftRetentionDays ?? 30) * DAY_MS
+  ).toISOString();
+  const maxAppliedOutbox = options.maxAppliedOutbox ?? 200;
+
+  const protectedOrderIds = new Set<string>();
+  const protectedShiftIds = new Set<string>();
+
+  for (const m of snapshot.outbox) {
+    if (m.status === 'pending' || m.status === 'rejected') {
+      const p = m.payload as { orderId?: string; shiftId?: string };
+      if (typeof p?.orderId === 'string') protectedOrderIds.add(p.orderId);
+      if (typeof p?.shiftId === 'string') protectedShiftIds.add(p.shiftId);
+    }
+  }
+
+  const appliedOrDup = snapshot.outbox
+    .filter((m) => m.status === 'applied' || m.status === 'duplicate')
+    .sort((a, b) => b.seq - a.seq);
+
+  const outboxIdsToDelete: string[] = [];
+  for (let i = 0; i < appliedOrDup.length; i++) {
+    const item = appliedOrDup[i]!;
+    if (i >= maxAppliedOutbox || item.createdAt < outboxCutoffIso) {
+      outboxIdsToDelete.push(item.mutationId);
+    }
+  }
+
+  for (const sh of snapshot.shifts) {
+    if (sh.closedAt === null) {
+      protectedShiftIds.add(sh.id);
+    }
+  }
+  const latestClosedShift = snapshot.shifts
+    .filter((sh) => sh.closedAt !== null)
+    .sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? ''))[0];
+  if (latestClosedShift) {
+    protectedShiftIds.add(latestClosedShift.id);
+  }
+
+  const orderIdsToDelete: string[] = [];
+  const remainingOrderShiftIds = new Set<string>();
+
+  for (const ord of snapshot.orders) {
+    const canDelete =
+      (ord.status === 'paid' || ord.status === 'void') &&
+      ord.createdAt < orderCutoffIso &&
+      !protectedOrderIds.has(ord.id) &&
+      !protectedShiftIds.has(ord.shiftId);
+
+    if (canDelete) {
+      orderIdsToDelete.push(ord.id);
+    } else {
+      remainingOrderShiftIds.add(ord.shiftId);
+    }
+  }
+
+  const shiftIdsToDelete: string[] = [];
+  for (const sh of snapshot.shifts) {
+    if (
+      sh.closedAt !== null &&
+      sh.closedAt < shiftCutoffIso &&
+      !protectedShiftIds.has(sh.id) &&
+      !remainingOrderShiftIds.has(sh.id)
+    ) {
+      shiftIdsToDelete.push(sh.id);
+    }
+  }
+
+  return { outboxIdsToDelete, orderIdsToDelete, shiftIdsToDelete };
+}
+
+/**
+ * Safely prunes historical settled local POS records from IndexedDB for multi-month operation.
+ * Never deletes pending/rejected outbox entries, open orders, active shifts, or the latest closed shift.
+ */
+export async function pruneLocalPosDatabase(
+  options: PrunePosDbOptions = {}
+): Promise<PrunePosDbSummary> {
+  const [allOutbox, allShifts, allOrders] = await Promise.all([
+    posDb.outbox.toArray(),
+    posDb.shifts.toArray(),
+    posDb.orders.toArray(),
+  ]);
+
+  const plan = computePosPruningPlan(
+    { outbox: allOutbox, shifts: allShifts, orders: allOrders },
+    options
+  );
+
+  if (plan.outboxIdsToDelete.length > 0) {
+    await posDb.outbox.bulkDelete(plan.outboxIdsToDelete);
+  }
+  if (plan.orderIdsToDelete.length > 0) {
+    await posDb.orders.bulkDelete(plan.orderIdsToDelete);
+  }
+  if (plan.shiftIdsToDelete.length > 0) {
+    await posDb.shifts.bulkDelete(plan.shiftIdsToDelete);
+  }
+
+  return {
+    deletedOutbox: plan.outboxIdsToDelete.length,
+    deletedOrders: plan.orderIdsToDelete.length,
+    deletedShifts: plan.shiftIdsToDelete.length,
+  };
+}

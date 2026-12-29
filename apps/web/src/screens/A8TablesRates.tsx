@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Clock, Pencil, Plus, Radio, Trash2 } from 'lucide-react';
 import { parseTimeToOpMinutes } from '@coffee-and-cue/shared';
 import {
@@ -7,6 +7,7 @@ import {
   type ApiPlayTable,
   type ApiRatePlan,
 } from '../lib/api.js';
+import { useRealtimeConnected, useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 const OP_START_MIN = 10 * 60; // 10:00
 const OP_END_MIN = 26 * 60; // 02:00 next day
@@ -19,7 +20,7 @@ export function A8TablesRates() {
   const [ratePlans, setRatePlans] = useState<ApiRatePlan[]>([]);
   const [previewTableType, setPreviewTableType] = useState<'regular' | 'vip'>('regular');
   const [previewDayType, setPreviewDayType] = useState<'weekday' | 'weekend'>('weekday');
-  const [sseConnected, setSseConnected] = useState(false);
+  const sseConnected = useRealtimeConnected(true);
 
   // Add Table state
   const [newCode, setNewCode] = useState('');
@@ -57,21 +58,17 @@ export function A8TablesRates() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const [tRes, rRes] = await Promise.all([api.getLiveTables(), api.getRatePlans()]);
     setTables(tRes.tables);
     setRatePlans(rRes.ratePlans);
-  };
+  }, []);
 
   useEffect(() => {
     void load();
-    const es = new EventSource('/api/v1/events');
-    es.addEventListener('connected', () => setSseConnected(true));
-    es.addEventListener('table.updated', () => void load());
-    es.addEventListener('master.changed', () => void load());
-    es.onerror = () => setSseConnected(false);
-    return () => es.close();
-  }, []);
+  }, [load]);
+
+  useRealtimeRefresh(['table.updated', 'master.changed'], load, true);
 
   const timelineBlocks = useMemo(() => {
     return ratePlans

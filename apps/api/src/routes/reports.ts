@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import {
   activityLogs,
   devices,
@@ -42,6 +42,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_REPORT_SPAN_DAYS = 366;
 const IN_ARRAY_CHUNK_SIZE = 2000;
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseKeysetCursor(raw: string): { date: Date; id: string | null } {
+  const sepIdx = raw.indexOf('|');
+  const isoPart = sepIdx >= 0 ? raw.slice(0, sepIdx) : raw;
+  const idPart = sepIdx >= 0 ? raw.slice(sepIdx + 1) : null;
+  const date = new Date(isoPart);
+  if (Number.isNaN(date.getTime()) || (idPart !== null && !UUID_RE.test(idPart))) {
+    throw new ApiError('VALIDATION_FAILED', 400, 'Cursor tidak valid');
+  }
+  return { date, id: idPart };
+}
+
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
 async function fetchInChunks<T>(
   ids: string[],
@@ -235,56 +251,80 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
     const prevEnd = operationalDayStart(addDaysToKey(prevTo, 1));
 
     const aggregateWindow = async (start: Date, end: Date) => {
-      const windowOrders = await db
-        .select()
-        .from(orders)
-        .where(and(gte(orders.createdAt, start), lt(orders.createdAt, end)));
+      const [orderStatusAgg, itemAgg, sessionAgg, paymentAgg] = await Promise.all([
+        db
+          .select({
+            status: orders.status,
+            orderCount: sql<number>`COUNT(*)::int`,
+            revenue: sql<string | number>`COALESCE(SUM(${orders.total}), 0)::bigint`,
+            subtotal: sql<string | number>`COALESCE(SUM(${orders.subtotal}), 0)::bigint`,
+            discount: sql<string | number>`COALESCE(SUM(${orders.discount}), 0)::bigint`,
+            service: sql<string | number>`COALESCE(SUM(${orders.service}), 0)::bigint`,
+            tax: sql<string | number>`COALESCE(SUM(${orders.tax}), 0)::bigint`,
+          })
+          .from(orders)
+          .where(and(gte(orders.createdAt, start), lt(orders.createdAt, end)))
+          .groupBy(orders.status),
+        db
+          .select({
+            fnbRevenue: sql<string | number>`COALESCE(SUM(${orderItems.qty}::bigint * ${orderItems.unitPrice}::bigint), 0)::bigint`,
+            totalHpp: sql<string | number>`COALESCE(SUM(${orderItems.qty}::bigint * ${orderItems.unitCost}::bigint), 0)::bigint`,
+          })
+          .from(orderItems)
+          .innerJoin(orders, eq(orderItems.orderId, orders.id))
+          .where(
+            and(
+              eq(orders.status, 'paid'),
+              gte(orders.createdAt, start),
+              lt(orders.createdAt, end),
+              eq(orderItems.status, 'active')
+            )
+          ),
+        db
+          .select({
+            tableRevenue: sql<string | number>`COALESCE(SUM(${tableSessions.amount}), 0)::bigint`,
+          })
+          .from(tableSessions)
+          .innerJoin(orders, eq(tableSessions.orderId, orders.id))
+          .where(and(eq(orders.status, 'paid'), gte(orders.createdAt, start), lt(orders.createdAt, end))),
+        db
+          .select({
+            method: payments.method,
+            count: sql<number>`COUNT(*)::int`,
+            amount: sql<string | number>`COALESCE(SUM(${payments.amount}), 0)::bigint`,
+          })
+          .from(payments)
+          .innerJoin(orders, eq(payments.orderId, orders.id))
+          .where(and(eq(orders.status, 'paid'), gte(orders.createdAt, start), lt(orders.createdAt, end)))
+          .groupBy(payments.method),
+      ]);
 
-      const paidOrders = windowOrders.filter((o) => o.status === 'paid');
-      const voidOrders = windowOrders.filter((o) => o.status === 'void');
-      const paidIds = paidOrders.map((o) => o.id);
+      const paidRow = orderStatusAgg.find((r) => r.status === 'paid');
+      const voidRow = orderStatusAgg.find((r) => r.status === 'void');
 
-      const [paidItems, paidSessions, paidPayments] =
-        paidIds.length > 0
-          ? await Promise.all([
-              fetchInChunks(paidIds, (chunk) =>
-                db
-                  .select()
-                  .from(orderItems)
-                  .where(and(inArray(orderItems.orderId, chunk), eq(orderItems.status, 'active')))
-              ),
-              fetchInChunks(paidIds, (chunk) =>
-                db.select().from(tableSessions).where(inArray(tableSessions.orderId, chunk))
-              ),
-              fetchInChunks(paidIds, (chunk) =>
-                db.select().from(payments).where(inArray(payments.orderId, chunk))
-              ),
-            ])
-          : [[], [], []];
-
-      const revenue = paidOrders.reduce((s, o) => s + o.total, 0);
-      const subtotal = paidOrders.reduce((s, o) => s + o.subtotal, 0);
-      const discount = paidOrders.reduce((s, o) => s + o.discount, 0);
-      const service = paidOrders.reduce((s, o) => s + o.service, 0);
-      const tax = paidOrders.reduce((s, o) => s + o.tax, 0);
-      const orderCount = paidOrders.length;
+      const revenue = Number(paidRow?.revenue ?? 0);
+      const subtotal = Number(paidRow?.subtotal ?? 0);
+      const discount = Number(paidRow?.discount ?? 0);
+      const service = Number(paidRow?.service ?? 0);
+      const tax = Number(paidRow?.tax ?? 0);
+      const orderCount = Number(paidRow?.orderCount ?? 0);
       const avgOrderValue = orderCount > 0 ? Math.round(revenue / orderCount) : 0;
 
-      const fnbRevenue = paidItems.reduce((s, i) => s + i.qty * i.unitPrice, 0);
-      const totalHpp = paidItems.reduce((s, i) => s + i.qty * i.unitCost, 0);
-      const tableRevenue = paidSessions.reduce((s, ts) => s + ts.amount, 0);
+      const fnbRevenue = Number(itemAgg[0]?.fnbRevenue ?? 0);
+      const totalHpp = Number(itemAgg[0]?.totalHpp ?? 0);
+      const tableRevenue = Number(sessionAgg[0]?.tableRevenue ?? 0);
       const netBeforeTax = Math.max(0, subtotal - discount);
       const grossProfit = netBeforeTax - totalHpp;
       const grossMarginPct =
         netBeforeTax > 0 ? Math.round((grossProfit / netBeforeTax) * 1000) / 10 : 0;
 
-      const payMap = new Map<string, { method: string; count: number; amount: number }>();
-      for (const pm of paidPayments) {
-        const cur = payMap.get(pm.method) ?? { method: pm.method, count: 0, amount: 0 };
-        cur.count += 1;
-        cur.amount += pm.amount;
-        payMap.set(pm.method, cur);
-      }
+      const paymentBreakdown = paymentAgg
+        .map((pm) => ({
+          method: String(pm.method),
+          count: Number(pm.count ?? 0),
+          amount: Number(pm.amount ?? 0),
+        }))
+        .sort((a, b) => b.amount - a.amount);
 
       return {
         revenue,
@@ -299,31 +339,40 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
         totalHpp,
         grossProfit,
         grossMarginPct,
-        voidCount: voidOrders.length,
-        voidAmount: voidOrders.reduce((s, o) => s + o.total, 0),
-        paymentBreakdown: Array.from(payMap.values()).sort((a, b) => b.amount - a.amount),
+        voidCount: Number(voidRow?.orderCount ?? 0),
+        voidAmount: Number(voidRow?.revenue ?? 0),
+        paymentBreakdown,
       };
     };
 
-    const [current, previous, allTables, activeSessions, allIngredients, allMovements] =
+    const [current, previous, tableCountRows, activeSessionCountRows, ingStockRows] =
       await Promise.all([
         aggregateWindow(range.startDate, range.endDate),
         aggregateWindow(prevStart, prevEnd),
         db
-          .select()
+          .select({ total: sql<number>`COUNT(*)::int` })
           .from(playTables)
           .where(and(eq(playTables.active, true), isNull(playTables.deletedAt))),
-        db.select().from(tableSessions).where(isNull(tableSessions.endedAt)),
-        db.select().from(ingredients).where(isNull(ingredients.deletedAt)),
-        db.select({ ingredientId: stockMovements.ingredientId, qty: stockMovements.qty }).from(stockMovements),
+        db
+          .select({ total: sql<number>`COUNT(*)::int` })
+          .from(tableSessions)
+          .where(isNull(tableSessions.endedAt)),
+        db
+          .select({
+            id: ingredients.id,
+            minStock: ingredients.minStock,
+            balance: sql<number>`COALESCE(SUM(${stockMovements.qty}), 0)::double precision`,
+          })
+          .from(ingredients)
+          .leftJoin(stockMovements, eq(stockMovements.ingredientId, ingredients.id))
+          .where(isNull(ingredients.deletedAt))
+          .groupBy(ingredients.id, ingredients.minStock),
       ]);
 
-    const stockByIng = new Map<string, number>();
-    for (const m of allMovements) {
-      stockByIng.set(m.ingredientId, (stockByIng.get(m.ingredientId) ?? 0) + m.qty);
-    }
-    const lowStockCount = allIngredients.filter(
-      (ing) => (stockByIng.get(ing.id) ?? 0) <= ing.minStock
+    const totalTableCount = Number(tableCountRows[0]?.total ?? 0);
+    const activeTableCount = Number(activeSessionCountRows[0]?.total ?? 0);
+    const lowStockCount = ingStockRows.filter(
+      (ing) => Number(ing.balance ?? 0) <= ing.minStock
     ).length;
 
     if (c.req.query('format') === 'csv') {
@@ -356,8 +405,8 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       period: { from: range.from, to: range.to, spanDays: range.spanDays },
       ...current,
       live: {
-        activeTableCount: activeSessions.length,
-        totalTableCount: allTables.length,
+        activeTableCount,
+        totalTableCount,
         lowStockCount,
       },
       previousPeriod: {
@@ -675,7 +724,10 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       if (agg) {
         agg.sessionCount += 1;
         agg.totalMinutes += minutes;
-        agg.revenue += s.amount;
+        // M-04: Only count realized revenue from settled ('paid') orders
+        if (row.orderStatus === 'paid') {
+          agg.revenue += s.amount;
+        }
       }
 
       // Distribute occupied minutes across hourly heatmap buckets (WITA)
@@ -1056,6 +1108,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
     const search = (c.req.query('search') ?? '').trim().toLowerCase();
     const fromParam = c.req.query('from');
     const toParam = c.req.query('to');
+    const cursorParam = c.req.query('cursor');
     const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 50) || 50));
 
     const conditions = [];
@@ -1070,33 +1123,85 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       conditions.push(gte(orders.createdAt, range.startDate));
       conditions.push(lt(orders.createdAt, range.endDate));
     }
+    if (cursorParam) {
+      const { date: cursorDate, id: cursorId } = parseKeysetCursor(cursorParam);
+      if (cursorId) {
+        conditions.push(
+          or(
+            lt(orders.createdAt, cursorDate),
+            and(eq(orders.createdAt, cursorDate), lt(orders.id, cursorId))
+          )!
+        );
+      } else {
+        conditions.push(lt(orders.createdAt, cursorDate));
+      }
+    }
+    if (search) {
+      const likeNeedle = `%${escapeLikePattern(search)}%`;
+      conditions.push(
+        sql`(
+          LOWER(${orders.id}::text) LIKE ${likeNeedle} ESCAPE '\\'
+          OR LOWER(COALESCE(${orders.dineInTable}, '')) LIKE ${likeNeedle} ESCAPE '\\'
+          OR EXISTS (
+            SELECT 1 FROM ${orderItems} oi
+            WHERE oi.order_id = ${orders.id}
+              AND oi.status = 'active'
+              AND LOWER(oi.name_snapshot) LIKE ${likeNeedle} ESCAPE '\\'
+          )
+          OR EXISTS (
+            SELECT 1 FROM ${shifts} sh
+            INNER JOIN ${users} u ON u.id = sh.user_id
+            WHERE sh.id = ${orders.shiftId}
+              AND LOWER(u.name) LIKE ${likeNeedle} ESCAPE '\\'
+          )
+        )`
+      );
+    }
 
-    const [rawOrders, allShifts, allUsers, allDevices] = await Promise.all([
+    const [fetchedOrders, allUsers, allDevices] = await Promise.all([
       conditions.length > 0
         ? db
             .select()
             .from(orders)
             .where(and(...conditions))
-            .orderBy(desc(orders.createdAt))
-            .limit(search ? 500 : limit)
-        : db.select().from(orders).orderBy(desc(orders.createdAt)).limit(search ? 500 : limit),
-      db.select().from(shifts),
-      db.select().from(users),
-      db.select().from(devices),
+            .orderBy(desc(orders.createdAt), desc(orders.id))
+            .limit(limit + 1)
+        : db
+            .select()
+            .from(orders)
+            .orderBy(desc(orders.createdAt), desc(orders.id))
+            .limit(limit + 1),
+      db.select({ id: users.id, name: users.name }).from(users),
+      db.select({ id: devices.id, name: devices.name }).from(devices),
     ]);
 
-    const shiftMap = new Map(allShifts.map((s) => [s.id, s]));
+    const hasMore = fetchedOrders.length > limit;
+    const rawOrders = fetchedOrders.slice(0, limit);
+    const lastOrder = rawOrders[rawOrders.length - 1];
+    const nextCursor =
+      hasMore && lastOrder ? `${lastOrder.createdAt.toISOString()}|${lastOrder.id}` : null;
+
+    const distinctShiftIds = Array.from(new Set(rawOrders.map((o) => o.shiftId)));
+    const orderIds = rawOrders.map((o) => o.id);
+
+    const [pageShifts, allItems, allPayments] = await Promise.all([
+      distinctShiftIds.length > 0
+        ? db
+            .select({ id: shifts.id, userId: shifts.userId })
+            .from(shifts)
+            .where(inArray(shifts.id, distinctShiftIds))
+        : Promise.resolve([]),
+      orderIds.length > 0
+        ? db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds))
+        : Promise.resolve([]),
+      orderIds.length > 0
+        ? db.select().from(payments).where(inArray(payments.orderId, orderIds))
+        : Promise.resolve([]),
+    ]);
+
+    const shiftMap = new Map(pageShifts.map((s) => [s.id, s]));
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
     const deviceMap = new Map(allDevices.map((d) => [d.id, d]));
-
-    const orderIds = rawOrders.map((o) => o.id);
-    const [allItems, allPayments] =
-      orderIds.length > 0
-        ? await Promise.all([
-            db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds)),
-            db.select().from(payments).where(inArray(payments.orderId, orderIds)),
-          ])
-        : [[], []];
 
     const itemsByOrder = new Map<string, Array<typeof orderItems.$inferSelect>>();
     for (const item of allItems) {
@@ -1112,7 +1217,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       paymentsByOrder.set(pm.orderId, list);
     }
 
-    let mapped = rawOrders.map((o) => {
+    const mapped = rawOrders.map((o) => {
       const sh = shiftMap.get(o.shiftId);
       const cashier = sh ? userMap.get(sh.userId) : undefined;
       const voidedByUser = o.voidedBy ? userMap.get(o.voidedBy) : undefined;
@@ -1146,21 +1251,10 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       };
     });
 
-    if (search) {
-      mapped = mapped
-        .filter(
-          (o) =>
-            o.id.toLowerCase().includes(search) ||
-            o.orderCode.toLowerCase().includes(search) ||
-            (o.dineInTable ?? '').toLowerCase().includes(search) ||
-            o.cashierName.toLowerCase().includes(search) ||
-            o.itemNames.some((n) => n.toLowerCase().includes(search))
-        )
-        .slice(0, limit);
-    }
-
     return c.json({
       orders: mapped,
+      nextCursor,
+      hasMore,
     });
   });
 
@@ -1365,12 +1459,22 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
       conditions.push(gte(activityLogs.createdAt, range.startDate));
       conditions.push(lt(activityLogs.createdAt, range.endDate));
     }
+    if (action && action.trim()) {
+      const prefix = `${escapeLikePattern(action.trim().toLowerCase())}%`;
+      conditions.push(sql`LOWER(${activityLogs.action}) LIKE ${prefix} ESCAPE '\\'`);
+    }
     if (cursor) {
-      const cursorDate = new Date(cursor);
-      if (Number.isNaN(cursorDate.getTime())) {
-        throw new ApiError('VALIDATION_FAILED', 400, 'Cursor tidak valid');
+      const { date: cursorDate, id: cursorId } = parseKeysetCursor(cursor);
+      if (cursorId) {
+        conditions.push(
+          or(
+            lt(activityLogs.createdAt, cursorDate),
+            and(eq(activityLogs.createdAt, cursorDate), lt(activityLogs.id, cursorId))
+          )!
+        );
+      } else {
+        conditions.push(lt(activityLogs.createdAt, cursorDate));
       }
-      conditions.push(lte(activityLogs.createdAt, cursorDate));
     }
 
     const [rawLogs, allUsers] = await Promise.all([
@@ -1379,28 +1483,23 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
             .select()
             .from(activityLogs)
             .where(and(...conditions))
-            .orderBy(desc(activityLogs.createdAt))
-            .limit(action ? limit * 4 : limit + 1)
+            .orderBy(desc(activityLogs.createdAt), desc(activityLogs.id))
+            .limit(limit + 1)
         : db
             .select()
             .from(activityLogs)
-            .orderBy(desc(activityLogs.createdAt))
-            .limit(action ? limit * 4 : limit + 1),
-      db.select().from(users),
+            .orderBy(desc(activityLogs.createdAt), desc(activityLogs.id))
+            .limit(limit + 1),
+      db.select({ id: users.id, name: users.name, role: users.role }).from(users),
     ]);
 
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
 
-    let filtered = rawLogs;
-    if (action && action.trim()) {
-      const needle = action.trim().toLowerCase();
-      filtered = rawLogs.filter((l) => l.action.toLowerCase().startsWith(needle));
-    }
-
-    const hasMore = filtered.length > limit;
-    const page = filtered.slice(0, limit);
+    const hasMore = rawLogs.length > limit;
+    const page = rawLogs.slice(0, limit);
     const lastLog = page[page.length - 1];
-    const nextCursor = hasMore && lastLog ? lastLog.createdAt.toISOString() : null;
+    const nextCursor =
+      hasMore && lastLog ? `${lastLog.createdAt.toISOString()}|${lastLog.id}` : null;
 
     const logs = page.map((l) => {
       const actor = userMap.get(l.userId);
@@ -1443,6 +1542,7 @@ export function registerReportsRoutes(app: Hono, deps: ReportsDeps) {
     return c.json({
       logs,
       nextCursor,
+      hasMore,
     });
   });
 }

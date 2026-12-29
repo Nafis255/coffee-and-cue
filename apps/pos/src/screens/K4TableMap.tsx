@@ -21,6 +21,7 @@ import type {
   LocalRatePlan,
 } from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
+import { usePosRealtimeConnected, usePosRealtimeEvents } from '../lib/useRealtimeEvents.js';
 
 interface K4TableMapProps {
   tables: LocalPlayTable[];
@@ -90,7 +91,7 @@ export function K4TableMap({
   const [plannedMinutesInput, setPlannedMinutesInput] = useState<number>(60);
   const [moveTargetId, setMoveTargetId] = useState<string>('');
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [sseConnected, setSseConnected] = useState(false);
+  const sseConnected = usePosRealtimeConnected(!isOffline);
   const [busyAction, setBusyAction] = useState(false);
   const [confirmEndId, setConfirmEndId] = useState<string | null>(null);
   const [lastEndedOrder, setLastEndedOrder] = useState<LocalOrder | null>(null);
@@ -108,22 +109,8 @@ export function K4TableMap({
     return () => window.clearInterval(tick);
   }, []);
 
-  // Realtime SSE subscription (/api/v1/events) when online for 2-screen instant sync
-  useEffect(() => {
-    if (isOffline) {
-      setSseConnected(false);
-      return;
-    }
-    const es = new EventSource('/api/v1/events');
-    es.addEventListener('connected', () => setSseConnected(true));
-    es.addEventListener('table.updated', () => void onRefreshSync());
-    es.addEventListener('master.changed', () => void onRefreshSync());
-    es.onerror = () => setSseConnected(false);
-    return () => {
-      es.close();
-      setSseConnected(false);
-    };
-  }, [isOffline, onRefreshSync]);
+  // Shared single EventSource subscription (/api/v1/events) when online for 2-screen instant sync
+  usePosRealtimeEvents(['table.updated', 'master.changed'], onRefreshSync, !isOffline);
 
   // Map running sessions directly from local offline-first orders (ADR-03 / POS-11)
   const tableViews = useMemo(() => {

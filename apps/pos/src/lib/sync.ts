@@ -6,6 +6,7 @@ import {
 import {
   getMeta,
   posDb,
+  pruneLocalPosDatabase,
   saveOutletSettingsPatch,
   setMeta,
   type LocalOrder,
@@ -19,6 +20,9 @@ import {
 const IS_DEMO_MODE =
   import.meta.env.VITE_DEMO_MODE === 'true' ||
   (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
+
+const PRUNE_INTERVAL_MS = 30 * 60 * 1000;
+let lastPruneCheckAtMs = 0;
 
 export function formatRp(amount: number): string {
   const neg = amount < 0;
@@ -669,6 +673,12 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
       if (!serverOpenIds.has(localOrd.id)) {
         await posDb.orders.delete(localOrd.id);
       }
+    }
+
+    const nowMs = Date.now();
+    if (nowMs - lastPruneCheckAtMs >= PRUNE_INTERVAL_MS) {
+      lastPruneCheckAtMs = nowMs;
+      await pruneLocalPosDatabase({ nowMs }).catch(() => {});
     }
 
     return { updatedMenus: totalUpdatedMenus };

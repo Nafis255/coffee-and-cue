@@ -14,9 +14,18 @@ import {
 
 gsap.registerPlugin(ScrollTrigger, useGSAP);
 import {
+  DEFAULT_MENU_CATEGORIES,
+  DEFAULT_PUBLIC_RATE_PLANS,
+  DEFAULT_PUBLIC_TABLES,
   DEMO_MENU_ITEMS,
+  fetchPublicCatalog,
+  formatPublicRateSubtitle,
   OUTLET_SETTINGS,
   type MenuCategory,
+  type PublicMenuItem,
+  type PublicOutletInfo,
+  type PublicRatePlanItem,
+  type PublicTablesSummary,
 } from '../lib/publicCatalog.js';
 import { formatRp } from '../lib/api.js';
 import { HeroDrinkOrnaments, type OrnamentTheme } from '../components/HeroDrinkOrnaments.js';
@@ -104,13 +113,6 @@ const HERO_DRINKS: HeroDrinkItem[] = [
     ornament: 'citrus',
     stageSizeClass: 'max-w-[78%] max-h-[78%]',
   },
-];
-
-const MENU_CATEGORIES: MenuCategory[] = [
-  'Kopi Signature',
-  'Non-Kopi',
-  'Makanan',
-  'Cemilan',
 ];
 
 const STORY_CHAPTERS = [
@@ -256,6 +258,14 @@ export const P1Landing: React.FC<P1LandingProps> = ({
   const [activeCategory, setActiveCategory] = useState<MenuCategory>('Kopi Signature');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeStoryIdx, setActiveStoryIdx] = useState<number>(0);
+  const [liveMenuItems, setLiveMenuItems] = useState<PublicMenuItem[]>(() =>
+    IS_DEMO_MODE ? DEMO_MENU_ITEMS : []
+  );
+  const [outletInfo, setOutletInfo] = useState<PublicOutletInfo>(OUTLET_SETTINGS);
+  const [liveRatePlans, setLiveRatePlans] = useState<PublicRatePlanItem[]>(() =>
+    IS_DEMO_MODE ? DEFAULT_PUBLIC_RATE_PLANS : []
+  );
+  const [tableSummary, setTableSummary] = useState<PublicTablesSummary>(DEFAULT_PUBLIC_TABLES);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const reviewMarqueeRef = useRef<HTMLDivElement | null>(null);
   const marqueeTweenRef = useRef<gsap.core.Tween | null>(null);
@@ -483,13 +493,52 @@ export const P1Landing: React.FC<P1LandingProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMenuOpen]);
 
+  useEffect(() => {
+    let active = true;
+    void fetchPublicCatalog().then((catalog) => {
+      if (!active || !catalog) return;
+      setOutletInfo(catalog.outlet);
+      if (catalog.menuItems.length > 0 || !IS_DEMO_MODE) {
+        setLiveMenuItems(catalog.menuItems);
+      }
+      if (catalog.ratePlans.length > 0 || !IS_DEMO_MODE) {
+        setLiveRatePlans(catalog.ratePlans);
+      }
+      if (catalog.tables.totalCount > 0 || !IS_DEMO_MODE) {
+        setTableSummary(catalog.tables);
+      }
+      window.requestAnimationFrame(() => {
+        ScrollTrigger.refresh();
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const availableCategories = useMemo(() => {
+    if (liveMenuItems.length === 0) return DEFAULT_MENU_CATEGORIES;
+    const present = new Set(liveMenuItems.map((m) => m.category));
+    const ordered = DEFAULT_MENU_CATEGORIES.filter((c) => present.has(c));
+    for (const c of present) {
+      if (!ordered.includes(c)) ordered.push(c);
+    }
+    return ordered.length > 0 ? ordered : DEFAULT_MENU_CATEGORIES;
+  }, [liveMenuItems]);
+
+  useEffect(() => {
+    if (!availableCategories.includes(activeCategory) && availableCategories[0]) {
+      setActiveCategory(availableCategories[0]);
+    }
+  }, [availableCategories, activeCategory]);
+
   const handleCategoryChange = (cat: MenuCategory) => {
     setActiveCategory(cat);
   };
 
   const filteredMenu = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return DEMO_MENU_ITEMS.filter((item) => {
+    return liveMenuItems.filter((item) => {
       const matchCat = q ? true : item.category === activeCategory;
       const matchQuery =
         !q ||
@@ -497,13 +546,8 @@ export const P1Landing: React.FC<P1LandingProps> = ({
         item.notes.toLowerCase().includes(q) ||
         item.category.toLowerCase().includes(q);
       return matchCat && matchQuery;
-    }).map((item) => {
-      if (item.id === 'menu-1') return { ...item, image: '/images/v2/hero-iced-palm-latte.jpg' };
-      if (item.id === 'menu-2') return { ...item, image: '/images/v2/hero-hot-rosetta-latte.jpg' };
-      if (item.id === 'menu-5') return { ...item, image: '/images/v2/hero-matcha-cloud.jpg' };
-      return item;
     });
-  }, [activeCategory, searchQuery]);
+  }, [liveMenuItems, activeCategory, searchQuery]);
 
   const visibleMenu = filteredMenu;
 
@@ -1032,7 +1076,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                 aria-label="Filter kategori menu"
                 className="flex flex-wrap items-center gap-1.5"
               >
-                {MENU_CATEGORIES.map((cat) => {
+                {availableCategories.map((cat) => {
                   const active = activeCategory === cat;
                   return (
                     <button
@@ -1181,11 +1225,11 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                     kuningan terarah menjaga fokus permainan dari sore hingga pukul 02:00 WITA.
                   </p>
                   <div className="gsap-biliar-copy-1 pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-semibold text-[#1E130D] border-t border-[#1E130D]/12">
-                    <span className="tabular-nums">8 Meja Slate 9-Feet</span>
+                    <span className="tabular-nums">{tableSummary.totalCount} Meja Slate 9-Feet</span>
                     <span className="text-[#7A4B1E]" aria-hidden="true">·</span>
-                    <span>6 Reguler Emerald</span>
+                    <span>{tableSummary.regularCount} Reguler Emerald</span>
                     <span className="text-[#7A4B1E]" aria-hidden="true">·</span>
-                    <span>2 Ruang VIP Burgundy</span>
+                    <span>{tableSummary.vipCount} Ruang VIP Burgundy</span>
                   </div>
                 </div>
               </div>
@@ -1205,40 +1249,29 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                       Tarif Jelas Tanpa Tebakan.
                     </h3>
                     <p className="text-sm text-[#4B392C] leading-relaxed max-w-lg">
-                      Minimum bermain {OUTLET_SETTINGS.sessionMinimumMinutes} menit dengan
-                      pembulatan per {OUTLET_SETTINGS.sessionRoundUpMinutes} menit. Sesi lintas
+                      Minimum bermain {outletInfo.sessionMinimumMinutes} menit dengan
+                      pembulatan per {outletInfo.sessionRoundUpMinutes} menit. Sesi lintas
                       tengah malam tetap tercatat pada hari operasional yang sama.
                     </p>
                   </div>
 
                   <div className="divide-y divide-[#1E130D]/14 border-y border-[#1E130D]/14 text-sm">
-                    <div className="gsap-biliar-copy-2 py-3 flex items-center justify-between gap-4">
-                      <div>
-                        <span className="font-semibold text-[#1E130D] block">Reguler Siang</span>
-                        <span className="text-xs text-[#594435]">Senin - Jumat, 10:00 - 18:00</span>
+                    {liveRatePlans.map((plan) => (
+                      <div
+                        key={plan.id}
+                        className="gsap-biliar-copy-2 py-3 flex items-center justify-between gap-4"
+                      >
+                        <div>
+                          <span className="font-semibold text-[#1E130D] block">{plan.name}</span>
+                          <span className="text-xs text-[#594435]">
+                            {formatPublicRateSubtitle(plan, tableSummary.vipCodes)}
+                          </span>
+                        </div>
+                        <span className="font-semibold text-[#1E130D] tabular-nums shrink-0">
+                          {formatRp(plan.pricePerHour)} / jam
+                        </span>
                       </div>
-                      <span className="font-semibold text-[#1E130D] tabular-nums">
-                        Rp45.000 / jam
-                      </span>
-                    </div>
-                    <div className="gsap-biliar-copy-2 py-3 flex items-center justify-between gap-4">
-                      <div>
-                        <span className="font-semibold text-[#1E130D] block">Reguler Malam</span>
-                        <span className="text-xs text-[#594435]">18:00 - 02:00 &amp; Akhir Pekan</span>
-                      </div>
-                      <span className="font-semibold text-[#1E130D] tabular-nums">
-                        Rp60.000 / jam
-                      </span>
-                    </div>
-                    <div className="gsap-biliar-copy-2 py-3 flex items-center justify-between gap-4">
-                      <div>
-                        <span className="font-semibold text-[#1E130D] block">Ruang VIP Privat</span>
-                        <span className="text-xs text-[#594435]">Meja VIP-1 &amp; VIP-2</span>
-                      </div>
-                      <span className="font-semibold text-[#1E130D] tabular-nums">
-                        Rp85.000 / jam
-                      </span>
-                    </div>
+                    ))}
                   </div>
 
                   <div className="gsap-biliar-copy-2 inline-flex flex-wrap items-center gap-2 pt-1">
@@ -1511,8 +1544,8 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               />
             </a>
             <p className="text-sm leading-relaxed max-w-sm">
-              {OUTLET_SETTINGS.outletAddress}. Buka setiap hari pukul {OUTLET_SETTINGS.openTime}{' '}
-              hingga {OUTLET_SETTINGS.closeTime} WITA.
+              {outletInfo.outletAddress}. Buka setiap hari pukul {outletInfo.openTime}{' '}
+              hingga {outletInfo.closeTime} WITA.
             </p>
             <p className="text-xs text-[#C4B2A2]/75">
               Specialty Coffee Bar &amp; 9-Feet Billiard Lounge di tepi Pantai Losari.

@@ -28,6 +28,7 @@ import {
   type ApiReportSummary,
   type ApiSalesTrendPoint,
 } from '../lib/api.js';
+import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 import type { AdminScreenId } from '../components/AdminShell.js';
 import { formatActivitySummary } from '../lib/activityFormatter.js';
 
@@ -234,20 +235,8 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
     void loadDashboard();
   }, [loadDashboard]);
 
-  // Auto-refresh on realtime SSE events
-  useEffect(() => {
-    const es = new EventSource('/api/v1/events');
-    const onUpdate = () => {
-      void loadDashboard();
-    };
-    es.addEventListener('table.updated', onUpdate);
-    es.addEventListener('order.updated', onUpdate);
-    return () => {
-      es.removeEventListener('table.updated', onUpdate);
-      es.removeEventListener('order.updated', onUpdate);
-      es.close();
-    };
-  }, [loadDashboard]);
+  // Auto-refresh on shared realtime SSE events (1 EventSource per browser tab)
+  useRealtimeRefresh(['table.updated', 'order.updated'], loadDashboard, true);
 
   const calendarDays = useMemo(() => {
     const anchor = addDaysKey(selectedDateKey, weekOffset * 7);

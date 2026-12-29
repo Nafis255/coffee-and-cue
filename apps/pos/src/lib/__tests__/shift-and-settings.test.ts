@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_OUTLET_SETTINGS } from '../db.js';
+import {
+  computePosPruningPlan,
+  DEFAULT_OUTLET_SETTINGS,
+  type LocalOrder,
+  type LocalShift,
+  type OutboxMutation,
+} from '../db.js';
 import { formatRp, newUuid } from '../sync.js';
 
 describe('POS formatting, UUID & outlet settings invariants', () => {
@@ -25,5 +31,118 @@ describe('POS formatting, UUID & outlet settings invariants', () => {
     expect(DEFAULT_OUTLET_SETTINGS.taxBpsHiburan).toBe(1000);
     expect(DEFAULT_OUTLET_SETTINGS.taxBpsHiburanKhusus).toBe(1500);
     expect([58, 80]).toContain(DEFAULT_OUTLET_SETTINGS.receiptWidthMm);
+  });
+
+  it('prunes expired applied outbox, paid orders, and old closed shifts while protecting active/pending/carryover records', () => {
+    const nowMs = new Date('2026-07-15T12:00:00.000Z').getTime();
+    const outbox: OutboxMutation[] = [
+      {
+        mutationId: 'm-old-applied',
+        seq: 1,
+        type: 'order.pay',
+        actorUserId: 'u1',
+        actorName: 'Sari',
+        actorProof: 'p1',
+        occurredAt: '2026-06-01T10:00:00.000Z',
+        skewAtCreationMs: 0,
+        payload: { orderId: 'ord-old-paid' },
+        status: 'applied',
+        createdAt: '2026-06-01T10:00:00.000Z',
+      },
+      {
+        mutationId: 'm-pending-old',
+        seq: 2,
+        type: 'order.pay',
+        actorUserId: 'u1',
+        actorName: 'Sari',
+        actorProof: 'p2',
+        occurredAt: '2026-06-02T10:00:00.000Z',
+        skewAtCreationMs: 0,
+        payload: { orderId: 'ord-protected-by-pending' },
+        status: 'pending',
+        createdAt: '2026-06-02T10:00:00.000Z',
+      },
+    ];
+
+    const shifts: LocalShift[] = [
+      {
+        id: 'sh-very-old',
+        userId: 'u1',
+        userName: 'Sari',
+        openedAt: '2026-05-01T02:00:00.000Z',
+        closedAt: '2026-05-01T10:00:00.000Z',
+        openingCash: 100_000,
+        closingCash: 250_000,
+        closeNote: null,
+      },
+      {
+        id: 'sh-latest-closed',
+        userId: 'u1',
+        userName: 'Sari',
+        openedAt: '2026-06-01T02:00:00.000Z',
+        closedAt: '2026-06-01T10:00:00.000Z',
+        openingCash: 100_000,
+        closingCash: 300_000,
+        leftInDrawer: 100_000,
+        closeNote: null,
+      },
+      {
+        id: 'sh-open',
+        userId: 'u1',
+        userName: 'Sari',
+        openedAt: '2026-07-15T02:00:00.000Z',
+        closedAt: null,
+        openingCash: 100_000,
+        closingCash: null,
+        closeNote: null,
+      },
+    ];
+
+    const makeOrder = (
+      id: string,
+      shiftId: string,
+      status: LocalOrder['status'],
+      createdAt: string
+    ): LocalOrder => ({
+      id,
+      shiftId,
+      type: 'dine_in',
+      dineInTable: 'T1',
+      status,
+      items: [],
+      subtotal: 28_000,
+      discount: 0,
+      discountReason: null,
+      service: 1_400,
+      tax: 2_940,
+      total: 32_340,
+      taxBreakdown: [],
+      payments: [],
+      receiptToken: `rcpt_${id}_0123456789012345`,
+      createdAt,
+      paidAt: status === 'paid' ? createdAt : null,
+      voidReason: null,
+    });
+
+    const orders: LocalOrder[] = [
+      makeOrder('ord-old-paid', 'sh-very-old', 'paid', '2026-05-01T05:00:00.000Z'),
+      makeOrder('ord-old-open', 'sh-very-old', 'open', '2026-05-01T06:00:00.000Z'),
+      makeOrder('ord-protected-by-pending', 'sh-very-old', 'paid', '2026-05-02T05:00:00.000Z'),
+      makeOrder('ord-active-shift', 'sh-open', 'paid', '2026-06-01T05:00:00.000Z'),
+    ];
+
+    const plan = computePosPruningPlan({ outbox, shifts, orders }, { nowMs });
+    expect(plan.outboxIdsToDelete).toEqual(['m-old-applied']);
+    expect(plan.orderIdsToDelete).toEqual(['ord-old-paid']);
+    // sh-very-old still has ord-old-open & ord-protected-by-pending so it is NOT deleted yet;
+    // sh-latest-closed is protected for K2 carry-over; sh-open is active
+    expect(plan.shiftIdsToDelete).toEqual([]);
+
+    // Once no orders remain on sh-very-old, it is pruned while sh-latest-closed stays protected
+    const planAfterOrderCleared = computePosPruningPlan(
+      { outbox: [], shifts, orders: [] },
+      { nowMs }
+    );
+    expect(planAfterOrderCleared.shiftIdsToDelete).toEqual(['sh-very-old']);
   });
 });

@@ -37,22 +37,30 @@ export const settings = pgTable('settings', {
   version: integer('version').notNull().default(1),
 });
 
-export const users = pgTable('users', {
-  id: uuid('id').primaryKey(),
-  name: text('name').notNull().unique(),
-  role: userRoleEnum('role').notNull(),
-  email: text('email').unique(),
-  passwordHash: text('password_hash'),
-  pinVerifier: text('pin_verifier'),
-  pinProofSalt: text('pin_proof_salt'),
-  pinProofKey: text('pin_proof_key'),
-  previousPinProofKey: text('previous_pin_proof_key'),
-  sessionVersion: integer('session_version').notNull().default(1),
-  active: boolean('active').notNull().default(true),
-  deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
-  version: integer('version').notNull().default(1),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey(),
+    name: text('name').notNull().unique(),
+    role: userRoleEnum('role').notNull(),
+    email: text('email').unique(),
+    passwordHash: text('password_hash'),
+    pinVerifier: text('pin_verifier'),
+    pinProofSalt: text('pin_proof_salt'),
+    pinProofKey: text('pin_proof_key'),
+    previousPinProofKey: text('previous_pin_proof_key'),
+    sessionVersion: integer('session_version').notNull().default(1),
+    active: boolean('active').notNull().default(true),
+    deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('users_email_lower_idx')
+      .on(sql`LOWER(${t.email})`)
+      .where(sql`${t.email} IS NOT NULL`),
+  ]
+);
 
 export const devices = pgTable('devices', {
   id: uuid('id').primaryKey(),
@@ -103,7 +111,10 @@ export const recipeLines = pgTable(
       .references(() => ingredients.id),
     qty: doublePrecision('qty').notNull(),
   },
-  (t) => [uniqueIndex('recipe_lines_menu_ing_uidx').on(t.menuItemId, t.ingredientId)]
+  (t) => [
+    uniqueIndex('recipe_lines_menu_ing_uidx').on(t.menuItemId, t.ingredientId),
+    index('recipe_lines_ingredient_id_idx').on(t.ingredientId),
+  ]
 );
 
 export const playTables = pgTable('play_tables', {
@@ -204,27 +215,35 @@ export const orders = pgTable(
   },
   (t) => [
     index('orders_created_at_idx').on(t.createdAt),
+    index('orders_created_id_idx').on(t.createdAt, t.id),
     index('orders_shift_id_idx').on(t.shiftId),
     index('orders_status_idx').on(t.status),
   ]
 );
 
-export const orderItems = pgTable('order_items', {
-  id: uuid('id').primaryKey(),
-  orderId: uuid('order_id')
-    .notNull()
-    .references(() => orders.id),
-  menuItemId: uuid('menu_item_id')
-    .notNull()
-    .references(() => menuItems.id),
-  nameSnapshot: text('name_snapshot').notNull(),
-  taxCategory: taxCategoryEnum('tax_category').notNull(),
-  qty: integer('qty').notNull(),
-  unitPrice: integer('unit_price').notNull(),
-  unitCost: integer('unit_cost').notNull(),
-  status: itemStatusEnum('status').notNull().default('active'),
-  voidReason: text('void_reason'),
-});
+export const orderItems = pgTable(
+  'order_items',
+  {
+    id: uuid('id').primaryKey(),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id),
+    menuItemId: uuid('menu_item_id')
+      .notNull()
+      .references(() => menuItems.id),
+    nameSnapshot: text('name_snapshot').notNull(),
+    taxCategory: taxCategoryEnum('tax_category').notNull(),
+    qty: integer('qty').notNull(),
+    unitPrice: integer('unit_price').notNull(),
+    unitCost: integer('unit_cost').notNull(),
+    status: itemStatusEnum('status').notNull().default('active'),
+    voidReason: text('void_reason'),
+  },
+  (t) => [
+    index('order_items_order_id_idx').on(t.orderId),
+    index('order_items_menu_item_id_idx').on(t.menuItemId),
+  ]
+);
 
 export const payments = pgTable(
   'payments',
@@ -242,7 +261,10 @@ export const payments = pgTable(
     reference: text('reference'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
-  (t) => [index('payments_shift_id_idx').on(t.shiftId)]
+  (t) => [
+    index('payments_shift_id_idx').on(t.shiftId),
+    index('payments_order_id_idx').on(t.orderId),
+  ]
 );
 
 export const tableSessions = pgTable(
@@ -266,6 +288,8 @@ export const tableSessions = pgTable(
     uniqueIndex('table_sessions_one_active_per_table_uidx')
       .on(t.tableId)
       .where(sql`${t.endedAt} IS NULL`),
+    index('table_sessions_order_id_idx').on(t.orderId),
+    index('table_sessions_started_at_idx').on(t.startedAt),
   ]
 );
 
@@ -286,7 +310,13 @@ export const stockMovements = pgTable(
     note: text('note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
-  (t) => [index('stock_movements_ing_created_idx').on(t.ingredientId, t.createdAt)]
+  (t) => [
+    index('stock_movements_ing_created_idx').on(t.ingredientId, t.createdAt),
+    index('stock_movements_ing_created_id_idx').on(t.ingredientId, t.createdAt, t.id),
+    index('stock_movements_order_id_idx')
+      .on(t.orderId)
+      .where(sql`${t.orderId} IS NOT NULL`),
+  ]
 );
 
 export const activityLogs = pgTable(
@@ -306,6 +336,7 @@ export const activityLogs = pgTable(
   (t) => [
     index('activity_logs_entity_idx').on(t.entity, t.entityId),
     index('activity_logs_created_at_idx').on(t.createdAt),
+    index('activity_logs_created_id_idx').on(t.createdAt, t.id),
   ]
 );
 
@@ -330,5 +361,8 @@ export const syncMutations = pgTable(
     skewAtCreationMs: integer('skew_at_creation_ms').notNull().default(0),
     approverUserId: uuid('approver_user_id').references(() => users.id),
   },
-  (t) => [uniqueIndex('sync_mutations_device_seq_uidx').on(t.deviceId, t.seq)]
+  (t) => [
+    uniqueIndex('sync_mutations_device_seq_uidx').on(t.deviceId, t.seq),
+    index('sync_mutations_device_status_received_idx').on(t.deviceId, t.status, t.receivedAt),
+  ]
 );

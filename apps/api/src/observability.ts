@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import pino from 'pino';
 
 const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
 
 export const APP_VERSION = process.env.APP_VERSION ?? '0.1.0';
+const SENTRY_TIMEOUT_MS = 3_000;
 
 export const logger = pino({
   level: process.env.LOG_LEVEL ?? (isTest ? 'silent' : 'info'),
@@ -13,8 +15,22 @@ export const logger = pino({
   redact: {
     paths: [
       'req.headers.authorization',
+      'req.headers.cookie',
+      'req.headers["set-cookie"]',
       'req.headers["x-device-token"]',
+      'res.headers["set-cookie"]',
+      '*.password',
+      '*.currentPassword',
+      '*.newPassword',
+      '*.passwordHash',
       '*.pin',
+      '*.pinVerifier',
+      '*.pinProofKey',
+      '*.previousPinProofKey',
+      '*.actorProof',
+      '*.approverProof',
+      '*.deviceToken',
+      '*.pairingToken',
       '*.token',
       '*.sessionSecret',
     ],
@@ -58,7 +74,7 @@ export function reportError(err: unknown, ctx: ErrorReportContext): void {
     if (!publicKey || !projectId) return;
 
     const envelopeUrl = `${parsed.protocol}//${parsed.host}/api/${projectId}/envelope/`;
-    const eventId = ctx.requestId.replace(/-/g, '').slice(0, 32).padEnd(32, '0');
+    const eventId = randomBytes(16).toString('hex');
     const header = JSON.stringify({ event_id: eventId, dsn });
     const itemHeader = JSON.stringify({ type: 'event' });
     const payload = JSON.stringify({
@@ -84,6 +100,7 @@ export function reportError(err: unknown, ctx: ErrorReportContext): void {
         'X-Sentry-Auth': `Sentry sentry_version=7, sentry_key=${publicKey}`,
       },
       body: `${header}\n${itemHeader}\n${payload}\n`,
+      signal: AbortSignal.timeout(SENTRY_TIMEOUT_MS),
     }).catch(() => {
       // Never block or crash on Sentry network errors
     });

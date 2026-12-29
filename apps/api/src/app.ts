@@ -4,14 +4,16 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import {
   activityLogs,
   devices,
+  menuItems,
   orderItems,
   orders,
   payments,
   playTables,
+  ratePlans,
   settings,
   shifts,
   tableSessions,
@@ -43,6 +45,10 @@ import { registerReportsRoutes } from './routes/reports.js';
 import { RealtimeEventBus } from './realtime.js';
 import { APP_VERSION, logger, reportError } from './observability.js';
 import type { JobQueueController } from './jobs.js';
+
+// Precomputed dummy scrypt hash to equalize timing when email does not exist (M-07)
+const DUMMY_LOGIN_SCRYPT_HASH =
+  'scrypt$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000';
 
 export interface CreateAppOptions {
   db: AppDb;
@@ -647,14 +653,34 @@ export function createApp(options: CreateAppOptions) {
 
   app.post('/api/v1/auth/login', async (c) => {
     const body = loginAuthSchema.parse(await c.req.json());
-    const emailNorm = body.email.toLowerCase();
+    const emailNorm = body.email.trim().toLowerCase();
     const nowMs = getNow().getTime();
     const lockKey = `login:${emailNorm}`;
     assertNotLocked(lockKey, nowMs);
 
-    const allUsers = await db.select().from(users);
-    const user = allUsers.find((u) => u.email?.toLowerCase() === emailNorm);
-    if (!user) {
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(sql`LOWER(${users.email}) = ${emailNorm}`)
+      .limit(1);
+
+    let passwordValid = false;
+    let shouldUpgradeHash = false;
+
+    if (user?.passwordHash) {
+      const check = verifySecretScrypt(body.password, user.passwordHash, 'cc-admin-pass');
+      passwordValid = check.valid;
+      shouldUpgradeHash = check.needsUpgrade;
+    } else {
+      // Always execute an equivalent scrypt derivation to prevent timing/status email enumeration
+      verifySecretScrypt(body.password, DUMMY_LOGIN_SCRYPT_HASH, 'cc-admin-pass');
+      if (user && demoMode && body.password === DEFAULT_DEMO_PASSWORD) {
+        passwordValid = true;
+        shouldUpgradeHash = true;
+      }
+    }
+
+    if (!user || !passwordValid) {
       recordAuthFailure(lockKey, nowMs);
       throw new ApiError('UNAUTHENTICATED', 401, 'Email atau kata sandi tidak valid');
     }
@@ -663,23 +689,6 @@ export function createApp(options: CreateAppOptions) {
     }
     if (!can(user.role, 'admin:dashboard')) {
       throw new ApiError('FORBIDDEN', 403, 'Peran ini tidak memiliki akses ke panel pengelola');
-    }
-
-    let passwordValid = false;
-    let shouldUpgradeHash = false;
-
-    if (user.passwordHash) {
-      const check = verifySecretScrypt(body.password, user.passwordHash, 'cc-admin-pass');
-      passwordValid = check.valid;
-      shouldUpgradeHash = check.needsUpgrade;
-    } else if (demoMode && body.password === DEFAULT_DEMO_PASSWORD) {
-      passwordValid = true;
-      shouldUpgradeHash = true;
-    }
-
-    if (!passwordValid) {
-      recordAuthFailure(lockKey, nowMs);
-      throw new ApiError('UNAUTHENTICATED', 401, 'Email atau kata sandi tidak valid');
     }
 
     if (shouldUpgradeHash) {
@@ -1054,6 +1063,72 @@ export function createApp(options: CreateAppOptions) {
     }
     const out = await handleSyncPull(db, cursor);
     return c.json(out);
+  });
+
+  app.get('/api/v1/public/catalog', async (c) => {
+    c.header('Cache-Control', 'public, max-age=15, stale-while-revalidate=45');
+    const [activeMenus, activeRates, activeTables, storeSettings] = await Promise.all([
+      db
+        .select({
+          id: menuItems.id,
+          category: menuItems.category,
+          name: menuItems.name,
+          price: menuItems.price,
+          imageUrl: menuItems.imageUrl,
+        })
+        .from(menuItems)
+        .where(and(eq(menuItems.active, true), isNull(menuItems.deletedAt)))
+        .orderBy(asc(menuItems.createdAt), asc(menuItems.name)),
+      db
+        .select({
+          id: ratePlans.id,
+          name: ratePlans.name,
+          tableType: ratePlans.tableType,
+          dayType: ratePlans.dayType,
+          startTime: ratePlans.startTime,
+          endTime: ratePlans.endTime,
+          pricePerHour: ratePlans.pricePerHour,
+        })
+        .from(ratePlans)
+        .where(isNull(ratePlans.deletedAt))
+        .orderBy(asc(ratePlans.tableType), asc(ratePlans.dayType), asc(ratePlans.startTime)),
+      db
+        .select({
+          code: playTables.code,
+          type: playTables.type,
+        })
+        .from(playTables)
+        .where(and(eq(playTables.active, true), isNull(playTables.deletedAt)))
+        .orderBy(asc(playTables.code)),
+      db.select().from(settings),
+    ]);
+
+    const settingsMap = new Map(storeSettings.map((s) => [s.key, s.value]));
+    const regularCount = activeTables.filter((t) => t.type === 'regular').length;
+    const vipTables = activeTables.filter((t) => t.type === 'vip');
+
+    return c.json({
+      outlet: {
+        name:
+          (settingsMap.get('outlet_name') as string | undefined) ??
+          'Coffee & Cue Makassar',
+        address:
+          (settingsMap.get('outlet_address') as string | undefined) ??
+          'Jl. Penghibur No. 48, Losari, Makassar',
+        openTime: (settingsMap.get('open_time') as string | undefined) ?? '10:00',
+        closeTime: (settingsMap.get('close_time') as string | undefined) ?? '02:00',
+        sessionMinimumMinutes: Number(settingsMap.get('session_minimum_minutes') ?? 60) || 60,
+        sessionRoundUpMinutes: Number(settingsMap.get('session_round_up_minutes') ?? 15) || 15,
+      },
+      menuItems: activeMenus,
+      ratePlans: activeRates,
+      tables: {
+        totalCount: activeTables.length,
+        regularCount,
+        vipCount: vipTables.length,
+        vipCodes: vipTables.map((t) => t.code),
+      },
+    });
   });
 
   app.get('/api/v1/public/receipts/:token', async (c) => {

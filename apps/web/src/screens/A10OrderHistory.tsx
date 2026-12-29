@@ -29,6 +29,8 @@ const TYPE_LABELS: Record<string, string> = {
 
 export const A10OrderHistory: React.FC = () => {
   const [orders, setOrders] = useState<ApiOrderSummary[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ApiOrderDetail | null>(null);
 
@@ -47,28 +49,46 @@ export const A10OrderHistory: React.FC = () => {
   const [toDate, setToDate] = useState('');
   const [voiding, setVoiding] = useState(false);
 
-  const loadOrders = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.getOrders({
-        status: statusFilter || undefined,
-        type: typeFilter || undefined,
-        search: search.trim() || undefined,
-        from: fromDate || undefined,
-        to: toDate || undefined,
-        limit: 80,
-      });
-      setOrders(res.orders);
-      if (!selectedId && res.orders[0]) {
-        setSelectedId(res.orders[0].id);
+  const loadOrders = useCallback(
+    async (appendCursor?: string) => {
+      if (appendCursor) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan');
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter, typeFilter, search, fromDate, toDate, selectedId]);
+      setError(null);
+      try {
+        const res = await api.getOrders({
+          status: statusFilter || undefined,
+          type: typeFilter || undefined,
+          search: search.trim() || undefined,
+          from: fromDate || undefined,
+          to: toDate || undefined,
+          limit: 40,
+          cursor: appendCursor,
+        });
+        if (appendCursor) {
+          setOrders((prev) => {
+            const seen = new Set(prev.map((o) => o.id));
+            return [...prev, ...res.orders.filter((o) => !seen.has(o.id))];
+          });
+        } else {
+          setOrders(res.orders);
+          setSelectedId((prev) => (prev && res.orders.some((o) => o.id === prev) ? prev : (res.orders[0]?.id ?? null)));
+        }
+        setNextCursor(res.nextCursor ?? null);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan');
+      } finally {
+        if (appendCursor) {
+          setLoadingMore(false);
+        } else {
+          setLoading(false);
+        }
+      }
+    },
+    [statusFilter, typeFilter, search, fromDate, toDate]
+  );
 
   useEffect(() => {
     void loadOrders();
@@ -292,6 +312,23 @@ export const A10OrderHistory: React.FC = () => {
               })
             )}
           </div>
+          {orders.length > 0 && (
+            <div className="px-4 py-3 border-t border-[#2a1d15]/8 flex items-center justify-between gap-3 bg-white/50">
+              <span className="text-[11px] text-[#6a5546] tabular-nums">
+                Menampilkan {orders.length} pesanan
+              </span>
+              {nextCursor && (
+                <button
+                  type="button"
+                  disabled={loadingMore || loading}
+                  onClick={() => void loadOrders(nextCursor)}
+                  className="px-3.5 py-1.5 rounded-full bg-[#2e1f17] text-[#fbf1e6] text-xs font-semibold hover:bg-[#4a3122] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  {loadingMore ? 'Memuat...' : 'Muat Pesanan Sebelumnya'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Detail Card */}

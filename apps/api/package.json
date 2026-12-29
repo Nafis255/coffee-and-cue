@@ -7,7 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --testTimeout=20000",
+    "test": "vitest run --testTimeout=20000 --hookTimeout=25000",
     "reset-demo": "tsx src/reset-demo.ts"
   },
   "dependencies": {

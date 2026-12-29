@@ -3,7 +3,8 @@ import * as schema from '@coffee-and-cue/db';
 import {
   bootstrapProductionDatabase,
   connectPostgresDatabase,
-  loadInitialMigrationSql,
+  createPgliteMigrationExecutor,
+  runVersionedMigrations,
   seedDemoDatabase,
 } from '@coffee-and-cue/db';
 import { createApp } from './app.js';
@@ -19,8 +20,7 @@ async function bootstrapLocalPglite(seedDays: number) {
     import('drizzle-orm/pglite'),
   ]);
   const client = new PGlite();
-  const ddl = loadInitialMigrationSql();
-  await client.exec(ddl);
+  await runVersionedMigrations(createPgliteMigrationExecutor(client));
   const db = drizzle(client, { schema }) as unknown as AppDb;
   const summary = await seedDemoDatabase(db as Parameters<typeof seedDemoDatabase>[0], seedDays);
   return {

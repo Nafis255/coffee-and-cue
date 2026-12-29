@@ -26,6 +26,7 @@ import {
   pullMasterData,
   retryRejectedMutation,
 } from './lib/sync.js';
+import { usePosRealtimeEvents } from './lib/useRealtimeEvents.js';
 import { CashMovementModal } from './components/CashMovementModal.js';
 import { PosTopBar, type PosScreen } from './components/PosTopBar.js';
 import { K1PinLogin } from './screens/K1PinLogin.js';
@@ -208,22 +209,17 @@ export function App() {
       void runSync();
     }, 15_000);
 
-    // Instant realtime sync (< 1s) when Admin updates menu, rates, tables, users, or settings
-    let es: EventSource | null = null;
-    if (typeof EventSource !== 'undefined') {
-      es = new EventSource('/api/v1/events');
-      const onRealtimeChange = () => {
-        void runSync();
-      };
-      es.addEventListener('master.changed', onRealtimeChange);
-      es.addEventListener('table.updated', onRealtimeChange);
-    }
-
     return () => {
       window.clearInterval(timer);
-      es?.close();
     };
   }, [ready, isEffectivelyOffline, deviceToken, runSync]);
+
+  // Shared single EventSource (< 1s sync) across POS screens without opening duplicate SSE connections
+  usePosRealtimeEvents(
+    ['master.changed', 'table.updated'],
+    runSync,
+    ready && !isEffectivelyOffline && Boolean(deviceToken)
+  );
 
   const handleLogin = async (user: LocalUser) => {
     setActiveUser(user);

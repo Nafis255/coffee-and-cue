@@ -102,7 +102,12 @@ describe('Fase 1 Commercial Hardening (OPS-01..03 & SEC-NEW-01..05)', () => {
       openedAt: new Date('2026-12-28T03:00:00.000Z'),
     });
 
-    const app = createApp({ db, demoMode: false, appUrl: 'https://pos.coffeecue.id' });
+    const app = createApp({
+      db,
+      demoMode: false,
+      appUrl: 'https://pos.coffeecue.id',
+      now: () => new Date('2026-12-28T04:05:00.000Z'),
+    });
     const loginRes = await app.request('/api/v1/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

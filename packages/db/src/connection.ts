@@ -64,70 +64,111 @@ export function loadInitialMigrationSql(): string {
   throw new Error('Tidak dapat menemukan berkas migrasi 0000_initial.sql di @coffee-and-cue/db');
 }
 
+const MIGRATION_ADVISORY_LOCK_KEY = 20261229;
+
+export interface PgliteLikeClient {
+  query: <T extends Record<string, unknown> = Record<string, unknown>>(
+    sqlText: string,
+    params?: unknown[]
+  ) => Promise<{ rows: T[] }>;
+  exec: (sqlText: string) => Promise<unknown>;
+}
+
+export function createPgliteMigrationExecutor(client: PgliteLikeClient): SqlQueryExecutor {
+  return {
+    query: async <T extends Record<string, unknown>>(sqlText: string, params?: unknown[]) => {
+      if (params && params.length > 0) {
+        const res = await client.query<T>(sqlText, params);
+        return { rows: res.rows };
+      }
+      const trimmed = sqlText.trim().toUpperCase();
+      if (trimmed.startsWith('SELECT ') || trimmed.startsWith('INSERT ')) {
+        const res = await client.query<T>(sqlText);
+        return { rows: res.rows };
+      }
+      await client.exec(sqlText);
+      return { rows: [] };
+    },
+  };
+}
+
 /**
  * Applies versioned SQL migrations in deterministic lexicographical order, tracked in
- * `schema_migrations` with SHA-256 checksums. Safe on both fresh and pre-existing databases.
+ * `schema_migrations` with SHA-256 checksum verification and serialized via `pg_advisory_lock`.
  */
 export async function runVersionedMigrations(
   executor: SqlQueryExecutor
 ): Promise<MigrationRunResult> {
-  await executor.query(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      id TEXT PRIMARY KEY,
-      checksum TEXT NOT NULL,
-      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
+  await executor.query('SELECT pg_advisory_lock($1)', [MIGRATION_ADVISORY_LOCK_KEY]);
+  try {
+    await executor.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        id TEXT PRIMARY KEY,
+        checksum TEXT NOT NULL,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
 
-  const appliedRes = await executor.query<{ id: string }>(
-    `SELECT id FROM schema_migrations ORDER BY id ASC`
-  );
-  const appliedSet = new Set(appliedRes.rows.map((r) => r.id));
-
-  const migrations = listMigrationFiles();
-  const initialMig = migrations.find((m) => m.id === '0000_initial.sql');
-
-  // Baseline pre-existing databases created before schema_migrations existed
-  if (appliedSet.size === 0 && initialMig) {
-    const legacyCheck = await executor.query<{ exists: boolean }>(
-      `SELECT EXISTS (
-        SELECT 1 FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name = 'settings'
-      ) AS "exists"`
+    const appliedRes = await executor.query<{ id: string; checksum: string }>(
+      `SELECT id, checksum FROM schema_migrations ORDER BY id ASC`
     );
-    if (legacyCheck.rows[0]?.exists) {
-      await executor.query(
-        `INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`,
-        [initialMig.id, initialMig.checksum]
+    const appliedChecksums = new Map(appliedRes.rows.map((r) => [r.id, r.checksum]));
+
+    const migrations = listMigrationFiles();
+    const initialMig = migrations.find((m) => m.id === '0000_initial.sql');
+
+    // Baseline pre-existing databases created before schema_migrations existed
+    if (appliedChecksums.size === 0 && initialMig) {
+      const legacyCheck = await executor.query<{ exists: boolean }>(
+        `SELECT EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'settings'
+        ) AS "exists"`
       );
-      appliedSet.add(initialMig.id);
+      if (legacyCheck.rows[0]?.exists) {
+        await executor.query(
+          `INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING`,
+          [initialMig.id, initialMig.checksum]
+        );
+        appliedChecksums.set(initialMig.id, initialMig.checksum);
+      }
     }
+
+    const applied: string[] = [];
+    const alreadyApplied: string[] = [];
+
+    for (const mig of migrations) {
+      if (appliedChecksums.has(mig.id)) {
+        const storedChecksum = appliedChecksums.get(mig.id);
+        if (storedChecksum && storedChecksum !== mig.checksum) {
+          throw new Error(
+            `Checksum migrasi ${mig.id} tidak cocok (tersimpan: ${storedChecksum}, berkas: ${mig.checksum})`
+          );
+        }
+        alreadyApplied.push(mig.id);
+        continue;
+      }
+      await executor.query('BEGIN');
+      try {
+        await executor.query(mig.sql);
+        await executor.query(
+          `INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2)`,
+          [mig.id, mig.checksum]
+        );
+        await executor.query('COMMIT');
+        applied.push(mig.id);
+      } catch (err) {
+        await executor.query('ROLLBACK');
+        throw err;
+      }
+    }
+
+    return { applied, alreadyApplied };
+  } finally {
+    await executor
+      .query('SELECT pg_advisory_unlock($1)', [MIGRATION_ADVISORY_LOCK_KEY])
+      .catch(() => {});
   }
-
-  const applied: string[] = [];
-  const alreadyApplied: string[] = [];
-
-  for (const mig of migrations) {
-    if (appliedSet.has(mig.id)) {
-      alreadyApplied.push(mig.id);
-      continue;
-    }
-    await executor.query('BEGIN');
-    try {
-      await executor.query(mig.sql);
-      await executor.query(
-        `INSERT INTO schema_migrations (id, checksum) VALUES ($1, $2)`,
-        [mig.id, mig.checksum]
-      );
-      await executor.query('COMMIT');
-      applied.push(mig.id);
-    } catch (err) {
-      await executor.query('ROLLBACK');
-      throw err;
-    }
-  }
-
-  return { applied, alreadyApplied };
 }
 
 export interface ConnectPostgresOptions {

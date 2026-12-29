@@ -23,6 +23,9 @@ const TYPE_LABELS: Record<ApiStockMovement['type'], string> = {
   adjustment: 'Opname',
 };
 
+const ING_PAGE_SIZE = 15;
+const MOVEMENTS_PAGE_SIZE = 30;
+
 export function A5IngredientsStock({
   ingredients,
   onRefresh,
@@ -30,8 +33,11 @@ export function A5IngredientsStock({
 }: A5IngredientsStockProps) {
   const [selectedId, setSelectedId] = useState<string>(ingredients[0]?.id ?? '');
   const [movements, setMovements] = useState<ApiStockMovement[]>([]);
+  const [movementsNextCursor, setMovementsNextCursor] = useState<string | null>(null);
+  const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
+  const [ingPage, setIngPage] = useState(1);
 
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
@@ -54,21 +60,42 @@ export function A5IngredientsStock({
     }
   }, [ingredients, selectedId]);
 
-  const loadMovements = useCallback(async () => {
-    if (!selectedId) return;
-    try {
-      const res = await api.getStockMovements(selectedId, 50);
-      setMovements(res.movements);
-    } catch {
-      setMovements([]);
-    }
-  }, [selectedId]);
+  const loadMovements = useCallback(
+    async (appendCursor?: string) => {
+      if (!selectedId) return;
+      if (appendCursor) setLoadingMoreMovements(true);
+      try {
+        const res = await api.getStockMovements(selectedId, MOVEMENTS_PAGE_SIZE, appendCursor);
+        if (appendCursor) {
+          setMovements((prev) => {
+            const seen = new Set(prev.map((m) => m.id));
+            return [...prev, ...res.movements.filter((m) => !seen.has(m.id))];
+          });
+        } else {
+          setMovements(res.movements);
+        }
+        setMovementsNextCursor(res.nextCursor ?? null);
+      } catch {
+        if (!appendCursor) {
+          setMovements([]);
+          setMovementsNextCursor(null);
+        }
+      } finally {
+        if (appendCursor) setLoadingMoreMovements(false);
+      }
+    },
+    [selectedId]
+  );
 
   useEffect(() => {
     void loadMovements();
   }, [loadMovements, ingredients]);
 
-  useRealtimeRefresh(['order.updated', 'master.changed'], loadMovements, Boolean(selectedId));
+  useRealtimeRefresh(
+    ['order.updated', 'master.changed'],
+    () => loadMovements(),
+    Boolean(selectedId)
+  );
 
   const filteredIngredients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -78,6 +105,17 @@ export function A5IngredientsStock({
       return true;
     });
   }, [ingredients, search, onlyLowStock]);
+
+  const totalIngPages = Math.max(1, Math.ceil(filteredIngredients.length / ING_PAGE_SIZE));
+  const safeIngPage = Math.min(ingPage, totalIngPages);
+  const pagedIngredients = useMemo(() => {
+    const start = (safeIngPage - 1) * ING_PAGE_SIZE;
+    return filteredIngredients.slice(start, start + ING_PAGE_SIZE);
+  }, [filteredIngredients, safeIngPage]);
+
+  useEffect(() => {
+    setIngPage(1);
+  }, [search, onlyLowStock]);
 
   const selectedIng = ingredients.find((i) => i.id === selectedId) ?? ingredients[0];
   const lowCount = ingredients.filter((i) => i.isLowStock).length;
@@ -374,7 +412,7 @@ export function A5IngredientsStock({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#2a1d15]/8">
-                {filteredIngredients.map((ing) => {
+                {pagedIngredients.map((ing) => {
                   const active = ing.id === selectedIng?.id;
                   return (
                     <tr
@@ -459,6 +497,31 @@ export function A5IngredientsStock({
               </tbody>
             </table>
           </div>
+          {totalIngPages > 1 && (
+            <div className="px-4 py-2.5 border-t border-[#2a1d15]/10 flex items-center justify-between gap-2 text-xs bg-white/60">
+              <span className="text-[11px] text-[#6a5546] tabular-nums">
+                Halaman {safeIngPage} dari {totalIngPages} ({filteredIngredients.length} bahan)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safeIngPage <= 1}
+                  onClick={() => setIngPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1 rounded-full bg-[#2a1d15]/8 text-[#2a1d15] font-semibold disabled:opacity-40 hover:bg-[#2a1d15]/15 cursor-pointer"
+                >
+                  Sebelumnya
+                </button>
+                <button
+                  type="button"
+                  disabled={safeIngPage >= totalIngPages}
+                  onClick={() => setIngPage((p) => Math.min(totalIngPages, p + 1))}
+                  className="px-3 py-1 rounded-full bg-[#2a1d15]/8 text-[#2a1d15] font-semibold disabled:opacity-40 hover:bg-[#2a1d15]/15 cursor-pointer"
+                >
+                  Berikutnya
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Right: Stock Ledger */}
@@ -528,6 +591,18 @@ export function A5IngredientsStock({
               ))
             )}
           </div>
+          {movementsNextCursor && (
+            <div className="pt-1 text-center">
+              <button
+                type="button"
+                disabled={loadingMoreMovements}
+                onClick={() => void loadMovements(movementsNextCursor)}
+                className="px-3.5 py-1.5 rounded-full bg-[#2e1f17] text-[#fbf1e6] text-xs font-semibold hover:bg-[#4a3122] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {loadingMoreMovements ? 'Memuat...' : 'Muat Riwayat Sebelumnya'}
+              </button>
+            </div>
+          )}
         </aside>
       </div>
     </div>

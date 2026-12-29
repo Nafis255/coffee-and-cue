@@ -1,6 +1,6 @@
 import { Queue, Worker, type Job } from 'bullmq';
 import { Redis } from 'ioredis';
-import { and, eq, gte, isNull, lt } from 'drizzle-orm';
+import { and, eq, gte, isNull, lt, sql } from 'drizzle-orm';
 import { ingredients, orders, stockMovements } from '@coffee-and-cue/db';
 import { resetDemoDatabase } from '@coffee-and-cue/db';
 import type { AppDb } from './sync-engine.js';
@@ -53,23 +53,23 @@ export async function executeJobLogic(
 
   switch (name) {
     case 'stock.lowStockCheck': {
-      const [allIngredients, allMovements] = await Promise.all([
-        db.select().from(ingredients).where(isNull(ingredients.deletedAt)),
-        db
-          .select({ ingredientId: stockMovements.ingredientId, qty: stockMovements.qty })
-          .from(stockMovements),
-      ]);
+      const rows = await db
+        .select({
+          id: ingredients.id,
+          name: ingredients.name,
+          minStock: ingredients.minStock,
+          balance: sql<number>`COALESCE(SUM(${stockMovements.qty}), 0)::double precision`,
+        })
+        .from(ingredients)
+        .leftJoin(stockMovements, eq(stockMovements.ingredientId, ingredients.id))
+        .where(isNull(ingredients.deletedAt))
+        .groupBy(ingredients.id, ingredients.name, ingredients.minStock);
 
-      const balances = new Map<string, number>();
-      for (const m of allMovements) {
-        balances.set(m.ingredientId, (balances.get(m.ingredientId) ?? 0) + m.qty);
-      }
-
-      const lowItems = allIngredients
+      const lowItems = rows
         .map((ing) => ({
           id: ing.id,
           name: ing.name,
-          balance: balances.get(ing.id) ?? 0,
+          balance: Number(ing.balance ?? 0),
           minStock: ing.minStock,
         }))
         .filter((ing) => ing.balance <= ing.minStock);
@@ -91,16 +91,18 @@ export async function executeJobLogic(
       const start = new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - 2 * 60 * 60 * 1000);
       const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
 
-      const paidOrders = await db
-        .select()
+      const [agg] = await db
+        .select({
+          orderCount: sql<number>`COUNT(*)::int`,
+          revenue: sql<string | number>`COALESCE(SUM(${orders.total}), 0)::bigint`,
+        })
         .from(orders)
         .where(and(eq(orders.status, 'paid'), gte(orders.createdAt, start), lt(orders.createdAt, end)));
 
-      const revenue = paidOrders.reduce((s, o) => s + o.total, 0);
       const digest = {
         operationalDay: prevOpDay,
-        orderCount: paidOrders.length,
-        revenue,
+        orderCount: Number(agg?.orderCount ?? 0),
+        revenue: Number(agg?.revenue ?? 0),
       };
       logger.info(digest, 'job_daily_digest_ready');
       return digest;

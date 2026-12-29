@@ -449,10 +449,15 @@ export const api = {
       method: 'DELETE',
     }),
 
-  getStockMovements: (ingredientId?: string, limit = 50) => {
+  getStockMovements: (ingredientId?: string, limit = 50, cursor?: string) => {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (ingredientId) qs.set('ingredientId', ingredientId);
-    return apiFetch<{ movements: ApiStockMovement[] }>(`/api/v1/stock/movements?${qs.toString()}`);
+    if (cursor) qs.set('cursor', cursor);
+    return apiFetch<{
+      movements: ApiStockMovement[];
+      nextCursor?: string | null;
+      hasMore?: boolean;
+    }>(`/api/v1/stock/movements?${qs.toString()}`);
   },
   createPurchase: (body: {
     ingredientId: string;
@@ -653,7 +658,15 @@ export const api = {
       annualTotals: Omit<ApiMonthlyTaxRow, 'month' | 'label'>;
     }>(`/api/v1/reports/monthly-tax?year=${year}`),
 
-  getOrders: (params?: { status?: string; type?: string; search?: string; from?: string; to?: string; limit?: number }) => {
+  getOrders: (params?: {
+    status?: string;
+    type?: string;
+    search?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+    cursor?: string;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set('status', params.status);
     if (params?.type) qs.set('type', params.type);
@@ -661,7 +674,12 @@ export const api = {
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
     if (params?.limit) qs.set('limit', String(params.limit));
-    return apiFetch<{ orders: ApiOrderSummary[] }>(`/api/v1/orders${qs.toString() ? `?${qs}` : ''}`);
+    if (params?.cursor) qs.set('cursor', params.cursor);
+    return apiFetch<{
+      orders: ApiOrderSummary[];
+      nextCursor?: string | null;
+      hasMore?: boolean;
+    }>(`/api/v1/orders${qs.toString() ? `?${qs}` : ''}`);
   },
   getOrderDetail: (id: string) => apiFetch<{ order: ApiOrderDetail }>(`/api/v1/orders/${id}`),
   voidOrder: (id: string, reason: string) =>

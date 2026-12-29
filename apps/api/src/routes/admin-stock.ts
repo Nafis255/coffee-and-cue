@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   activityLogs,
   devices,
@@ -563,6 +563,23 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
     }
 
+    const usedByMenus = await db
+      .select({ menuId: menuItems.id, menuName: menuItems.name })
+      .from(recipeLines)
+      .innerJoin(menuItems, eq(recipeLines.menuItemId, menuItems.id))
+      .where(and(eq(recipeLines.ingredientId, id), isNull(menuItems.deletedAt)))
+      .limit(5);
+
+    if (usedByMenus.length > 0) {
+      const names = usedByMenus.map((m) => m.menuName).join(', ');
+      throw new ApiError(
+        'INVALID_TRANSITION',
+        409,
+        `Bahan tidak dapat dihapus karena masih dipakai pada resep menu aktif: ${names}`,
+        { menuItems: usedByMenus }
+      );
+    }
+
     const now = getNow();
     await db.update(ingredients).set({ deletedAt: now }).where(eq(ingredients.id, id));
     await db.insert(activityLogs).values({
@@ -604,8 +621,36 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
   app.get('/api/v1/stock/movements', async (c) => {
     await requirePermission(c, 'admin:stock');
     const ingredientId = c.req.query('ingredientId');
+    const cursor = c.req.query('cursor');
     const rawLimit = Number(c.req.query('limit') ?? '50');
     const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 50;
+
+    const conditions = [];
+    if (ingredientId) {
+      conditions.push(eq(stockMovements.ingredientId, ingredientId));
+    }
+    if (cursor) {
+      const sepIdx = cursor.indexOf('|');
+      const isoPart = sepIdx >= 0 ? cursor.slice(0, sepIdx) : cursor;
+      const idPart = sepIdx >= 0 ? cursor.slice(sepIdx + 1) : null;
+      const cursorDate = new Date(isoPart);
+      if (
+        Number.isNaN(cursorDate.getTime()) ||
+        (idPart !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idPart))
+      ) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'Cursor kartu stok tidak valid');
+      }
+      if (idPart) {
+        conditions.push(
+          or(
+            lt(stockMovements.createdAt, cursorDate),
+            and(eq(stockMovements.createdAt, cursorDate), lt(stockMovements.id, idPart))
+          )!
+        );
+      } else {
+        conditions.push(lt(stockMovements.createdAt, cursorDate));
+      }
+    }
 
     const baseQuery = db
       .select({
@@ -626,14 +671,22 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       .innerJoin(ingredients, eq(stockMovements.ingredientId, ingredients.id))
       .leftJoin(users, eq(stockMovements.userId, users.id));
 
-    const rows = ingredientId
-      ? await baseQuery
-          .where(eq(stockMovements.ingredientId, ingredientId))
-          .orderBy(desc(stockMovements.createdAt))
-          .limit(limit)
-      : await baseQuery.orderBy(desc(stockMovements.createdAt)).limit(limit);
+    const rawRows =
+      conditions.length > 0
+        ? await baseQuery
+            .where(and(...conditions))
+            .orderBy(desc(stockMovements.createdAt), desc(stockMovements.id))
+            .limit(limit + 1)
+        : await baseQuery
+            .orderBy(desc(stockMovements.createdAt), desc(stockMovements.id))
+            .limit(limit + 1);
 
-    return c.json({ movements: rows });
+    const hasMore = rawRows.length > limit;
+    const movements = rawRows.slice(0, limit);
+    const last = movements[movements.length - 1];
+    const nextCursor = hasMore && last ? `${last.createdAt.toISOString()}|${last.id}` : null;
+
+    return c.json({ movements, nextCursor, hasMore });
   });
 
   app.post('/api/v1/stock/purchases', async (c) => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, isNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { PgDatabase } from 'drizzle-orm/pg-core';
 import {
   activityLogs,
@@ -2176,25 +2176,44 @@ export async function handleSyncPull(
   };
 }
 
+function extractExecRows<T>(res: unknown): T[] {
+  if (Array.isArray(res)) return res as T[];
+  if (res && typeof res === 'object' && 'rows' in res && Array.isArray((res as { rows: unknown }).rows)) {
+    return (res as { rows: T[] }).rows;
+  }
+  return [];
+}
+
 /**
- * Helper to bump global master version for concurrent admin updates (TDD §9.3 #10).
+ * Atomically bumps global master version via PostgreSQL sequence `master_version_seq`
+ * for concurrent admin updates (TDD §9.3 #10, V3-HIGH-05).
+ * Safely bootstraps the sequence on in-memory unit-test DBs initialized from 0000_initial.sql only.
  */
 export async function nextMasterVersion(db: AppDb): Promise<number> {
-  const [m, t, r, u, s] = await Promise.all([
-    db.select({ v: menuItems.version }).from(menuItems).orderBy(desc(menuItems.version)).limit(1),
-    db.select({ v: playTables.version }).from(playTables).orderBy(desc(playTables.version)).limit(1),
-    db.select({ v: ratePlans.version }).from(ratePlans).orderBy(desc(ratePlans.version)).limit(1),
-    db.select({ v: users.version }).from(users).orderBy(desc(users.version)).limit(1),
-    db.select({ v: settings.version }).from(settings).orderBy(desc(settings.version)).limit(1),
-  ]);
-  const currentMax = Math.max(
-    m[0]?.v ?? 0,
-    t[0]?.v ?? 0,
-    r[0]?.v ?? 0,
-    u[0]?.v ?? 0,
-    s[0]?.v ?? 0
+  const regRes = await db.execute(
+    sql`SELECT to_regclass('public.master_version_seq')::text AS reg`
   );
-  return currentMax + 1;
+  const reg = extractExecRows<{ reg: string | null }>(regRes)[0]?.reg;
+  if (!reg) {
+    await db.execute(sql`CREATE SEQUENCE IF NOT EXISTS master_version_seq START WITH 1 INCREMENT BY 1`);
+    await db.execute(sql`
+      SELECT setval(
+        'master_version_seq',
+        GREATEST(
+          COALESCE((SELECT MAX(version) FROM menu_items), 1),
+          COALESCE((SELECT MAX(version) FROM play_tables), 1),
+          COALESCE((SELECT MAX(version) FROM rate_plans), 1),
+          COALESCE((SELECT MAX(version) FROM users), 1),
+          COALESCE((SELECT MAX(version) FROM settings), 1),
+          1
+        ),
+        true
+      )
+    `);
+  }
+  const nextRes = await db.execute(sql`SELECT nextval('master_version_seq')::int AS v`);
+  const nextVal = Number(extractExecRows<{ v: number | string }>(nextRes)[0]?.v ?? 2);
+  return nextVal;
 }
 
 export { lte };
