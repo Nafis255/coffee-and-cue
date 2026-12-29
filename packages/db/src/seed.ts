@@ -303,13 +303,18 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
   let logSeq = 1;
 
   // End date: current operational day (06:00 WITA boundary) so demo data always lands on today
+  // Dynamic operational end date anchored to WITA operational day (06:00 WITA = UTC+8 - 6h = UTC+2)
+  // so demo data always lands on today regardless of host/Docker container timezone (V3-CRIT-01).
+  const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
+  const witaDate = (y: number, m: number, day: number, h = 0, min = 0) =>
+    new Date(Date.UTC(y, m, day, h, min) - WITA_OFFSET_MS);
+
   const opNow = new Date(Date.now() + 2 * 60 * 60 * 1000);
-  const endDate = new Date(opNow.getUTCFullYear(), opNow.getUTCMonth(), opNow.getUTCDate());
-  const startDate = new Date(endDate);
-  startDate.setDate(startDate.getDate() - (days - 1));
+  const endDate = new Date(Date.UTC(opNow.getUTCFullYear(), opNow.getUTCMonth(), opNow.getUTCDate()));
+  const startDate = new Date(endDate.getTime() - (days - 1) * 24 * 60 * 60 * 1000);
 
   // Initial opening stock purchase (large enough to keep balances healthy)
-  const initialTime = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate(), 8, 0);
+  const initialTime = witaDate(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate(), 8, 0);
   for (const ing of ingredientRows) {
     const qty = ing.baseUnit === 'pcs' ? 2000 : 120_000;
     runningStock.set(ing.id, qty);
@@ -336,17 +341,19 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
   ];
 
   for (let d = 0; d < days; d++) {
-    const cur = new Date(startDate);
-    cur.setDate(startDate.getDate() + d);
-    const dow = cur.getDay();
+    const cur = new Date(startDate.getTime() + d * 24 * 60 * 60 * 1000);
+    const cy = cur.getUTCFullYear();
+    const cm = cur.getUTCMonth();
+    const cd = cur.getUTCDate();
+    const dow = cur.getUTCDay();
     const isWeekend = dow === 0 || dow === 6;
     const trendFactor = 0.82 + (d / Math.max(1, days - 1)) * 0.36;
 
-    // 1 shift per day (10:00 - 02:00 next day)
+    // 1 shift per day (10:00 - 02:00 next day WITA)
     const shiftId = detUuid(9, shiftSeq++);
     const cashierId = d % 2 === 0 ? userIds.cashier1 : userIds.cashier2;
-    const openedAt = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), 10, 0);
-    const closedAt = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 2, 10);
+    const openedAt = witaDate(cy, cm, cd, 10, 0);
+    const closedAt = witaDate(cy, cm, cd + 1, 2, 10);
     let shiftCashApplied = 0;
 
     // A) Billiard table sessions (non-overlapping slots per table)
@@ -355,7 +362,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
         const playProb = (isWeekend ? 0.52 : 0.34) * trendFactor;
         if (rand() > playProb) continue;
 
-        const startedAt = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), slot.startH, slot.startM);
+        const startedAt = witaDate(cy, cm, cd, slot.startH, slot.startM);
         const endedAt = new Date(startedAt.getTime() + slot.durMin * 60_000);
         const charge = calculateSessionCharge({
           tableType: tb.type,
@@ -470,7 +477,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
     for (let o = 0; o < cafeOrdersToday; o++) {
       const hour = 10 + Math.floor(rand() * 14);
       const min = Math.floor(rand() * 60);
-      const createdAt = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), hour, min);
+      const createdAt = witaDate(cy, cm, cd, hour, min);
       const orderId = detUuid(10, orderSeq++);
       const itemCount = 1 + Math.floor(rand() * 3);
       const calcLines: { id: string; qty: number; unitPrice: number; taxCategory: 'fnb'; status: 'active' | 'void' }[] = [];

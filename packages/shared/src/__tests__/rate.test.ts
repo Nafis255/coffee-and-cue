@@ -49,9 +49,9 @@ const PLANS: RatePlan[] = [
   },
 ];
 
-// Local date helper (year, monthIndex 0-11, day, hour, min, sec)
+// WITA (UTC+8) date helper (year, monthIndex 0-11, day, hour, min, sec) - OS-timezone independent
 const dt = (y: number, mo: number, d: number, h: number, m = 0, s = 0) =>
-  new Date(y, mo, d, h, m, s);
+  new Date(Date.UTC(y, mo, d, h, m, s) - 480 * 60_000);
 
 describe('calculateSessionCharge (TDD 7.4 mandatory rate cases)', () => {
   it('1. single rate plan', () => {

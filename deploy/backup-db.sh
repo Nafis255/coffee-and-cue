@@ -11,6 +11,27 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
+# Load ${REPO_ROOT}/.env safely when invoked from cron without pre-exported environment variables (V3-CRIT-05)
+ENV_FILE="${BACKUP_ENV_FILE:-${REPO_ROOT}/.env}"
+if [ -f "$ENV_FILE" ]; then
+  while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+    line="${raw_line%$'\r'}"
+    case "$line" in
+      ''|'#'*) continue ;;
+    esac
+    if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      val="${BASH_REMATCH[2]}"
+      if [[ "$val" =~ ^\"(.*)\"$ ]] || [[ "$val" =~ ^\'(.*)\'$ ]]; then
+        val="${BASH_REMATCH[1]}"
+      fi
+      if [ -z "${!key+x}" ]; then
+        export "${key}=${val}"
+      fi
+    fi
+  done < "$ENV_FILE"
+fi
+
 STAMP=$(date -u +"%Y%m%dT%H%M%SZ")
 BACKUP_DIR="${BACKUP_DIR:-${REPO_ROOT}/backups}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
@@ -30,6 +51,14 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+
+# Fail closed when off-site backups are required in production (blocks silent local-only cron dumps)
+if [ "${BACKUP_REQUIRE_OFFSITE:-false}" = "true" ]; then
+  if [ -z "${BACKUP_S3_BUCKET:-}" ] || [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then
+    echo "ERROR: BACKUP_REQUIRE_OFFSITE=true requires both BACKUP_S3_BUCKET and BACKUP_ENCRYPTION_KEY." >&2
+    exit 1
+  fi
+fi
 
 # Fail closed before dumping if off-site upload is configured without encryption
 if [ -n "${BACKUP_S3_BUCKET:-}" ] && [ -z "${BACKUP_ENCRYPTION_KEY:-}" ]; then

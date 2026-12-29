@@ -14,9 +14,12 @@ services:
     networks:
       - edge
     depends_on:
-      - web
-      - pos
-      - api
+      web:
+        condition: service_started
+      pos:
+        condition: service_started
+      api:
+        condition: service_healthy
 
   web:
     build:
@@ -45,13 +48,16 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
+      TZ: Asia/Makassar
       PORT: 3001
+      APP_VERSION: ${APP_VERSION:-1.0.0}
       APP_URL: ${APP_URL:-http://localhost}
       TRUST_PROXY: ${TRUST_PROXY:-true}
-      DATABASE_URL: ${DATABASE_URL:-postgres://coffeecue:coffeecue_secret@postgres:5432/coffeecue}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-coffeecue}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-coffeecue}}
       REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379}
-      SESSION_SECRET: ${SESSION_SECRET:-change-me-in-production}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
       DEMO_MODE: ${DEMO_MODE:-false}
+      ALLOW_PRODUCTION_DEMO: ${ALLOW_PRODUCTION_DEMO:-false}
       DEMO_SEED_DAYS: ${DEMO_SEED_DAYS:-14}
       INITIAL_OWNER_EMAIL: ${INITIAL_OWNER_EMAIL:-}
       INITIAL_OWNER_PASSWORD: ${INITIAL_OWNER_PASSWORD:-}
@@ -78,7 +84,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-coffeecue}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coffeecue_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-coffeecue}
     volumes:
       - pg_data:/var/lib/postgresql/data

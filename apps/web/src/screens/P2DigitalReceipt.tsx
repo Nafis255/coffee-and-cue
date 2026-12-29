@@ -148,19 +148,24 @@ const DEMO_RECEIPT: PublicReceiptResponse = {
   },
 };
 
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
+
 export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBack }) => {
+  const isDemoReceipt = IS_DEMO_MODE && token === 'demo';
   const [paperWidth, setPaperWidth] = useState<'80mm' | '58mm'>('80mm');
   const [data, setData] = useState<PublicReceiptResponse | null>(
-    token === 'demo' ? DEMO_RECEIPT : null
+    isDemoReceipt ? DEMO_RECEIPT : null
   );
-  const [loading, setLoading] = useState(token !== 'demo');
+  const [loading, setLoading] = useState(!isDemoReceipt);
   const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const feedbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (token === 'demo') {
+    if (isDemoReceipt) {
       setData(DEMO_RECEIPT);
       setLoading(false);
       setNotFound(false);

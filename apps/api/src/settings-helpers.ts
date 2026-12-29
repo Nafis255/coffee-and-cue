@@ -102,6 +102,8 @@ export async function loadRateConfig(db: AnyDb): Promise<{
   roundUpMinutes: number;
   minimumMinutes: number;
   holidays: string[];
+  operationalDayStartHour: number;
+  utcOffsetMinutes: number;
 }> {
   const map = await loadSettingsMap(db);
   const hours = map.get('business_hours') as { open?: string; close?: string } | undefined;
@@ -121,6 +123,10 @@ export async function loadRateConfig(db: AnyDb): Promise<{
     readNumber(map.get('session_min_minutes')) ??
     readNumber(map.get('minimum_minutes')) ??
     60;
+  const rawDayStart = readNumber(map.get('day_start_hour')) ?? 6;
+  const operationalDayStartHour = Math.min(23, Math.max(0, Math.round(rawDayStart)));
+  const rawUtcOffset = readNumber(map.get('utc_offset_minutes')) ?? 480;
+  const utcOffsetMinutes = Math.min(840, Math.max(-720, Math.round(rawUtcOffset)));
 
   return {
     openTime,
@@ -128,6 +134,8 @@ export async function loadRateConfig(db: AnyDb): Promise<{
     roundUpMinutes: Math.max(1, Math.round(roundUpMinutes)),
     minimumMinutes: Math.max(1, Math.round(minimumMinutes)),
     holidays,
+    operationalDayStartHour,
+    utcOffsetMinutes,
   };
 }
 

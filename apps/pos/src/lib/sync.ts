@@ -399,6 +399,16 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
       createdAt: string;
       paidAt: string | null;
       voidReason: string | null;
+      items?: Array<{
+        id: string;
+        menuItemId: string;
+        nameSnapshot: string;
+        taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
+        qty: number;
+        unitPrice: number;
+        status: 'active' | 'void';
+        voidReason: string | null;
+      }>;
     }> = [];
 
     while (hasMore && pages < 10) {
@@ -583,10 +593,25 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
       sessionsByOrderId.set(s.orderId, list);
     }
 
+    const serverOpenIds = new Set<string>();
     for (const ord of lastOpenOrders) {
+      serverOpenIds.add(ord.id);
       if (pendingOrderIds.has(ord.id)) continue;
       const existing = await posDb.orders.get(ord.id);
       const liveSessions = sessionsByOrderId.get(ord.id);
+      const serverItems: LocalOrder['items'] | undefined = Array.isArray(ord.items)
+        ? ord.items.map((it) => ({
+            id: it.id,
+            menuItemId: it.menuItemId,
+            name: it.nameSnapshot,
+            qty: it.qty,
+            unitPrice: it.unitPrice,
+            taxCategory: it.taxCategory,
+            status: it.status,
+            ...(it.voidReason ? { voidReason: it.voidReason } : {}),
+          }))
+        : undefined;
+
       if (!existing) {
         await posDb.orders.put({
           id: ord.id,
@@ -594,7 +619,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
           type: ord.type,
           dineInTable: ord.dineInTable,
           status: ord.status,
-          items: [],
+          items: serverItems ?? [],
           ...(liveSessions && liveSessions.length > 0 ? { sessions: liveSessions } : {}),
           subtotal: ord.subtotal,
           discount: ord.discount,
@@ -609,14 +634,40 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
           paidAt: ord.paidAt,
           voidReason: ord.voidReason,
         });
-      } else if (liveSessions && liveSessions.length > 0) {
-        const mergedSessions = [...(existing.sessions ?? [])];
-        for (const ls of liveSessions) {
-          const idx = mergedSessions.findIndex((x) => x.id === ls.id);
-          if (idx >= 0) mergedSessions[idx] = { ...mergedSessions[idx], ...ls };
-          else mergedSessions.push(ls);
-        }
-        await posDb.orders.put({ ...existing, sessions: mergedSessions });
+      } else {
+        const mergedSessions = liveSessions && liveSessions.length > 0
+          ? (() => {
+              const list = [...(existing.sessions ?? [])];
+              for (const ls of liveSessions) {
+                const idx = list.findIndex((x) => x.id === ls.id);
+                if (idx >= 0) list[idx] = { ...list[idx], ...ls };
+                else list.push(ls);
+              }
+              return list;
+            })()
+          : existing.sessions;
+        await posDb.orders.put({
+          ...existing,
+          items: serverItems ?? existing.items,
+          ...(mergedSessions ? { sessions: mergedSessions } : {}),
+          subtotal: ord.subtotal,
+          discount: ord.discount,
+          discountReason: ord.discountReason,
+          service: ord.service,
+          tax: ord.tax,
+          total: ord.total,
+          taxBreakdown: Array.isArray(ord.taxBreakdown) ? ord.taxBreakdown : existing.taxBreakdown,
+        });
+      }
+    }
+
+    // V3-CRIT-04: Evict stale local open orders that have no pending mutations and are no longer open on server
+    // (e.g. paid or voided from another POS tablet or Admin A10)
+    const localOpenOrders = await posDb.orders.where('status').equals('open').toArray();
+    for (const localOrd of localOpenOrders) {
+      if (pendingOrderIds.has(localOrd.id)) continue;
+      if (!serverOpenIds.has(localOrd.id)) {
+        await posDb.orders.delete(localOrd.id);
       }
     }
 

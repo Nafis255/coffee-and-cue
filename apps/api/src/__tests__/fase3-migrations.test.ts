@@ -32,23 +32,32 @@ describe('Fase 3 Versioned SQL Migrations (@coffee-and-cue/db)', () => {
     expect(files.map((f) => f.id)).toEqual([
       '0000_initial.sql',
       '0001_commercial_hardening.sql',
+      '0002_wave1_deactivation_grace.sql',
     ]);
 
     const client = new PGlite();
     const executor = wrapPgliteExecutor(client);
 
     const first = await runVersionedMigrations(executor);
-    expect(first.applied).toEqual(['0000_initial.sql', '0001_commercial_hardening.sql']);
+    expect(first.applied).toEqual([
+      '0000_initial.sql',
+      '0001_commercial_hardening.sql',
+      '0002_wave1_deactivation_grace.sql',
+    ]);
     expect(first.alreadyApplied).toEqual([]);
 
     const second = await runVersionedMigrations(executor);
     expect(second.applied).toEqual([]);
-    expect(second.alreadyApplied).toEqual(['0000_initial.sql', '0001_commercial_hardening.sql']);
+    expect(second.alreadyApplied).toEqual([
+      '0000_initial.sql',
+      '0001_commercial_hardening.sql',
+      '0002_wave1_deactivation_grace.sql',
+    ]);
 
     const tracked = await client.query<{ id: string; checksum: string }>(
       'SELECT id, checksum FROM schema_migrations ORDER BY id ASC'
     );
-    expect(tracked.rows).toHaveLength(2);
+    expect(tracked.rows).toHaveLength(3);
     expect(tracked.rows[0]?.checksum).toHaveLength(64);
     await client.close();
   });
@@ -62,7 +71,10 @@ describe('Fase 3 Versioned SQL Migrations (@coffee-and-cue/db)', () => {
     const result = await runVersionedMigrations(executor);
 
     expect(result.alreadyApplied).toEqual(['0000_initial.sql']);
-    expect(result.applied).toEqual(['0001_commercial_hardening.sql']);
+    expect(result.applied).toEqual([
+      '0001_commercial_hardening.sql',
+      '0002_wave1_deactivation_grace.sql',
+    ]);
     await client.close();
   });
 });

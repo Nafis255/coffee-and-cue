@@ -46,6 +46,7 @@ export const users = pgTable('users', {
   pinVerifier: text('pin_verifier'),
   pinProofSalt: text('pin_proof_salt'),
   pinProofKey: text('pin_proof_key'),
+  previousPinProofKey: text('previous_pin_proof_key'),
   sessionVersion: integer('session_version').notNull().default(1),
   active: boolean('active').notNull().default(true),
   deactivatedAt: timestamp('deactivated_at', { withTimezone: true }),

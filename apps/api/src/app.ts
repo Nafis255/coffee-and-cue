@@ -68,7 +68,7 @@ const syncCommandSchema = z.object({
   retryOf: z.string().uuid().optional(),
   approverUserId: z.string().uuid().optional(),
   approverProof: z.string().min(1).optional(),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
 });
 
 const syncPushBodySchema = z.object({
@@ -438,6 +438,10 @@ export function createApp(options: CreateAppOptions) {
     if (err instanceof ApiError) {
       return c.json(formatErrorBody(err, requestId), err.httpStatus as 400);
     }
+    if (err instanceof SyntaxError) {
+      const apiErr = new ApiError('VALIDATION_FAILED', 400, 'Format JSON permintaan tidak valid');
+      return c.json(formatErrorBody(apiErr, requestId), 400);
+    }
     if (err instanceof z.ZodError) {
       const apiErr = new ApiError('VALIDATION_FAILED', 400, 'Payload permintaan tidak valid', {
         issues: err.issues.slice(0, 15).map((issue) => ({
@@ -557,22 +561,37 @@ export function createApp(options: CreateAppOptions) {
     );
   }
 
+  let healthCache: { checkedAtMs: number; database: 'ok' | 'degraded' } | null = null;
+  const HEALTH_CACHE_TTL_MS = 3_000;
+
   app.get('/api/v1/health', async (c) => {
-    let database: 'ok' | 'degraded' = 'ok';
-    try {
-      await db.select({ id: settings.key }).from(settings).limit(1);
-    } catch {
-      database = 'degraded';
+    const nowMs = Date.now();
+    let database: 'ok' | 'degraded';
+    if (healthCache && nowMs - healthCache.checkedAtMs < HEALTH_CACHE_TTL_MS) {
+      database = healthCache.database;
+    } else {
+      database = 'ok';
+      try {
+        await db.select({ id: settings.key }).from(settings).limit(1);
+      } catch {
+        database = 'degraded';
+      }
+      healthCache = { checkedAtMs: nowMs, database };
     }
-    return c.json({
-      ok: database === 'ok',
-      service: 'coffee-and-cue-api',
-      version: APP_VERSION,
-      database,
-      redis: jobQueue ? jobQueue.status() : process.env.REDIS_URL ? 'configured' : 'local_fallback',
-      demoMode,
-      serverTime: getNow().toISOString(),
-    });
+
+    const ok = database === 'ok';
+    return c.json(
+      {
+        ok,
+        service: 'coffee-and-cue-api',
+        version: APP_VERSION,
+        database,
+        redis: jobQueue ? jobQueue.status() : process.env.REDIS_URL ? 'configured' : 'local_fallback',
+        demoMode,
+        serverTime: getNow().toISOString(),
+      },
+      ok ? 200 : 503
+    );
   });
 
   app.post('/api/v1/auth/demo', async (c) => {
@@ -1038,6 +1057,7 @@ export function createApp(options: CreateAppOptions) {
   });
 
   app.get('/api/v1/public/receipts/:token', async (c) => {
+    c.header('Cache-Control', 'no-store, private');
     const token = c.req.param('token');
     if (!isValidReceiptToken(token)) {
       throw new ApiError('NOT_FOUND', 404, 'Struk tidak ditemukan');

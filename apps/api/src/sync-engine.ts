@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, isNull, lte, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, ne } from 'drizzle-orm';
 import type { PgDatabase } from 'drizzle-orm/pg-core';
 import {
   activityLogs,
@@ -106,12 +106,19 @@ export interface SyncPullOutput {
     playTables: Array<typeof playTables.$inferSelect>;
     ratePlans: Array<typeof ratePlans.$inferSelect>;
     users: Array<
-      Omit<typeof users.$inferSelect, 'pinProofKey' | 'pinVerifier' | 'passwordHash' | 'sessionVersion'>
+      Omit<
+        typeof users.$inferSelect,
+        'pinProofKey' | 'previousPinProofKey' | 'pinVerifier' | 'passwordHash' | 'sessionVersion'
+      >
     >;
     settings: Array<typeof settings.$inferSelect>;
   };
   activeSessions: Array<typeof tableSessions.$inferSelect>;
-  openOrders: Array<typeof orders.$inferSelect>;
+  openOrders: Array<
+    typeof orders.$inferSelect & {
+      items: Array<typeof orderItems.$inferSelect>;
+    }
+  >;
 }
 
 const CLOCK_WARN_THRESHOLD_MS = 5 * 60_000;
@@ -321,6 +328,33 @@ export async function recordStockMovementsForOrder(
   type: 'sale' | 'void_return',
   effectiveAt: Date
 ) {
+  // V3-HIGH-03: On void_return, reverse the exact original 'sale' stock_movements rows
+  // so recipe edits or subsequent HPP changes never corrupt stock/COGS ledgers.
+  if (type === 'void_return') {
+    const originalSales = await db
+      .select()
+      .from(stockMovements)
+      .where(and(eq(stockMovements.orderId, orderId), eq(stockMovements.type, 'sale')));
+    if (originalSales.length > 0) {
+      for (const s of originalSales) {
+        const returnQty = Math.abs(s.qty);
+        if (returnQty <= 0) continue;
+        await db.insert(stockMovements).values({
+          id: randomUUID(),
+          ingredientId: s.ingredientId,
+          orderId,
+          userId,
+          type: 'void_return',
+          qty: returnQty,
+          unitCostPer1000: s.unitCostPer1000,
+          note: `Void return order ${orderId}`,
+          createdAt: effectiveAt,
+        });
+      }
+      return;
+    }
+  }
+
   const items = await db
     .select()
     .from(orderItems)
@@ -731,9 +765,13 @@ async function applyCommand(
     case 'order.applyDiscount': {
       const orderId = String(p.orderId ?? '');
       const discount = Number(p.discount);
-      const reason = typeof p.reason === 'string' ? p.reason.trim() : null;
+      const rawReason = typeof p.reason === 'string' ? p.reason.trim() : '';
+      const reason = discount === 0 ? null : rawReason;
       if (!orderId || !Number.isInteger(discount) || discount < 0) {
         throw new ApiError('VALIDATION_FAILED', 400, 'orderId dan discount wajib valid');
+      }
+      if (discount > 0 && !reason) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'Alasan diskon wajib diisi saat diskon > 0');
       }
       const [order] = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
       if (!order) throw new ApiError('NOT_FOUND', 404, 'Pesanan tidak ditemukan');
@@ -764,8 +802,14 @@ async function applyCommand(
         }
       }
 
-      await db.update(orders).set({ discountReason: reason }).where(eq(orders.id, orderId));
-      const totals = await recalculateAndPersistOrder(db, orderId, discount);
+      let totals: Awaited<ReturnType<typeof recalculateAndPersistOrder>>;
+      if (discount === 0) {
+        totals = await recalculateAndPersistOrder(db, orderId, 0);
+        await db.update(orders).set({ discountReason: null }).where(eq(orders.id, orderId));
+      } else {
+        await db.update(orders).set({ discountReason: reason }).where(eq(orders.id, orderId));
+        totals = await recalculateAndPersistOrder(db, orderId, discount);
+      }
       if (discountApproverId) {
         await db.insert(activityLogs).values({
           id: randomUUID(),
@@ -793,8 +837,11 @@ async function applyCommand(
             reference?: string;
           }>)
         : [];
-      if (!orderId || !shiftId || rawPayments.length === 0) {
-        throw new ApiError('VALIDATION_FAILED', 400, 'orderId, shiftId, dan payments wajib diisi');
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const ALLOWED_METHODS = new Set(['cash', 'qris', 'transfer', 'debit']);
+
+      if (!orderId || !shiftId) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'orderId dan shiftId wajib diisi');
       }
       const [shiftRow] = await db.select().from(shifts).where(eq(shifts.id, shiftId)).limit(1);
       if (!shiftRow || shiftRow.closedAt) {
@@ -813,10 +860,30 @@ async function applyCommand(
       if (order.status !== 'open') {
         throw new ApiError('ORDER_NOT_OPEN', 422, 'Pesanan sudah tidak terbuka');
       }
+      if (order.total > 0 && rawPayments.length === 0) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'Minimal satu metode pembayaran wajib diisi');
+      }
 
       for (const pm of rawPayments) {
+        if (!pm || typeof pm.id !== 'string' || !UUID_RE.test(pm.id)) {
+          throw new ApiError('VALIDATION_FAILED', 400, 'ID pembayaran harus berformat UUID valid');
+        }
+        if (!ALLOWED_METHODS.has(pm.method)) {
+          throw new ApiError('VALIDATION_FAILED', 400, 'Metode pembayaran tidak valid');
+        }
         if (!Number.isInteger(pm.amount) || pm.amount < 0 || (order.total > 0 && pm.amount <= 0)) {
           throw new ApiError('VALIDATION_FAILED', 400, 'Nominal pembayaran tidak valid');
+        }
+        if (
+          pm.tendered !== undefined &&
+          pm.tendered !== null &&
+          (!Number.isInteger(pm.tendered) || pm.tendered < pm.amount)
+        ) {
+          throw new ApiError(
+            'VALIDATION_FAILED',
+            400,
+            'Nominal uang diterima harus bilangan bulat >= nominal pembayaran'
+          );
         }
       }
 
@@ -852,6 +919,8 @@ async function applyCommand(
       }
 
       for (const pm of rawPayments) {
+        // V3-HIGH-02: Complimentary (Rp 0) orders skip inserting 0-amount rows to satisfy CHECK (amount > 0)
+        if (pm.amount === 0 && order.total === 0) continue;
         await db.insert(payments).values({
           id: pm.id,
           orderId,
@@ -1133,7 +1202,16 @@ async function applyCommand(
         .limit(1);
       if (!tableRow) throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
 
-      const newPlannedMinutes = (session.plannedMinutes ?? 60) + addMinutes;
+      if (session.plannedMinutes === null || session.plannedMinutes <= 0) {
+        throw new ApiError(
+          'INVALID_TRANSITION',
+          422,
+          'Perpanjangan durasi hanya berlaku untuk sesi paket (Timer Mundur), bukan sesi Open Time'
+        );
+      }
+
+      const oldPlannedMinutes = session.plannedMinutes;
+      const newPlannedMinutes = oldPlannedMinutes + addMinutes;
       if (newPlannedMinutes > 1440) {
         throw new ApiError(
           'VALIDATION_FAILED',
@@ -1152,21 +1230,65 @@ async function applyCommand(
         pricePerHour: rp.pricePerHour,
       }));
       const rateConfig = await loadRateConfig(db);
+      const isTransferredPrepaid =
+        Array.isArray(session.rateBreakdown) &&
+        session.rateBreakdown.some(
+          (row) =>
+            typeof row === 'object' &&
+            row !== null &&
+            (row as { note?: string }).note === 'transferred_prepaid'
+        );
+
       const plannedEnd = new Date(session.startedAt.getTime() + newPlannedMinutes * 60_000);
-      const charge = calculateSessionCharge({
-        tableType: tableRow.type,
-        startedAt: session.startedAt,
-        endedAt: plannedEnd,
-        ratePlans: sharedPlans,
-        ...rateConfig,
-      });
+      let charge: ReturnType<typeof calculateSessionCharge>;
+      try {
+        if (isTransferredPrepaid) {
+          // V3-HIGH-01: Only bill the newly added window so transferred remaining minutes are never double-billed
+          const extensionStart = new Date(
+            session.startedAt.getTime() + oldPlannedMinutes * 60_000
+          );
+          charge = calculateSessionCharge({
+            tableType: tableRow.type,
+            startedAt: extensionStart,
+            endedAt: plannedEnd,
+            ratePlans: sharedPlans,
+            ...rateConfig,
+            minimumMinutes: 0,
+          });
+        } else {
+          charge = calculateSessionCharge({
+            tableType: tableRow.type,
+            startedAt: session.startedAt,
+            endedAt: plannedEnd,
+            ratePlans: sharedPlans,
+            ...rateConfig,
+          });
+        }
+      } catch (err) {
+        if (
+          err instanceof RangeError &&
+          (err.message.includes('NO_RATE_FOR_TIME') ||
+            err.message.includes('NO_RATE_PLAN_FOR_MINUTE'))
+        ) {
+          throw new ApiError('NO_RATE_FOR_TIME', 422, err.message);
+        }
+        throw new ApiError(
+          'RATE_PLAN_INVALID',
+          422,
+          err instanceof Error ? err.message : 'Tarif tidak valid untuk perpanjangan sesi'
+        );
+      }
+
+      const nextAmount = isTransferredPrepaid ? session.amount + charge.totalAmount : charge.totalAmount;
+      const existingRows = Array.isArray(session.rateBreakdown) ? session.rateBreakdown : [];
+      const nextBreakdown = isTransferredPrepaid ? [...existingRows, ...charge.rows] : charge.rows;
 
       await db
         .update(tableSessions)
         .set({
           plannedMinutes: newPlannedMinutes,
-          amount: charge.totalAmount,
-          rateBreakdown: charge.rows,
+          amount: nextAmount,
+          rateBreakdown: nextBreakdown,
         })
         .where(eq(tableSessions.id, sessionId));
 
@@ -1174,7 +1296,7 @@ async function applyCommand(
       return {
         sessionId,
         plannedMinutes: newPlannedMinutes,
-        amount: charge.totalAmount,
+        amount: nextAmount,
         orderTotal: totals.total,
       };
     }
@@ -1432,14 +1554,21 @@ async function applyCommand(
       }));
       const rateConfig = await loadRateConfig(db);
 
+      const moveEndAt =
+        effectiveAt.getTime() > fromSession.startedAt.getTime()
+          ? effectiveAt
+          : fromSession.startedAt;
+
       let charge: ReturnType<typeof calculateSessionCharge>;
       try {
         charge = calculateSessionCharge({
           tableType: fromTable.type,
           startedAt: fromSession.startedAt,
-          endedAt: effectiveAt,
+          endedAt: moveEndAt,
           ratePlans: sharedPlans,
           ...rateConfig,
+          // Avoid double-charging 60m minimum across intermediate table moves
+          minimumMinutes: 0,
         });
       } catch (err) {
         if (
@@ -1455,7 +1584,7 @@ async function applyCommand(
       await db
         .update(tableSessions)
         .set({
-          endedAt: effectiveAt,
+          endedAt: moveEndAt,
           amount: charge.totalAmount,
           rateBreakdown: charge.rows,
         })
@@ -1466,7 +1595,7 @@ async function applyCommand(
         tableId: toTableId,
         orderId: fromSession.orderId,
         taxCategory: toTable.taxCategory,
-        startedAt: effectiveAt,
+        startedAt: moveEndAt,
         amount: 0,
         rateBreakdown: [],
       });
@@ -1576,17 +1705,28 @@ export async function handleSyncPush(
         .where(eq(users.id, cmd.actorUserId))
         .limit(1);
 
-      if (
-        !actor ||
-        !verifyActorProof(actor.pinProofKey, cmd.actorProof, {
-          mutationId: cmd.mutationId,
-          seq: cmd.seq,
-          type: cmd.type,
-          actorUserId: cmd.actorUserId,
-          occurredAt: cmd.occurredAt,
-          payload: cmd.payload,
-        })
-      ) {
+      const proofParams = {
+        mutationId: cmd.mutationId,
+        seq: cmd.seq,
+        type: cmd.type,
+        actorUserId: cmd.actorUserId,
+        occurredAt: cmd.occurredAt,
+        payload: cmd.payload,
+      };
+      const allowGracePreviousKey =
+        Boolean(actor) &&
+        !actor!.active &&
+        actor!.deactivatedAt !== null &&
+        Boolean(actor!.previousPinProofKey) &&
+        serverNow.getTime() - actor!.deactivatedAt!.getTime() <= MAX_DEACTIVATION_GRACE_MS;
+
+      const actorProofOk =
+        Boolean(actor) &&
+        (verifyActorProof(actor!.pinProofKey, cmd.actorProof, proofParams) ||
+          (allowGracePreviousKey &&
+            verifyActorProof(actor!.previousPinProofKey, cmd.actorProof, proofParams)));
+
+      if (!actor || !actorProofOk) {
         const errPayload = {
           code: 'FORBIDDEN' as ErrorCode,
           message: 'Bukti aktor (actorProof) tidak valid atau pengguna tidak dikenal',
@@ -2001,6 +2141,21 @@ export async function handleSyncPull(
     for (const r of settingRows) if (r.version > nextCursor) nextCursor = r.version;
   }
 
+  const openOrderIds = openOrders.map((o) => o.id);
+  const openOrderItemRows =
+    openOrderIds.length > 0
+      ? await db
+          .select()
+          .from(orderItems)
+          .where(inArray(orderItems.orderId, openOrderIds))
+      : [];
+  const itemsByOrderId = new Map<string, Array<typeof orderItems.$inferSelect>>();
+  for (const it of openOrderItemRows) {
+    const list = itemsByOrderId.get(it.orderId) ?? [];
+    list.push(it);
+    itemsByOrderId.set(it.orderId, list);
+  }
+
   return {
     serverTime: new Date().toISOString(),
     cursor,
@@ -2014,7 +2169,10 @@ export async function handleSyncPull(
       settings: outSettingRows.filter((s) => ALLOWED_SETTING_KEYS.has(s.key)),
     },
     activeSessions,
-    openOrders,
+    openOrders: openOrders.map((o) => ({
+      ...o,
+      items: itemsByOrderId.get(o.id) ?? [],
+    })),
   };
 }
 

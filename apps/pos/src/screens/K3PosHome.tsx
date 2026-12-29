@@ -88,11 +88,15 @@ export function K3PosHome({
   const [dineInTable, setDineInTable] = useState(editingOrder?.dineInTable ?? 'M-04');
   const [cart, setCart] = useState<CartLine[]>(() => {
     if (!editingOrder) return [];
-    return editingOrder.items
-      .filter((it) => it.status === 'active')
-      .map((it) => {
+    const byMenu = new Map<string, CartLine>();
+    for (const it of editingOrder.items) {
+      if (it.status !== 'active') continue;
+      const existing = byMenu.get(it.menuItemId);
+      if (existing) {
+        existing.qty += it.qty;
+      } else {
         const found = menus.find((m) => m.id === it.menuItemId);
-        return {
+        byMenu.set(it.menuItemId, {
           menuItem: found ?? {
             id: it.menuItemId,
             category: 'Menu',
@@ -102,8 +106,10 @@ export function K3PosHome({
             active: true,
           },
           qty: it.qty,
-        };
-      });
+        });
+      }
+    }
+    return Array.from(byMenu.values());
   });
   const [discountText, setDiscountText] = useState(editingOrder ? String(editingOrder.discount) : '0');
   const [discountReason, setDiscountReason] = useState(editingOrder?.discountReason ?? '');

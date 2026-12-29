@@ -23,7 +23,7 @@ export const SyncCommandSchema = z.object({
   actorUserId: UuidSchema,
   actorProof: z.string().min(1),
   createdAt: z.string().datetime(),
-  payload: z.record(z.unknown()),
+  payload: z.record(z.string(), z.unknown()),
 });
 
 export const SyncPushRequestSchema = z.object({

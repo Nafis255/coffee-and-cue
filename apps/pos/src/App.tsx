@@ -279,39 +279,59 @@ export function App() {
     if (!activeUser || !activeShift) return;
 
     const prevItems = editingOrder?.items ?? [];
-    const prevByMenuId = new Map(
-      prevItems.filter((i) => i.status === 'active').map((i) => [i.menuItemId, i])
-    );
-
+    const prevActiveItems = prevItems.filter((i) => i.status === 'active');
     const prevVoidItems = prevItems.filter((i) => i.status === 'void');
-    const activeOrderItems = data.lines.map((l) => ({
-      id: prevByMenuId.get(l.menuItem.id)?.id ?? newUuid(),
-      menuItemId: l.menuItem.id,
-      name: l.menuItem.name,
-      qty: l.qty,
-      unitPrice: l.menuItem.price,
-      taxCategory: l.menuItem.taxCategory,
-      status: 'active' as const,
-    }));
-    const orderItems = [...activeOrderItems, ...prevVoidItems];
+    const prevQtyByMenuId = new Map<string, number>();
+    for (const it of prevActiveItems) {
+      prevQtyByMenuId.set(it.menuItemId, (prevQtyByMenuId.get(it.menuItemId) ?? 0) + it.qty);
+    }
 
-    // Compute delta items for order.addItems when editing an existing order (e.g. adding F&B to billiard table)
-    const addedDeltaItems = editingOrder
-      ? data.lines
-          .map((l) => {
-            const prevQty = prevByMenuId.get(l.menuItem.id)?.qty ?? 0;
-            const diff = l.qty - prevQty;
-            return diff > 0
-              ? {
-                  id: newUuid(),
-                  menuItemId: l.menuItem.id,
-                  qty: diff,
-                  unitPrice: l.menuItem.price,
-                }
-              : null;
-          })
-          .filter((x): x is NonNullable<typeof x> => x !== null)
-      : [];
+    let orderItems: LocalOrder['items'];
+    const addedDeltaItems: Array<{
+      id: string;
+      menuItemId: string;
+      qty: number;
+      unitPrice: number;
+    }> = [];
+
+    if (!editingOrder) {
+      orderItems = data.lines.map((l) => ({
+        id: newUuid(),
+        menuItemId: l.menuItem.id,
+        name: l.menuItem.name,
+        qty: l.qty,
+        unitPrice: l.menuItem.price,
+        taxCategory: l.menuItem.taxCategory,
+        status: 'active' as const,
+      }));
+    } else {
+      // V3-CRIT-02: Preserve existing order_item IDs and append added deltas as separate rows
+      // with identical UUIDs so server order_items stay 1:1 with local IndexedDB for voidItem.
+      const newlyAddedLocalItems: LocalOrder['items'] = [];
+      for (const l of data.lines) {
+        const prevQty = prevQtyByMenuId.get(l.menuItem.id) ?? 0;
+        const diff = l.qty - prevQty;
+        if (diff > 0) {
+          const newItemId = newUuid();
+          newlyAddedLocalItems.push({
+            id: newItemId,
+            menuItemId: l.menuItem.id,
+            name: l.menuItem.name,
+            qty: diff,
+            unitPrice: l.menuItem.price,
+            taxCategory: l.menuItem.taxCategory,
+            status: 'active' as const,
+          });
+          addedDeltaItems.push({
+            id: newItemId,
+            menuItemId: l.menuItem.id,
+            qty: diff,
+            unitPrice: l.menuItem.price,
+          });
+        }
+      }
+      orderItems = [...prevActiveItems, ...newlyAddedLocalItems, ...prevVoidItems];
+    }
 
     const existingSessions = editingOrder?.sessions ?? [];
     const totals = recomputeLocalOrderTotals(orderItems, existingSessions, data.discount, outletSettings);
@@ -373,7 +393,8 @@ export function App() {
       });
     }
 
-    if (totals.discount !== (editingOrder?.discount ?? 0) && totals.discount > 0) {
+    // V3-CRIT-03: Sync discount changes including clearing an existing discount back to 0
+    if (totals.discount !== (editingOrder?.discount ?? 0)) {
       await enqueueMutation({
         type: 'order.applyDiscount',
         actor: activeUser,
@@ -381,7 +402,10 @@ export function App() {
         payload: {
           orderId,
           discount: totals.discount,
-          reason: data.discountReason || 'Diskon kasir',
+          reason:
+            totals.discount > 0
+              ? data.discountReason || 'Diskon kasir'
+              : 'Hapus diskon',
         },
       });
     }

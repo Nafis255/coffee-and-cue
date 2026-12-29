@@ -500,14 +500,27 @@ export const api = {
     }),
 
   getUsers: () => apiFetch<{ users: ApiUserRow[] }>('/api/v1/users'),
-  createUser: (body: { name: string; role: 'owner' | 'manager' | 'cashier' | 'kitchen'; email?: string; pin?: string }) =>
+  createUser: (body: {
+    name: string;
+    role: 'owner' | 'manager' | 'cashier' | 'kitchen';
+    email?: string;
+    password?: string;
+    pin?: string;
+  }) =>
     apiFetch<{ user: ApiUserRow }>('/api/v1/users', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
   updateUser: (
     id: string,
-    body: Partial<{ name: string; role: string; email: string | null; active: boolean; pin: string }>
+    body: Partial<{
+      name: string;
+      role: string;
+      email: string | null;
+      password: string;
+      active: boolean;
+      pin: string;
+    }>
   ) =>
     apiFetch<{ user: ApiUserRow }>(`/api/v1/users/${id}`, {
       method: 'PATCH',

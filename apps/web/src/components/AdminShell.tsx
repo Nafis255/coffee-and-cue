@@ -173,7 +173,11 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     { id: 'A9', label: 'Laporan & Ekspor', icon: <BarChart3 className="w-[18px] h-[18px]" /> },
     { id: 'A10', label: 'Riwayat Pesanan', icon: <ReceiptText className="w-[18px] h-[18px]" /> },
     { id: 'A11', label: 'Riwayat Aktivitas', icon: <ShieldAlert className="w-[18px] h-[18px]" /> },
-    { id: 'A12', label: 'Pengguna & Pengaturan', icon: <Users className="w-[18px] h-[18px]" />, ownerOnly: true },
+    {
+      id: 'A12',
+      label: user.role === 'owner' ? 'Pengguna & Pengaturan' : 'Akun & Kata Sandi',
+      icon: <Users className="w-[18px] h-[18px]" />,
+    },
     { id: 'A13', label: 'Perangkat Kasir', icon: <MonitorSmartphone className="w-[18px] h-[18px]" /> },
   ];
   const navLinks = allNavLinks.filter((item) => !item.ownerOnly || user.role === 'owner');

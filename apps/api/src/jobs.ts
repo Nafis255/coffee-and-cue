@@ -169,16 +169,28 @@ export function createJobQueue(deps: {
     };
   }
 
-  let healthy = true;
+  let healthy = false;
   const queueConnection = createRedisClient(deps.redisUrl);
   const workerConnection = createRedisClient(deps.redisUrl);
   queueConnection.on('error', (err) => {
     healthy = false;
     logger.warn({ err: err.message }, 'redis_queue_connection_error');
   });
+  queueConnection.on('close', () => {
+    healthy = false;
+  });
+  queueConnection.on('end', () => {
+    healthy = false;
+  });
   workerConnection.on('error', (err) => {
     healthy = false;
     logger.warn({ err: err.message }, 'redis_worker_connection_error');
+  });
+  workerConnection.on('close', () => {
+    healthy = false;
+  });
+  workerConnection.on('end', () => {
+    healthy = false;
   });
   queueConnection.on('ready', () => {
     healthy = true;

@@ -131,13 +131,23 @@ const stockOpnameBatchSchema = z.object({
 
 const stockOpnameSchema = z.union([stockOpnameSingleSchema, stockOpnameBatchSchema]);
 
-const createUserSchema = z.object({
-  name: z.string().trim().min(2).max(80),
-  role: z.enum(['owner', 'manager', 'cashier', 'kitchen']),
-  email: z.string().email().optional(),
-  password: z.string().min(8).max(128).optional(),
-  pin: z.string().regex(/^\d{4,8}$/).optional(),
-});
+const createUserSchema = z
+  .object({
+    name: z.string().trim().min(2).max(80),
+    role: z.enum(['owner', 'manager', 'cashier', 'kitchen']),
+    email: z.string().email().optional(),
+    password: z.string().min(8).max(128).optional(),
+    pin: z.string().regex(/^\d{4,6}$/, 'PIN harus 4 sampai 6 digit angka').optional(),
+  })
+  .superRefine((val, ctx) => {
+    if ((val.role === 'owner' || val.role === 'manager') && !val.email) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['email'],
+        message: 'Email wajib diisi untuk peran Pemilik atau Manajer',
+      });
+    }
+  });
 
 const updateUserSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
@@ -767,7 +777,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
 
     const results = await db.transaction(async (tx) => {
       const out: Array<{
-        movementId: string;
+        movementId: string | null;
         ingredientId: string;
         previousBalance: number;
         countedQty: number;
@@ -788,7 +798,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         const delta = entry.countedQty - currentBalance;
         const movementId = randomUUID();
 
-        if (delta !== 0 || !('counts' in body)) {
+        if (delta !== 0) {
           await tx.insert(stockMovements).values({
             id: movementId,
             ingredientId: ing.id,
@@ -801,6 +811,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
           });
         }
 
+        const actualMovementId = delta !== 0 ? movementId : null;
         await tx.insert(activityLogs).values({
           id: randomUUID(),
           userId: actor.id,
@@ -808,7 +819,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
           entity: 'ingredient',
           entityId: ing.id,
           payload: {
-            movementId,
+            movementId: actualMovementId,
             previousBalance: currentBalance,
             countedQty: entry.countedQty,
             delta,
@@ -817,7 +828,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         });
 
         out.push({
-          movementId,
+          movementId: actualMovementId,
           ingredientId: ing.id,
           previousBalance: currentBalance,
           countedQty: entry.countedQty,
@@ -970,8 +981,11 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         updates.deactivatedAt = body.active ? null : getNow();
         if (!body.active) {
           bumpSessionVersion = true;
+          updates.previousPinProofKey = existing.pinProofKey;
           updates.pinProofSalt = randomBytes(8).toString('hex');
           updates.pinProofKey = randomBytes(24).toString('hex');
+        } else {
+          updates.previousPinProofKey = null;
         }
       }
       if (body.password !== undefined) {
@@ -982,6 +996,7 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
         const salt = randomBytes(8).toString('hex');
         updates.pinProofSalt = salt;
         updates.pinProofKey = randomBytes(24).toString('hex');
+        updates.previousPinProofKey = null;
         updates.pinVerifier = hashSecretScrypt(body.pin, salt);
         bumpSessionVersion = true;
       }

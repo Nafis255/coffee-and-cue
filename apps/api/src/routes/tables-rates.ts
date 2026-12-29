@@ -530,6 +530,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
           endedAt: endAt,
           ratePlans: toSharedRatePlans(dbPlans),
           ...rateConfig,
+          minimumMinutes: 0,
         });
         chargeAmount = charge.totalAmount;
         rateRows = charge.rows;
@@ -646,7 +647,10 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     } else {
       const dbPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
       const rateConfig = await loadRateConfig(db);
-      const endAt = now.getTime() > session.startedAt.getTime() ? now : session.startedAt;
+      const endAt =
+        now.getTime() > session.startedAt.getTime()
+          ? now
+          : new Date(session.startedAt.getTime() + 60_000);
 
       let charge: ReturnType<typeof calculateSessionCharge>;
       try {

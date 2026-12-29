@@ -52,14 +52,14 @@ const envSchema = z
     if (val.NODE_ENV === 'production') {
       if (!val.DATABASE_URL) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['DATABASE_URL'],
           message: 'DATABASE_URL wajib diisi di lingkungan production (TDD §10.2)',
         });
       }
       if (val.DEMO_MODE === 'true' && !val.ALLOW_PRODUCTION_DEMO) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['DEMO_MODE'],
           message:
             'DEMO_MODE=true dilarang di lingkungan production kecuali ALLOW_PRODUCTION_DEMO=true diset eksplisit',
@@ -69,7 +69,7 @@ const envSchema = z
         /change-?me|dev-coffee-cue|example|placeholder|^default|^secret$/i;
       if (val.SESSION_SECRET.length < 32 || placeholderSecretPattern.test(val.SESSION_SECRET)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           path: ['SESSION_SECRET'],
           message:
             'SESSION_SECRET produksi harus minimal 32 karakter acak yang aman (bukan placeholder)',

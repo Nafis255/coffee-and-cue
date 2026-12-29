@@ -30,6 +30,8 @@ export interface SessionChargeInput {
   holidays?: string[];
   /** Local hour when operational day begins (default 6 = 06:00) */
   operationalDayStartHour?: number;
+  /** Outlet UTC offset in minutes (default 480 = WITA UTC+8) */
+  utcOffsetMinutes?: number;
   /** Opening wall-clock time "HH:MM" (default "10:00") */
   openTime?: string;
   /** Closing wall-clock time "HH:MM" (default "02:00") */
@@ -65,25 +67,31 @@ export function parseTimeToOpMinutes(hhmm: string, opStartHour = 6): number {
   return adjustedHour * 60 + m;
 }
 
-function getOperationalDateAndMinute(date: Date, opStartHour = 6): {
+function getOperationalDateAndMinute(
+  date: Date,
+  opStartHour = 6,
+  utcOffsetMinutes = 480
+): {
   opDate: string;
   dayOfWeek: number;
   opMinute: number;
 } {
-  const local = new Date(date.getTime());
-  const h = local.getHours();
-  const m = local.getMinutes();
+  const shifted = new Date(date.getTime() + utcOffsetMinutes * 60_000);
+  const h = shifted.getUTCHours();
+  const m = shifted.getUTCMinutes();
 
-  const opDateObj = new Date(local.getFullYear(), local.getMonth(), local.getDate());
+  const opDateObj = new Date(
+    Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate())
+  );
   if (h < opStartHour) {
-    opDateObj.setDate(opDateObj.getDate() - 1);
+    opDateObj.setUTCDate(opDateObj.getUTCDate() - 1);
   }
 
-  const y = opDateObj.getFullYear();
-  const mo = String(opDateObj.getMonth() + 1).padStart(2, '0');
-  const da = String(opDateObj.getDate()).padStart(2, '0');
+  const y = opDateObj.getUTCFullYear();
+  const mo = String(opDateObj.getUTCMonth() + 1).padStart(2, '0');
+  const da = String(opDateObj.getUTCDate()).padStart(2, '0');
   const opDate = `${y}-${mo}-${da}`;
-  const dayOfWeek = opDateObj.getDay(); // 0=Sun, 6=Sat
+  const dayOfWeek = opDateObj.getUTCDay(); // 0=Sun, 6=Sat
   const opMinute = (h < opStartHour ? h + 24 : h) * 60 + m;
   return { opDate, dayOfWeek, opMinute };
 }
@@ -137,6 +145,7 @@ function resolvePlanForMinute(
 
 export function calculateSessionCharge(input: SessionChargeInput): SessionChargeResult {
   const opStartHour = input.operationalDayStartHour ?? 6;
+  const utcOffsetMinutes = input.utcOffsetMinutes ?? 480;
   const roundUpMinutes = input.roundUpMinutes ?? 15;
   const minimumMinutes = input.minimumMinutes ?? 60;
   const openMin = parseTimeToOpMinutes(input.openTime ?? '10:00', opStartHour);
@@ -150,7 +159,7 @@ export function calculateSessionCharge(input: SessionChargeInput): SessionCharge
     throw new RangeError('END_BEFORE_START: endedAt cannot be before startedAt');
   }
 
-  const startInfo = getOperationalDateAndMinute(input.startedAt, opStartHour);
+  const startInfo = getOperationalDateAndMinute(input.startedAt, opStartHour, utcOffsetMinutes);
   if (startInfo.opMinute < openMin || startInfo.opMinute >= closeMin) {
     throw new RangeError('OUTSIDE_OPENING_HOURS: session cannot start outside opening hours');
   }

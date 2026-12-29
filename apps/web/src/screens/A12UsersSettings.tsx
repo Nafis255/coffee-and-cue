@@ -54,14 +54,16 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
   const [newName, setNewName] = useState('');
   const [newRole, setNewRole] = useState<StaffRole>('cashier');
   const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [newPin, setNewPin] = useState('');
   const [creatingUser, setCreatingUser] = useState(false);
 
-  // Inline edit user / reset PIN state
+  // Inline edit user / reset PIN & password state
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState<StaffRole>('cashier');
   const [editEmail, setEditEmail] = useState('');
+  const [editPassword, setEditPassword] = useState('');
   const [editPin, setEditPin] = useState('');
   const [savingUser, setSavingUser] = useState(false);
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
@@ -252,6 +254,13 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
       setMsg({ type: 'err', text: 'Email wajib diisi untuk peran Pemilik atau Manajer.' });
       return;
     }
+    if ((newRole === 'owner' || newRole === 'manager') && newPassword.length < 8) {
+      setMsg({
+        type: 'err',
+        text: 'Kata sandi awal minimal 8 karakter wajib diisi untuk peran Pemilik atau Manajer.',
+      });
+      return;
+    }
 
     setCreatingUser(true);
     setMsg(null);
@@ -260,10 +269,12 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
         name: newName.trim(),
         role: newRole,
         email: newEmail.trim() || undefined,
+        password: newPassword || undefined,
         pin: newPin || undefined,
       });
       setNewName('');
       setNewEmail('');
+      setNewPassword('');
       setNewPin('');
       setMsg({ type: 'ok', text: 'Staf baru berhasil ditambahkan dan versi master diperbarui.' });
       await load();
@@ -282,6 +293,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
     setEditName(u.name);
     setEditRole(u.role as StaffRole);
     setEditEmail(u.email ?? '');
+    setEditPassword('');
     setEditPin('');
     setMsg(null);
   };
@@ -293,6 +305,10 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
       setMsg({ type: 'err', text: 'PIN baru harus terdiri dari 4 sampai 6 digit angka.' });
       return;
     }
+    if (editPassword && editPassword.length < 8) {
+      setMsg({ type: 'err', text: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
 
     setSavingUser(true);
     setMsg(null);
@@ -301,15 +317,18 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
         name: editName.trim(),
         role: editRole,
         email: editEmail.trim() ? editEmail.trim() : null,
+        ...(editPassword ? { password: editPassword } : {}),
         ...(editPin ? { pin: editPin } : {}),
       });
       setEditingUserId(null);
+      setEditPassword('');
       setEditPin('');
       setMsg({
         type: 'ok',
-        text: editPin
-          ? 'Profil staf & PIN baru berhasil diperbarui.'
-          : 'Profil staf berhasil diperbarui.',
+        text:
+          editPin || editPassword
+            ? 'Profil staf dan kredensial baru berhasil diperbarui.'
+            : 'Profil staf berhasil diperbarui.',
       });
       await load();
     } catch (err) {
@@ -494,6 +513,17 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 placeholder="PIN Kasir (4-6 digit)"
                 className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-mono outline-none"
               />
+              {(newRole === 'owner' || newRole === 'manager') && (
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Kata sandi awal admin (min. 8 karakter)"
+                  className="sm:col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+                />
+              )}
             </div>
             <button
               type="submit"
@@ -612,6 +642,19 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                             className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-mono font-normal text-[#2a1d15]"
                           />
                         </label>
+                        {(editRole === 'owner' || editRole === 'manager') && (
+                          <label className="sm:col-span-2 block text-[11px] font-semibold text-[#5c4536]">
+                            Reset Kata Sandi Admin (min. 8 karakter)
+                            <input
+                              type="password"
+                              minLength={8}
+                              value={editPassword}
+                              onChange={(e) => setEditPassword(e.target.value)}
+                              placeholder="Biarkan kosong jika tetap"
+                              className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-normal text-[#2a1d15]"
+                            />
+                          </label>
+                        )}
                       </div>
                       <div className="flex justify-end gap-2">
                         <button
