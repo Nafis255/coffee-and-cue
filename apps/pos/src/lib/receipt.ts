@@ -1,12 +1,16 @@
 import {
+  classifyMenuStation,
   formatOrderCode,
   isQzTrayAvailable,
   isValidPrinterBridgeUrl,
   listAvailableQzPrinters,
   NetworkPrinter,
   QzTrayPrinter,
+  renderCheckerTicketEscPos,
+  renderCheckerTicketHtml,
   renderReceiptEscPos,
   renderReceiptHtml,
+  type CheckerTicketModel,
   type EscPosRenderOptions,
   type ReceiptModel,
   type ReceiptPaperWidth,
@@ -122,23 +126,93 @@ export class PrinterPopupBlockedError extends Error {
 export class ScreenPreviewPrinter implements ThermalPrinterAdapter {
   readonly name = 'ScreenPreview' as const;
 
-  async print(
-    model: ReceiptModel,
-    width: ReceiptPaperWidth = '80mm',
-    _options?: EscPosRenderOptions
-  ): Promise<void> {
+  async printRaw(html: string): Promise<void> {
     if (typeof window === 'undefined') return;
+
+    // Prefer a hidden same-tab iframe so the print dialog always opens cleanly over the POS tab
+    // without spawning orphaned popups that block Chromium's shared main thread.
+    if (typeof document !== 'undefined' && document.body && typeof document.createElement === 'function') {
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.visibility = 'hidden';
+
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        window.setTimeout(() => {
+          iframe.remove();
+        }, 300);
+      };
+
+      await new Promise<void>((resolve) => {
+        let safetyTimer = 0;
+        const finish = () => {
+          window.clearTimeout(safetyTimer);
+          resolve();
+        };
+
+        iframe.onload = () => {
+          const frameWin = iframe.contentWindow;
+          if (!frameWin) {
+            cleanup();
+            finish();
+            return;
+          }
+          frameWin.addEventListener('afterprint', cleanup, { once: true });
+          window.setTimeout(() => {
+            try {
+              frameWin.focus();
+              frameWin.print();
+            } catch {
+              // Ignore print cancellation
+            } finally {
+              finish();
+              // Safety cleanup if browser does not fire afterprint
+              window.setTimeout(cleanup, 60_000);
+            }
+          }, 40);
+        };
+
+        safetyTimer = window.setTimeout(() => {
+          cleanup();
+          finish();
+        }, 5_000);
+
+        iframe.srcdoc = html;
+        document.body.appendChild(iframe);
+      });
+      return;
+    }
+
+    // Fallback for environments without DOM document
     const win = window.open('', '_blank', 'width=430,height=740');
     if (!win) {
       throw new PrinterPopupBlockedError();
     }
-    const html = renderReceiptHtml(model, width);
     win.document.open();
     win.document.write(html);
     win.document.close();
 
     const triggerPrint = () => {
       try {
+        win.addEventListener(
+          'afterprint',
+          () => {
+            try {
+              win.close();
+            } catch {
+              // Ignore close error
+            }
+          },
+          { once: true }
+        );
         win.focus();
         win.print();
       } catch {
@@ -151,6 +225,15 @@ export class ScreenPreviewPrinter implements ThermalPrinterAdapter {
     } else {
       win.addEventListener('load', triggerPrint, { once: true });
     }
+  }
+
+  async print(
+    model: ReceiptModel,
+    width: ReceiptPaperWidth = '80mm',
+    _options?: EscPosRenderOptions
+  ): Promise<void> {
+    const html = renderReceiptHtml(model, width);
+    await this.printRaw(html);
   }
 }
 
@@ -217,6 +300,81 @@ export async function printThermalReceipt(
     void flushOutbox();
   }
 
+  return model;
+}
+
+export async function buildPosCheckerTicketModel(
+  order: LocalOrder,
+  opts?: {
+    cashierName?: string;
+    isReprint?: boolean;
+  }
+): Promise<CheckerTicketModel> {
+  const [outlet, menuList] = await Promise.all([getOutletSettings(), posDb.menuItems.toArray()]);
+  const categoryByMenuId = new Map(menuList.map((m) => [m.id, m.category]));
+
+  const activeItems = order.items.filter((it) => it.status === 'active');
+  const tableLabel =
+    order.type === 'table_play'
+      ? `Biliar ${(order.sessions ?? []).map((s) => s.tableCode).filter(Boolean).join(', ') || '-'}`
+      : order.type === 'dine_in'
+        ? `Meja ${order.dineInTable || '-'}`
+        : 'Takeaway';
+
+  return {
+    storeName: outlet.outletName,
+    orderCode: formatOrderCode(order.id),
+    orderType: order.type,
+    tableLabel,
+    cashierName: opts?.cashierName ?? 'Kasir',
+    timestampIso: order.createdAt,
+    isReprint: opts?.isReprint,
+    items: activeItems.map((it) => {
+      const category = categoryByMenuId.get(it.menuItemId);
+      return {
+        name: it.name,
+        qty: it.qty,
+        category,
+        station: classifyMenuStation(category),
+      };
+    }),
+  };
+}
+
+export async function printCheckerTicket(
+  order: LocalOrder,
+  width?: ReceiptPaperWidth,
+  opts?: {
+    cashier?: LocalUser | null;
+    isReprint?: boolean;
+    adapter?: ThermalPrinterAdapter;
+  }
+): Promise<CheckerTicketModel> {
+  const [outlet, printerCfg] = await Promise.all([getOutletSettings(), getPrinterConfig()]);
+  const effectiveWidth: ReceiptPaperWidth =
+    width ??
+    (printerCfg.paperWidthOverride !== 'outlet_default'
+      ? printerCfg.paperWidthOverride
+      : outlet.receiptWidthMm === 58
+        ? '58mm'
+        : '80mm');
+
+  const model = await buildPosCheckerTicketModel(order, {
+    cashierName: opts?.cashier?.name,
+    isReprint: opts?.isReprint,
+  });
+  if (model.items.length === 0) {
+    throw new Error('Tidak ada item F&B aktif pada pesanan ini untuk dicetak ke dapur/bar.');
+  }
+
+  const html = renderCheckerTicketHtml(model, effectiveWidth);
+  const escBytes = renderCheckerTicketEscPos(model, effectiveWidth);
+  const adapter = opts?.adapter ?? resolveConfiguredPrinterAdapter(printerCfg);
+  if (adapter.printRaw) {
+    await adapter.printRaw(html, escBytes, effectiveWidth);
+  } else {
+    throw new Error(`Adapter printer ${adapter.name} tidak mendukung cetak tiket dapur/bar.`);
+  }
   return model;
 }
 

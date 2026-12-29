@@ -1,10 +1,20 @@
 import { useState } from 'react';
 import { can } from '@coffee-and-cue/shared';
-import { AlertCircle, CreditCard, Edit3, Printer, Trash2, X } from 'lucide-react';
+import {
+  CreditCard,
+  Edit3,
+  GitMerge,
+  Printer,
+  Scissors,
+  Trash2,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
 import type { LocalOrder, LocalOrderItem, LocalUser } from '../lib/db.js';
-import { printThermalReceipt } from '../lib/receipt.js';
+import { printCheckerTicket, printThermalReceipt } from '../lib/receipt.js';
 import { formatRp } from '../lib/sync.js';
 import { ManagerPinModal } from '../components/ManagerPinModal.js';
+import type { PosNotifyInput } from '../components/PosToast.js';
 
 interface K7OpenOrdersProps {
   orders: LocalOrder[];
@@ -16,6 +26,9 @@ interface K7OpenOrdersProps {
   onPayOrder: (order: LocalOrder) => void;
   onVoidOrder: (orderId: string, reason: string, approver?: LocalUser) => Promise<void>;
   onVoidOrderItem: (orderId: string, itemId: string, reason: string) => Promise<void>;
+  onSplitOrder: (sourceOrderId: string, itemIds: string[], newDineInTable?: string) => Promise<void>;
+  onMergeOrder: (sourceOrderId: string, targetOrderId: string) => Promise<void>;
+  onNotify: (toast: PosNotifyInput) => void;
 }
 
 const VOID_REASON_PRESETS = [
@@ -35,10 +48,12 @@ export function K7OpenOrders({
   onPayOrder,
   onVoidOrder,
   onVoidOrderItem,
+  onSplitOrder,
+  onMergeOrder,
+  onNotify,
 }: K7OpenOrdersProps) {
   const isNight = theme === 'night';
   const [tab, setTab] = useState<'open' | 'paid'>('open');
-  const [printErrorMsg, setPrintErrorMsg] = useState<string | null>(null);
   const [voidTarget, setVoidTarget] = useState<LocalOrder | null>(null);
   const [voidItemTarget, setVoidItemTarget] = useState<{
     order: LocalOrder;
@@ -46,6 +61,16 @@ export function K7OpenOrders({
   } | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [needApproverModal, setNeedApproverModal] = useState(false);
+
+  // Wave 3A: Split & Merge bill modal states
+  const [splitTarget, setSplitTarget] = useState<LocalOrder | null>(null);
+  const [splitSelectedIds, setSplitSelectedIds] = useState<string[]>([]);
+  const [splitNewLabel, setSplitNewLabel] = useState('');
+  const [splitBusy, setSplitBusy] = useState(false);
+
+  const [mergeSource, setMergeSource] = useState<LocalOrder | null>(null);
+  const [mergeTargetId, setMergeTargetId] = useState<string>('');
+  const [mergeBusy, setMergeBusy] = useState(false);
 
   const openOrders = orders.filter((o) => o.status === 'open');
   const paidOrders = orders.filter((o) => o.status === 'paid');
@@ -75,6 +100,84 @@ export function K7OpenOrders({
     setVoidItemTarget(null);
     setVoidReason('');
   };
+
+  const openSplitModal = (order: LocalOrder) => {
+    if (order.discount > 0) {
+      onNotify({
+        tone: 'warning',
+        message:
+          'Hapus diskon pada pesanan ini melalui tombol Ubah terlebih dahulu sebelum memisah tagihan.',
+      });
+      return;
+    }
+    setSplitTarget(order);
+    setSplitSelectedIds([]);
+    setSplitNewLabel(order.dineInTable ? `${order.dineInTable} (Pisah)` : '');
+  };
+
+  const confirmSplitOrder = async () => {
+    if (!splitTarget || splitSelectedIds.length === 0) return;
+    setSplitBusy(true);
+    try {
+      await onSplitOrder(splitTarget.id, splitSelectedIds, splitNewLabel.trim() || undefined);
+      onNotify({
+        tone: 'success',
+        message: `${splitSelectedIds.length} item berhasil dipisahkan menjadi tagihan terbuka baru.`,
+      });
+      setSplitTarget(null);
+      setSplitSelectedIds([]);
+      setSplitNewLabel('');
+    } catch (err) {
+      onNotify({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memisah tagihan.',
+      });
+    } finally {
+      setSplitBusy(false);
+    }
+  };
+
+  const openMergeModal = (order: LocalOrder) => {
+    if (order.discount > 0) {
+      onNotify({
+        tone: 'warning',
+        message:
+          'Hapus diskon pada pesanan ini melalui tombol Ubah terlebih dahulu sebelum menggabungkan tagihan.',
+      });
+      return;
+    }
+    const candidates = openOrders.filter((o) => o.id !== order.id);
+    setMergeSource(order);
+    setMergeTargetId(candidates[0]?.id ?? '');
+  };
+
+  const confirmMergeOrder = async () => {
+    if (!mergeSource || !mergeTargetId) return;
+    setMergeBusy(true);
+    try {
+      await onMergeOrder(mergeSource.id, mergeTargetId);
+      onNotify({
+        tone: 'success',
+        message: 'Dua tagihan berhasil digabungkan menjadi satu pesanan.',
+      });
+      setMergeSource(null);
+      setMergeTargetId('');
+    } catch (err) {
+      onNotify({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal menggabungkan tagihan.',
+      });
+    } finally {
+      setMergeBusy(false);
+    }
+  };
+
+  const getOrderBadgeLabel = (o: LocalOrder) =>
+    o.type === 'dine_in'
+      ? `Meja ${o.dineInTable ?? '-'}`
+      : o.type === 'table_play'
+        ? `Biliar ${(o.sessions ?? []).map((s) => s.tableCode).join(', ') || ''}`
+        : 'Takeaway';
 
   return (
     <div className="mx-auto max-w-6xl p-4">
@@ -106,22 +209,6 @@ export function K7OpenOrders({
           </button>
         </div>
       </div>
-
-      {printErrorMsg && (
-        <div className="mb-4 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-300 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{printErrorMsg}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPrintErrorMsg(null)}
-            className="rounded-full p-1 hover:bg-white/10 cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {visibleOrders.length === 0 ? (
         <div className={`rounded-3xl p-12 text-center text-sm opacity-65 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
@@ -205,62 +292,145 @@ export function K7OpenOrders({
                 </div>
 
                 {order.status === 'open' ? (
-                  <div className="mt-4 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onEditOrder(order)}
-                      className={`flex-1 inline-flex items-center justify-center gap-1 rounded-full py-2 text-xs font-semibold cursor-pointer ${
-                        isNight ? 'bg-white/8 hover:bg-white/14' : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/14'
-                      }`}
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      <span>Ubah</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={hasRunningSession}
-                      title={hasRunningSession ? 'Akhiri sesi meja di K4 terlebih dahulu' : undefined}
-                      onClick={() => onPayOrder(order)}
-                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-[#D9A66C] py-2 text-xs font-bold text-[#1A100A] disabled:opacity-40 cursor-pointer"
-                    >
-                      <CreditCard className="h-3.5 w-3.5" />
-                      <span>{hasRunningSession ? 'Meja Aktif' : 'Bayar'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={hasRunningSession}
-                      title={
-                        hasRunningSession
-                          ? 'Akhiri sesi meja di K4 terlebih dahulu sebelum membatalkan pesanan'
-                          : 'Void pesanan'
-                      }
-                      onClick={() => {
-                        setVoidReason('');
-                        setVoidTarget(order);
-                      }}
-                      aria-label="Void pesanan"
-                      className="rounded-full bg-red-500/15 p-2 text-red-400 hover:bg-red-500/25 disabled:opacity-35 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  <div className="mt-4 space-y-2">
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onEditOrder(order)}
+                        className={`flex-1 inline-flex items-center justify-center gap-1 rounded-full py-2 text-xs font-semibold cursor-pointer ${
+                          isNight ? 'bg-white/8 hover:bg-white/14' : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/14'
+                        }`}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>Ubah</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={hasRunningSession}
+                        title={
+                          hasRunningSession
+                            ? 'Akhiri sesi meja di tab Meja Biliar terlebih dahulu'
+                            : undefined
+                        }
+                        onClick={() => onPayOrder(order)}
+                        className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-[#D9A66C] py-2 text-xs font-bold text-[#1A100A] disabled:opacity-40 cursor-pointer"
+                      >
+                        <CreditCard className="h-3.5 w-3.5" />
+                        <span>{hasRunningSession ? 'Meja Aktif' : 'Bayar'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={hasRunningSession}
+                        title={
+                          hasRunningSession
+                            ? 'Akhiri sesi meja di tab Meja Biliar terlebih dahulu sebelum membatalkan pesanan'
+                            : 'Batalkan pesanan'
+                        }
+                        onClick={() => {
+                          setVoidReason('');
+                          setVoidTarget(order);
+                        }}
+                        aria-label="Batalkan pesanan"
+                        className="rounded-full bg-red-500/15 p-2 text-red-400 hover:bg-red-500/25 disabled:opacity-35 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex gap-1.5">
+                      {order.items.some((it) => it.status === 'active') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void printCheckerTicket(order, undefined, {
+                              cashier: activeUser,
+                            })
+                              .then(() => {
+                                onNotify({
+                                  tone: 'success',
+                                  message: 'Tiket dapur & bar dikirim ke printer.',
+                                });
+                              })
+                              .catch((err: unknown) => {
+                                onNotify({
+                                  tone: 'warning',
+                                  message:
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Gagal mencetak tiket dapur & bar.',
+                                });
+                              });
+                          }}
+                          title="Cetak tiket pesanan dapur & bar tanpa harga"
+                          className={`flex-1 inline-flex items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-semibold cursor-pointer ${
+                            isNight
+                              ? 'bg-white/6 hover:bg-white/12 text-[#E5D7C6]'
+                              : 'bg-[#1A100A]/6 hover:bg-[#1A100A]/12 text-[#3A271B]'
+                          }`}
+                        >
+                          <UtensilsCrossed className="h-3 w-3" />
+                          <span>Tiket Dapur</span>
+                        </button>
+                      )}
+                      {(order.items.filter((it) => it.status === 'active').length >= 2 ||
+                        (order.items.some((it) => it.status === 'active') &&
+                          (order.sessions?.length ?? 0) > 0)) && (
+                        <button
+                          type="button"
+                          onClick={() => openSplitModal(order)}
+                          title="Pisah sebagian item ke tagihan baru"
+                          className={`flex-1 inline-flex items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-semibold cursor-pointer ${
+                            isNight
+                              ? 'bg-white/6 hover:bg-white/12 text-[#E5D7C6]'
+                              : 'bg-[#1A100A]/6 hover:bg-[#1A100A]/12 text-[#3A271B]'
+                          }`}
+                        >
+                          <Scissors className="h-3 w-3" />
+                          <span>Pisah</span>
+                        </button>
+                      )}
+                      {openOrders.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={() => openMergeModal(order)}
+                          title="Gabungkan tagihan ini ke pesanan terbuka lain"
+                          className={`flex-1 inline-flex items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-semibold cursor-pointer ${
+                            isNight
+                              ? 'bg-white/6 hover:bg-white/12 text-[#E5D7C6]'
+                              : 'bg-[#1A100A]/6 hover:bg-[#1A100A]/12 text-[#3A271B]'
+                          }`}
+                        >
+                          <GitMerge className="h-3 w-3" />
+                          <span>Gabung</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-4 flex gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        setPrintErrorMsg(null);
                         void printThermalReceipt(order, undefined, {
                           cashier: activeUser,
                           isOffline,
                           isReprint: true,
-                        }).catch((err: unknown) => {
-                          setPrintErrorMsg(
-                            err instanceof Error
-                              ? err.message
-                              : 'Gagal mencetak ulang struk pada perangkat ini.'
-                          );
-                        });
+                        })
+                          .then(() => {
+                            onNotify({
+                              tone: 'success',
+                              message: 'Struk ulang dikirim ke printer.',
+                            });
+                          })
+                          .catch((err: unknown) => {
+                            onNotify({
+                              tone: 'warning',
+                              message:
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Gagal mencetak ulang struk pada perangkat ini.',
+                            });
+                          });
                       }}
                       className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold cursor-pointer ${
                         isNight ? 'bg-white/8 hover:bg-white/14' : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/14'
@@ -275,7 +445,7 @@ export function K7OpenOrders({
                       className="inline-flex items-center justify-center gap-1 rounded-full bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/25 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>Void Lunas</span>
+                      <span>Batalkan</span>
                     </button>
                   </div>
                 )}
@@ -349,7 +519,7 @@ export function K7OpenOrders({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
           <div className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}>
             <h2 className="font-display text-2xl font-semibold">
-              Batalkan (Void) Pesanan {voidTarget.status === 'paid' ? 'Lunas' : ''}?
+              Batalkan Pesanan {voidTarget.status === 'paid' ? 'Lunas' : ''}?
             </h2>
             <p className="mt-1 text-xs opacity-75">
               Alasan pembatalan wajib diisi untuk log audit
@@ -399,7 +569,178 @@ export function K7OpenOrders({
                 onClick={() => void confirmVoid()}
                 className="rounded-full bg-red-500 px-5 py-2 text-xs font-bold text-white disabled:opacity-40 cursor-pointer"
               >
-                Konfirmasi Void
+                Konfirmasi Pembatalan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Split Bill Modal */}
+      {splitTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div
+            className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}
+          >
+            <h2 className="font-display text-2xl font-semibold">Pisah Tagihan</h2>
+            <p className="mt-1 text-xs opacity-75">
+              Pilih item dari <strong>{getOrderBadgeLabel(splitTarget)}</strong> yang ingin
+              dipindahkan ke tagihan baru.
+            </p>
+
+            <div className="mt-4 max-h-56 overflow-y-auto space-y-2 pr-1">
+              {splitTarget.items
+                .filter((it) => it.status === 'active')
+                .map((it) => {
+                  const checked = splitSelectedIds.includes(it.id);
+                  return (
+                    <label
+                      key={it.id}
+                      className={`flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs cursor-pointer transition ${
+                        checked
+                          ? 'border-[#D9A66C] bg-[#D9A66C]/15'
+                          : isNight
+                            ? 'border-white/10 bg-white/5'
+                            : 'border-[#1A100A]/12 bg-white/70'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setSplitSelectedIds((prev) =>
+                              e.target.checked
+                                ? [...prev, it.id]
+                                : prev.filter((id) => id !== it.id)
+                            );
+                          }}
+                          className="accent-[#D9A66C] h-4 w-4 rounded shrink-0"
+                        />
+                        <span className="font-semibold truncate">
+                          {it.qty}× {it.name}
+                        </span>
+                      </div>
+                      <span className="tabular-nums opacity-85 shrink-0">
+                        {formatRp(it.qty * it.unitPrice)}
+                      </span>
+                    </label>
+                  );
+                })}
+            </div>
+
+            <label className="mt-4 block text-[11px] font-semibold opacity-80">
+              Nama / Nomor Meja Tagihan Baru (Opsional)
+              <input
+                type="text"
+                maxLength={32}
+                value={splitNewLabel}
+                onChange={(e) => setSplitNewLabel(e.target.value)}
+                placeholder="Contoh: 04B atau Tamu B"
+                className={`mt-1 w-full rounded-xl px-3.5 py-2 text-xs outline-none ${
+                  isNight
+                    ? 'bg-black/40 border border-white/15'
+                    : 'bg-white border border-[#1A100A]/15'
+                }`}
+              />
+            </label>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSplitTarget(null);
+                  setSplitSelectedIds([]);
+                }}
+                className="rounded-full px-4 py-2 text-xs font-semibold opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  splitBusy ||
+                  splitSelectedIds.length === 0 ||
+                  ((splitTarget.sessions?.length ?? 0) === 0 &&
+                    splitSelectedIds.length >=
+                      splitTarget.items.filter((it) => it.status === 'active').length)
+                }
+                onClick={() => void confirmSplitOrder()}
+                className="rounded-full bg-[#D9A66C] px-5 py-2 text-xs font-bold text-[#1A100A] disabled:opacity-40 cursor-pointer"
+              >
+                {splitBusy ? 'Memproses...' : `Pisah (${splitSelectedIds.length} Item)`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Merge Bill Modal */}
+      {mergeSource && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div
+            className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}
+          >
+            <h2 className="font-display text-2xl font-semibold">Gabung Tagihan</h2>
+            <p className="mt-1 text-xs opacity-75">
+              Pindahkan seluruh item &amp; sesi meja dari{' '}
+              <strong>{getOrderBadgeLabel(mergeSource)}</strong> ({formatRp(mergeSource.total)}) ke
+              tagihan tujuan:
+            </p>
+
+            <div className="mt-4 max-h-56 overflow-y-auto space-y-2 pr-1">
+              {openOrders
+                .filter((o) => o.id !== mergeSource.id)
+                .map((candidate) => {
+                  const selected = mergeTargetId === candidate.id;
+                  return (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      onClick={() => setMergeTargetId(candidate.id)}
+                      className={`w-full text-left flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-3 text-xs cursor-pointer transition ${
+                        selected
+                          ? 'border-[#D9A66C] bg-[#D9A66C]/15'
+                          : isNight
+                            ? 'border-white/10 bg-white/5 hover:bg-white/10'
+                            : 'border-[#1A100A]/12 bg-white/70 hover:bg-white'
+                      }`}
+                    >
+                      <div>
+                        <div className="font-bold">{getOrderBadgeLabel(candidate)}</div>
+                        <div className="text-[11px] opacity-70 mt-0.5">
+                          {candidate.items.filter((i) => i.status === 'active').length} item aktif
+                          {(candidate.sessions?.length ?? 0) > 0
+                            ? ` · ${candidate.sessions!.length} sesi meja`
+                            : ''}
+                        </div>
+                      </div>
+                      <span className="font-bold tabular-nums text-[#D9A66C]">
+                        {formatRp(candidate.total)}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMergeSource(null);
+                  setMergeTargetId('');
+                }}
+                className="rounded-full px-4 py-2 text-xs font-semibold opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={mergeBusy || !mergeTargetId}
+                onClick={() => void confirmMergeOrder()}
+                className="rounded-full bg-[#D9A66C] px-5 py-2 text-xs font-bold text-[#1A100A] disabled:opacity-40 cursor-pointer"
+              >
+                {mergeBusy ? 'Menggabungkan...' : 'Gabungkan Tagihan'}
               </button>
             </div>
           </div>
@@ -410,8 +751,8 @@ export function K7OpenOrders({
         open={needApproverModal && voidTarget !== null}
         title={
           voidTarget?.status === 'paid'
-            ? 'Otorisasi Void Pesanan Lunas'
-            : 'Otorisasi Void Pesanan Aktif'
+            ? 'Otorisasi Pembatalan Pesanan Lunas'
+            : 'Otorisasi Pembatalan Pesanan Aktif'
         }
         description={
           voidTarget?.status === 'paid'

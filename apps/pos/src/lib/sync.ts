@@ -48,6 +48,7 @@ export interface SyncRunSummary {
   rejected: number;
   offline: boolean;
   clockWarning?: { skewMs: number; message: string };
+  rejectedErrors?: Array<{ type: string; code: string; message: string }>;
   error?: string;
 }
 
@@ -190,9 +191,19 @@ export async function flushOutbox(): Promise<SyncRunSummary> {
 
     let applied = 0;
     let rejected = 0;
+    const rejectedErrors: Array<{ type: string; code: string; message: string }> = [];
+    const batchById = new Map(batch.map((m) => [m.mutationId, m]));
     for (const item of data.results) {
       if (item.status === 'applied' || item.status === 'duplicate') applied += 1;
-      if (item.status === 'rejected') rejected += 1;
+      if (item.status === 'rejected') {
+        rejected += 1;
+        const mut = batchById.get(item.mutationId);
+        rejectedErrors.push({
+          type: mut?.type ?? 'unknown',
+          code: item.error?.code ?? 'REJECTED',
+          message: item.error?.message ?? 'Aktivitas ditolak oleh server.',
+        });
+      }
       await posDb.outbox.update(item.mutationId, {
         status: item.status,
         errorCode: item.error?.code,
@@ -205,6 +216,7 @@ export async function flushOutbox(): Promise<SyncRunSummary> {
       applied,
       rejected,
       offline: false,
+      ...(rejectedErrors.length > 0 ? { rejectedErrors } : {}),
       ...(data.clockWarning ? { clockWarning: data.clockWarning } : {}),
     };
   } catch {
@@ -363,7 +375,11 @@ export async function verifyStaffPin(
   };
 }
 
-export async function pullMasterData(): Promise<{ updatedMenus: number; error?: string }> {
+export async function pullMasterData(): Promise<{
+  updatedMenus: number;
+  orphanShiftCleared?: boolean;
+  error?: string;
+}> {
   const simulateOffline = await getMeta<boolean>('simulateOffline', false);
   const deviceToken = await getMeta<string>('deviceToken', '');
   if (simulateOffline || !deviceToken || (typeof navigator !== 'undefined' && !navigator.onLine)) {
@@ -376,6 +392,24 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
   try {
     let pages = 0;
     let hasMore = true;
+    let hasActiveShiftField = false;
+    type PullActiveShift = {
+      id: string;
+      userId: string;
+      userName: string;
+      openedAt: string;
+      openingCash: number;
+      cashMovements: Array<{
+        id: string;
+        type: 'in' | 'out';
+        amount: number;
+        note: string;
+        userId: string;
+        userName: string;
+        createdAt: string;
+      }>;
+    };
+    let lastActiveShift: PullActiveShift | null = null;
     let lastActiveSessions: Array<{
       id: string;
       orderId: string;
@@ -433,6 +467,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
       const data = (await res.json()) as {
         nextCursor: number;
         hasMore?: boolean;
+        activeShift?: PullActiveShift | null;
         changes: {
           menuItems: Array<{
             id: string;
@@ -559,6 +594,10 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
 
       lastActiveSessions = data.activeSessions ?? [];
       lastOpenOrders = data.openOrders ?? [];
+      if ('activeShift' in data) {
+        hasActiveShiftField = true;
+        lastActiveShift = data.activeShift ?? null;
+      }
 
       const nextCursor = data.nextCursor;
       await setMeta('pullCursor', nextCursor);
@@ -566,12 +605,84 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
       cursor = nextCursor;
     }
 
-    // Reconcile server live running sessions & open orders without overwriting pending local edits
+    // Reconcile server live running sessions, open orders & active shift without overwriting pending local edits
     const pendingMutations = await posDb.outbox.where('status').equals('pending').toArray();
     const pendingOrderIds = new Set<string>();
+    const pendingShiftIds = new Set<string>();
     for (const m of pendingMutations) {
-      const p = m.payload as { orderId?: string };
+      const p = m.payload as {
+        orderId?: string;
+        sourceOrderId?: string;
+        newOrderId?: string;
+        targetOrderId?: string;
+        shiftId?: string;
+      };
       if (p?.orderId) pendingOrderIds.add(p.orderId);
+      if (p?.sourceOrderId) pendingOrderIds.add(p.sourceOrderId);
+      if (p?.newOrderId) pendingOrderIds.add(p.newOrderId);
+      if (p?.targetOrderId) pendingOrderIds.add(p.targetOrderId);
+      if (p?.shiftId) pendingShiftIds.add(p.shiftId);
+    }
+
+    let orphanShiftCleared = false;
+    if (hasActiveShiftField) {
+      const allLocalShifts = await posDb.shifts.toArray();
+      const localOpenShifts = allLocalShifts.filter((s) => s.closedAt === null);
+
+      if (lastActiveShift) {
+        const existingShift = allLocalShifts.find((s) => s.id === lastActiveShift.id);
+        const keepLocalMovements = pendingShiftIds.has(lastActiveShift.id);
+        const mappedMovements = lastActiveShift.cashMovements.map((m) => ({
+          id: m.id,
+          shiftId: lastActiveShift.id,
+          type: m.type,
+          amount: m.amount,
+          reason: m.note,
+          actorUserId: m.userId,
+          actorName: m.userName,
+          createdAt: m.createdAt,
+        }));
+        await posDb.shifts.put({
+          id: lastActiveShift.id,
+          userId: lastActiveShift.userId,
+          userName: lastActiveShift.userName,
+          openedAt: lastActiveShift.openedAt,
+          closedAt: null,
+          openingCash: lastActiveShift.openingCash,
+          closingCash: null,
+          closeNote: null,
+          cashMovements: keepLocalMovements
+            ? (existingShift?.cashMovements ?? mappedMovements)
+            : mappedMovements,
+        });
+
+        for (const stale of localOpenShifts) {
+          if (stale.id === lastActiveShift.id || pendingShiftIds.has(stale.id)) continue;
+          const hasOrders = (await posDb.orders.where('shiftId').equals(stale.id).count()) > 0;
+          if (hasOrders) {
+            await posDb.shifts.update(stale.id, { closedAt: new Date().toISOString() });
+          } else {
+            await posDb.shifts.delete(stale.id);
+          }
+          orphanShiftCleared = true;
+        }
+      } else {
+        for (const stale of localOpenShifts) {
+          if (pendingShiftIds.has(stale.id)) continue;
+          const hasPaidOrders =
+            (await posDb.orders
+              .where('shiftId')
+              .equals(stale.id)
+              .filter((o) => o.status === 'paid')
+              .count()) > 0;
+          if (hasPaidOrders) {
+            await posDb.shifts.update(stale.id, { closedAt: new Date().toISOString() });
+          } else {
+            await posDb.shifts.delete(stale.id);
+          }
+          orphanShiftCleared = true;
+        }
+      }
     }
 
     const tablesById = new Map((await posDb.playTables.toArray()).map((t) => [t.id, t]));
@@ -681,7 +792,7 @@ export async function pullMasterData(): Promise<{ updatedMenus: number; error?: 
       await pruneLocalPosDatabase({ nowMs }).catch(() => {});
     }
 
-    return { updatedMenus: totalUpdatedMenus };
+    return { updatedMenus: totalUpdatedMenus, ...(orphanShiftCleared ? { orphanShiftCleared: true } : {}) };
   } catch {
     return { updatedMenus: totalUpdatedMenus, error: 'Gagal menarik master data (offline)' };
   }

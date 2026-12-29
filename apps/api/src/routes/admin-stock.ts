@@ -1151,6 +1151,16 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
           normalizedValue = check.normalized;
         }
       }
+    } else if (body.key === 'pos_idle_lock_minutes') {
+      const parsedMinutes = Number(body.value);
+      if (!Number.isInteger(parsedMinutes) || parsedMinutes < 0 || parsedMinutes > 120) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'Durasi kunci otomatis kasir harus berupa bilangan bulat 0 sampai 120 menit.'
+        );
+      }
+      normalizedValue = parsedMinutes;
     }
 
     const version = await nextMasterVersion(db);

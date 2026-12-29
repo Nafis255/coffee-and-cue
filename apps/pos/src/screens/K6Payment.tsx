@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  AlertCircle,
   ArrowLeft,
   Banknote,
   Building2,
@@ -27,6 +26,7 @@ import {
 import type { LocalOrder, LocalOutletSettings, LocalPayment, LocalUser } from '../lib/db.js';
 import { formatRp, newUuid } from '../lib/sync.js';
 import { printThermalReceipt, resolvePublicWebOrigin } from '../lib/receipt.js';
+import type { PosNotifyInput } from '../components/PosToast.js';
 
 interface K6PaymentProps {
   order: LocalOrder;
@@ -36,6 +36,7 @@ interface K6PaymentProps {
   isOffline?: boolean;
   onBack: () => void;
   onCompletePayment: (orderId: string, payments: LocalPayment[]) => Promise<LocalOrder>;
+  onNotify?: (toast: PosNotifyInput) => void;
 }
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 460, damping: 32 };
@@ -64,6 +65,7 @@ export function K6Payment({
   isOffline = false,
   onBack,
   onCompletePayment,
+  onNotify,
 }: K6PaymentProps) {
   const isDark = theme === 'night';
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod>('cash');
@@ -75,7 +77,6 @@ export function K6Payment({
   const [paidOrder, setPaidOrder] = useState<LocalOrder | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmRemoveSplitId, setConfirmRemoveSplitId] = useState<string | null>(null);
-  const [printErrorMsg, setPrintErrorMsg] = useState<string | null>(null);
   const [qrisDisplayMode, setQrisDisplayMode] = useState<'dynamic' | 'static'>('dynamic');
   const [showQrisFullscreen, setShowQrisFullscreen] = useState(false);
 
@@ -135,17 +136,22 @@ export function K6Payment({
     width: ReceiptPaperWidth,
     isReprint = false
   ) => {
-    setPrintErrorMsg(null);
     try {
       await printThermalReceipt(targetOrder, width, {
         cashier: activeUser,
         isOffline,
         isReprint,
       });
+      onNotify?.({
+        tone: 'success',
+        message: isReprint ? 'Struk ulang dikirim ke printer.' : 'Struk dikirim ke printer.',
+      });
     } catch (err) {
-      setPrintErrorMsg(
-        err instanceof Error ? err.message : 'Gagal mencetak struk pada perangkat ini.'
-      );
+      onNotify?.({
+        tone: 'warning',
+        message:
+          err instanceof Error ? err.message : 'Gagal mencetak struk pada perangkat ini.',
+      });
     }
   };
 
@@ -292,13 +298,6 @@ export function K6Payment({
               );
             })()}
           </div>
-
-          {printErrorMsg && (
-            <div className="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-300 flex items-center gap-2 text-left">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{printErrorMsg}</span>
-            </div>
-          )}
 
           <button
             type="button"

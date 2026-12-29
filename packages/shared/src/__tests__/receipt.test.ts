@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classifyMenuStation,
   MockNotifier,
   MockPaymentProvider,
   MockTableLightController,
   NetworkPrinter,
   QzTrayPrinter,
+  renderCheckerTicketEscPos,
+  renderCheckerTicketHtml,
+  renderCheckerTicketTextLines,
   renderReceiptEscPos,
   renderReceiptHtml,
   renderReceiptTextLines,
@@ -265,5 +269,61 @@ describe('TDD §8.3 Receipt Pipeline & §8.4 Stage 2-3 Mock Contracts', () => {
       status: 502,
     }));
     await expect(errStatusPrinter.print(model, '80mm')).rejects.toThrow(/HTTP 502/);
+  });
+
+  it('renders kitchen/bar checker ticket grouped by station without prices or cash-drawer kick and escapes HTML', async () => {
+    expect(classifyMenuStation('Kopi Signature')).toBe('bar');
+    expect(classifyMenuStation('Non-Kopi')).toBe('bar');
+    expect(classifyMenuStation('Makanan')).toBe('kitchen');
+    expect(classifyMenuStation('Cemilan')).toBe('kitchen');
+
+    const checker = {
+      storeName: 'Coffee & Cue Makassar',
+      orderCode: '004411',
+      orderType: 'dine_in' as const,
+      tableLabel: 'Meja 07',
+      cashierName: 'Raka',
+      timestampIso: '2026-06-12T06:30:00.000Z',
+      items: [
+        { name: 'Palm Sugar Latte', qty: 2, category: 'Kopi Signature', note: 'Less ice' },
+        {
+          name: 'Nasi Goreng <script>alert(1)</script>',
+          qty: 1,
+          category: 'Makanan',
+          note: 'Pedas sedang',
+        },
+      ],
+    };
+
+    const lines = renderCheckerTicketTextLines(checker, '80mm').join('\n');
+    expect(lines).toContain('TIKET DAPUR & BAR');
+    expect(lines).toContain('[ BAR / MINUMAN ]');
+    expect(lines).toContain('[ DAPUR / MAKANAN ]');
+    expect(lines).toContain('[ ] 2x Palm Sugar Latte');
+    expect(lines).toContain('Catatan: Less ice');
+    expect(lines).not.toContain('Rp');
+
+    const html = renderCheckerTicketHtml(checker, '58mm');
+    expect(html).toContain('BAR / MINUMAN');
+    expect(html).toContain('DAPUR / MAKANAN');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+
+    const bytes = renderCheckerTicketEscPos(checker, '80mm');
+    // Must end with partial cut and NOT contain cash drawer kick (ESC p = 0x1b, 0x70)
+    expect(Array.from(bytes.slice(-4))).toEqual([0x1d, 0x56, 0x42, 0x00]);
+    let hasDrawerKick = false;
+    for (let i = 0; i < bytes.length - 1; i++) {
+      if (bytes[i] === 0x1b && bytes[i + 1] === 0x70) hasDrawerKick = true;
+    }
+    expect(hasDrawerKick).toBe(false);
+
+    let sentBytes = 0;
+    const net = new NetworkPrinter('http://127.0.0.1:9100/print', async (_url, init) => {
+      sentBytes = init.body.byteLength;
+      return { ok: true };
+    });
+    await net.printRaw(html, bytes);
+    expect(sentBytes).toBe(bytes.byteLength);
   });
 });

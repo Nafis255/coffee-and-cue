@@ -27,6 +27,7 @@ import {
   printSampleTestReceipt,
 } from '../lib/receipt.js';
 import { ManagerPinModal } from '../components/ManagerPinModal.js';
+import type { PosNotifyInput } from '../components/PosToast.js';
 
 const ACTIVITY_LABELS: Record<string, string> = {
   'shift.open': 'Buka Shift',
@@ -79,6 +80,7 @@ interface K9SyncStatusProps {
   onRetryMutation: (mutationId: string) => Promise<void>;
   onClearRejected: () => Promise<void>;
   onForceDiscardDevice: (approver: LocalUser) => Promise<void>;
+  onNotify?: (toast: PosNotifyInput) => void;
 }
 
 export function K9SyncStatus({
@@ -94,6 +96,7 @@ export function K9SyncStatus({
   onRetryMutation,
   onClearRejected,
   onForceDiscardDevice,
+  onNotify,
 }: K9SyncStatusProps) {
   const isNight = theme === 'night';
   const [tokenInput, setTokenInput] = useState(deviceToken);
@@ -107,38 +110,33 @@ export function K9SyncStatus({
   const [printerCfg, setPrinterCfg] = useState<LocalPrinterConfig>(DEFAULT_PRINTER_CONFIG);
   const [qzPrinters, setQzPrinters] = useState<string[]>([]);
   const [testingPrint, setTestingPrint] = useState(false);
-  const [printerFeedback, setPrinterFeedback] = useState<{
-    type: 'ok' | 'err';
-    text: string;
-  } | null>(null);
 
   useEffect(() => {
     void getPrinterConfig().then((cfg) => setPrinterCfg(cfg));
   }, []);
 
   const handleSavePrinter = async () => {
-    setPrinterFeedback(null);
     if (printerCfg.mode === 'network' && !isValidPrinterBridgeUrl(printerCfg.networkEndpoint)) {
-      setPrinterFeedback({
-        type: 'err',
-        text: 'Alamat jembatan printer harus diawali http:// atau https:// (contoh: http://127.0.0.1:9100/print).',
+      onNotify?.({
+        tone: 'warning',
+        message:
+          'Alamat jembatan printer harus diawali http:// atau https:// (contoh: http://127.0.0.1:9100/print).',
       });
       return;
     }
     const saved = await savePrinterConfig(printerCfg);
     setPrinterCfg(saved);
-    setPrinterFeedback({
-      type: 'ok',
-      text: 'Pengaturan printer untuk perangkat kasir ini berhasil disimpan.',
+    onNotify?.({
+      tone: 'success',
+      message: 'Pengaturan printer untuk perangkat kasir ini berhasil disimpan.',
     });
   };
 
   const handleTestPrint = async () => {
-    setPrinterFeedback(null);
     if (printerCfg.mode === 'network' && !isValidPrinterBridgeUrl(printerCfg.networkEndpoint)) {
-      setPrinterFeedback({
-        type: 'err',
-        text: 'Alamat jembatan printer tidak valid. Perbaiki URL sebelum menjalankan tes cetak.',
+      onNotify?.({
+        tone: 'warning',
+        message: 'Alamat jembatan printer tidak valid. Perbaiki URL sebelum menjalankan tes cetak.',
       });
       return;
     }
@@ -147,17 +145,17 @@ export function K9SyncStatus({
       const saved = await savePrinterConfig(printerCfg);
       setPrinterCfg(saved);
       await printSampleTestReceipt(saved);
-      setPrinterFeedback({
-        type: 'ok',
-        text:
+      onNotify?.({
+        tone: 'success',
+        message:
           saved.mode === 'screen'
             ? 'Jendela pratinjau struk tes berhasil dibuka.'
             : 'Struk tes berhasil dikirim ke printer.',
       });
     } catch (err) {
-      setPrinterFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal menjalankan tes cetak struk.',
+      onNotify?.({
+        tone: 'warning',
+        message: err instanceof Error ? err.message : 'Gagal menjalankan tes cetak struk.',
       });
     } finally {
       setTestingPrint(false);
@@ -165,24 +163,23 @@ export function K9SyncStatus({
   };
 
   const handleDiscoverQzPrinters = async () => {
-    setPrinterFeedback(null);
     try {
       const list = await listAvailableQzPrinters();
       setQzPrinters(list);
       if (list[0] && !printerCfg.qzPrinterName.trim()) {
         setPrinterCfg((prev) => ({ ...prev, qzPrinterName: list[0]! }));
       }
-      setPrinterFeedback({
-        type: 'ok',
-        text:
+      onNotify?.({
+        tone: 'success',
+        message:
           list.length > 0
             ? `Ditemukan ${list.length} printer di QZ Tray.`
             : 'QZ Tray aktif, namun belum ada daftar printer yang terpasang.',
       });
     } catch (err) {
-      setPrinterFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal membaca daftar printer dari QZ Tray.',
+      onNotify?.({
+        tone: 'warning',
+        message: err instanceof Error ? err.message : 'Gagal membaca daftar printer dari QZ Tray.',
       });
     }
   };
@@ -224,21 +221,33 @@ export function K9SyncStatus({
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-          <div className="flex items-center gap-2 text-xs text-amber-400 font-semibold">
+          <div
+            className={`flex items-center gap-2 text-xs font-semibold ${
+              isNight ? 'text-amber-400' : 'text-amber-800'
+            }`}
+          >
             <Clock className="h-4 w-4" />
             <span>Menunggu Dikirim</span>
           </div>
           <div className="mt-2 text-3xl font-bold tabular-nums">{pending.length}</div>
         </div>
         <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-          <div className="flex items-center gap-2 text-xs text-emerald-400 font-semibold">
+          <div
+            className={`flex items-center gap-2 text-xs font-semibold ${
+              isNight ? 'text-emerald-400' : 'text-emerald-800'
+            }`}
+          >
             <CheckCircle2 className="h-4 w-4" />
             <span>Berhasil Terkirim</span>
           </div>
           <div className="mt-2 text-3xl font-bold tabular-nums">{applied.length}</div>
         </div>
         <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
-          <div className="flex items-center gap-2 text-xs text-red-400 font-semibold">
+          <div
+            className={`flex items-center gap-2 text-xs font-semibold ${
+              isNight ? 'text-red-400' : 'text-red-800'
+            }`}
+          >
             <AlertCircle className="h-4 w-4" />
             <span>Gagal (Perlu Diperiksa)</span>
           </div>
@@ -247,7 +256,13 @@ export function K9SyncStatus({
       </div>
 
       {clockWarning && (
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-300 flex items-center gap-2">
+        <div
+          className={`rounded-2xl border px-4 py-3 text-xs font-semibold flex items-center gap-2 ${
+            isNight
+              ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+              : 'border-amber-600/40 bg-amber-100 text-amber-950'
+          }`}
+        >
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{clockWarning}</span>
         </div>
@@ -273,8 +288,12 @@ export function K9SyncStatus({
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       isQzTrayAvailable()
-                        ? 'bg-emerald-500/15 text-emerald-400'
-                        : 'bg-amber-500/15 text-amber-400'
+                        ? isNight
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : 'bg-emerald-100 text-emerald-900'
+                        : isNight
+                          ? 'bg-amber-500/15 text-amber-300'
+                          : 'bg-amber-100 text-amber-950'
                     }`}
                   >
                     {isQzTrayAvailable() ? 'QZ Tray Terdeteksi' : 'QZ Tray Belum Aktif'}
@@ -287,23 +306,6 @@ export function K9SyncStatus({
             </div>
           </div>
         </div>
-
-        {printerFeedback && (
-          <div
-            className={`rounded-2xl px-4 py-2.5 text-xs font-semibold flex items-center gap-2 ${
-              printerFeedback.type === 'ok'
-                ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
-                : 'bg-amber-500/15 border border-amber-500/40 text-amber-200'
-            }`}
-          >
-            {printerFeedback.type === 'ok' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{printerFeedback.text}</span>
-          </div>
-        )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
           {(
@@ -458,6 +460,18 @@ export function K9SyncStatus({
               />
               <span>Buka Laci Kas Otomatis (Tunai)</span>
             </label>
+
+            <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={printerCfg.autoPrintChecker}
+                onChange={(e) =>
+                  setPrinterCfg((prev) => ({ ...prev, autoPrintChecker: e.target.checked }))
+                }
+                className="accent-[#D9A66C] h-4 w-4 rounded"
+              />
+              <span>Cetak Tiket Dapur/Bar Otomatis saat Simpan Pesanan Terbuka</span>
+            </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -489,8 +503,12 @@ export function K9SyncStatus({
             <div
               className={`mt-0.5 rounded-2xl p-2 ${
                 deviceToken
-                  ? 'bg-emerald-500/15 text-emerald-400'
-                  : 'bg-amber-500/15 text-amber-400'
+                  ? isNight
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-emerald-100 text-emerald-800'
+                  : isNight
+                    ? 'bg-amber-500/15 text-amber-300'
+                    : 'bg-amber-100 text-amber-800'
               }`}
             >
               <ShieldCheck className="h-4 w-4" />
@@ -501,8 +519,12 @@ export function K9SyncStatus({
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                     deviceToken
-                      ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-amber-500/15 text-amber-400'
+                      ? isNight
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-emerald-100 text-emerald-900'
+                      : isNight
+                        ? 'bg-amber-500/15 text-amber-300'
+                        : 'bg-amber-100 text-amber-950'
                   }`}
                 >
                   {deviceToken ? 'Terhubung' : 'Belum Terhubung'}
@@ -692,10 +714,16 @@ export function K9SyncStatus({
                         <span
                           className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                             m.status === 'pending'
-                              ? 'bg-amber-500/20 text-amber-300'
+                              ? isNight
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-amber-100 text-amber-950'
                               : m.status === 'rejected'
-                                ? 'bg-red-500/20 text-red-300'
-                                : 'bg-emerald-500/20 text-emerald-300'
+                                ? isNight
+                                  ? 'bg-red-500/20 text-red-300'
+                                  : 'bg-red-100 text-red-900'
+                                : isNight
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-emerald-100 text-emerald-900'
                           }`}
                         >
                           {m.status === 'pending'
@@ -705,7 +733,11 @@ export function K9SyncStatus({
                               : 'Terkirim'}
                         </span>
                         {(m.errorCode || m.errorMessage) && (
-                          <div className="mt-1 text-[11px] text-rose-400">
+                          <div
+                            className={`mt-1 text-[11px] font-medium ${
+                              isNight ? 'text-rose-300' : 'text-red-800'
+                            }`}
+                          >
                             {friendlySyncError(m.errorCode, m.errorMessage)}
                           </div>
                         )}

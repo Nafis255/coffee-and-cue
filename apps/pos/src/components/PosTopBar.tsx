@@ -6,13 +6,13 @@ import {
   Clock,
   CloudUpload,
   LayoutGrid,
+  Lock,
   LogOut,
   Moon,
   ReceiptText,
   RefreshCw,
   Sun,
   Timer,
-  Users,
   Wallet,
   Wifi,
   WifiOff,
@@ -327,13 +327,13 @@ export function PosTopBar({
                       }}
                       className="w-full rounded-xl px-3 py-2.5 text-left hover:bg-white/8 transition flex items-start gap-2.5 cursor-pointer"
                     >
-                      <Users className="w-4 h-4 text-[#D9A66C] shrink-0 mt-0.5" />
+                      <Lock className="w-4 h-4 text-[#D9A66C] shrink-0 mt-0.5" />
                       <div>
                         <div className="text-xs font-semibold text-[#F5ECE2]">
-                          Ganti Kasir Sementara
+                          Kunci Layar / Ganti Kasir
                         </div>
                         <div className="text-[11px] text-[#C4B2A2] leading-snug mt-0.5">
-                          Laci kas &amp; shift tetap berjalan. Cocok untuk istirahat atau bantu antrean.
+                          Laci kas &amp; shift tetap berjalan. Cocok saat meninggalkan meja kasir atau bergantian.
                         </div>
                       </div>
                     </button>

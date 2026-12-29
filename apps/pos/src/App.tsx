@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { calculateOrderTotals, calculateSessionCharge, type OrderType } from '@coffee-and-cue/shared';
 import {
+  computeIdleLockState,
   DEFAULT_OUTLET_SETTINGS,
   ensureLocalSeed,
   getMeta,
   getOutletSettings,
+  getPrinterConfig,
   posDb,
   setMeta,
   type LocalMenuItem,
@@ -19,6 +21,7 @@ import {
   type OutboxMutation,
 } from './lib/db.js';
 import { generateReceiptTokenBrowser, signActorProofBrowser } from './lib/crypto.js';
+import { printCheckerTicket } from './lib/receipt.js';
 import {
   enqueueMutation,
   flushOutbox,
@@ -28,6 +31,11 @@ import {
 } from './lib/sync.js';
 import { usePosRealtimeEvents } from './lib/useRealtimeEvents.js';
 import { CashMovementModal } from './components/CashMovementModal.js';
+import {
+  PosToastContainer,
+  type PosNotifyInput,
+  type PosToastItem,
+} from './components/PosToast.js';
 import { PosTopBar, type PosScreen } from './components/PosTopBar.js';
 import { K1PinLogin } from './screens/K1PinLogin.js';
 import { K2OpenShift, type PreviousShiftHandover } from './screens/K2OpenShift.js';
@@ -99,6 +107,20 @@ export function App() {
   const [clockWarning, setClockWarning] = useState<string | null>(null);
   const [runningTablesCount, setRunningTablesCount] = useState(0);
   const [cashModalOpen, setCashModalOpen] = useState(false);
+  const [lockNotice, setLockNotice] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<PosToastItem[]>([]);
+  const [shiftRecoveryNotice, setShiftRecoveryNotice] = useState<string | null>(null);
+  const [idleWarningSec, setIdleWarningSec] = useState<number | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const notify = useCallback((input: PosNotifyInput) => {
+    const id = newUuid();
+    setToasts((prev) => [...prev.slice(-2), { ...input, id }]);
+  }, []);
 
   const isEffectivelyOffline = simulateOffline || !browserOnline;
 
@@ -162,9 +184,26 @@ export function App() {
 
   const runSync = useCallback(async () => {
     const res = await flushOutbox();
-    await pullMasterData();
+    const pullRes = await pullMasterData();
     await refreshState();
     setClockWarning(res.clockWarning?.message ?? null);
+    if (pullRes.orphanShiftCleared) {
+      setShiftRecoveryNotice(
+        'Shift lokal sebelumnya tidak ditemukan atau sudah ditutup di server. Silakan buka shift baru untuk melanjutkan transaksi.'
+      );
+    }
+    if (res.rejectedErrors && res.rejectedErrors.length > 0) {
+      const firstErr = res.rejectedErrors[0]!;
+      notify({
+        tone: 'error',
+        durationMs: 6000,
+        message: `${res.rejectedErrors.length} aktivitas gagal dikirim ke server: ${firstErr.message}`,
+        action: {
+          label: 'Periksa di Sinkronisasi Data',
+          onClick: () => setScreen('K9'),
+        },
+      });
+    }
     const currentOutbox = await posDb.outbox.toArray();
     const rejectedCount = currentOutbox.filter((m) => m.status === 'rejected').length;
     if (res.error) {
@@ -182,7 +221,7 @@ export function App() {
     } else {
       setLastSyncMessage('Semua data sudah terbaru dan tersinkron.');
     }
-  }, [refreshState]);
+  }, [refreshState, notify]);
 
   // Monitor browser online/offline transitions + 15-second background auto-sync
   useEffect(() => {
@@ -222,21 +261,83 @@ export function App() {
   );
 
   const handleLogin = async (user: LocalUser) => {
+    lastActivityRef.current = Date.now();
+    setLockNotice(null);
+    setIdleWarningSec(null);
     setActiveUser(user);
     await refreshState();
   };
 
-  const handleLogout = async () => {
-    const previousUser = activeUser;
-    setActiveUser(null);
-    await setMeta('activeUserId', null);
-    if (previousUser && (previousUser.role === 'owner' || previousUser.role === 'manager')) {
-      await posDb.users.update(previousUser.id, {
-        pinProofKey: '',
-        pinVerifier: undefined,
-      });
+  const handleLogout = useCallback(
+    async (notice?: string) => {
+      const previousUser = activeUser;
+      setIdleWarningSec(null);
+      setLockNotice(typeof notice === 'string' && notice.trim() ? notice : null);
+      setActiveUser(null);
+      await setMeta('activeUserId', null);
+      if (previousUser && (previousUser.role === 'owner' || previousUser.role === 'manager')) {
+        await posDb.users.update(previousUser.id, {
+          pinProofKey: '',
+          pinVerifier: undefined,
+        });
+      }
+    },
+    [activeUser]
+  );
+
+  // Always start at top when navigating between POS screens or auth/shift states
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
-  };
+  }, [screen, activeUser?.id, activeShift?.id]);
+
+  // Wave 3A: Auto-lock idle POS screen back to K1 without closing shift or losing open orders
+  useEffect(() => {
+    if (!activeUser || outletSettings.posIdleLockMinutes <= 0) {
+      setIdleWarningSec(null);
+      return;
+    }
+
+    lastActivityRef.current = Date.now();
+    const recordActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityRef.current >= 1000) {
+        lastActivityRef.current = now;
+      }
+      setIdleWarningSec((prev) => (prev !== null ? null : prev));
+    };
+
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'touchstart', 'wheel'];
+    for (const ev of events) {
+      window.addEventListener(ev, recordActivity, { passive: true });
+    }
+
+    const intervalId = window.setInterval(() => {
+      const evaluation = computeIdleLockState(
+        lastActivityRef.current,
+        Date.now(),
+        outletSettings.posIdleLockMinutes,
+        15
+      );
+      if (evaluation.status === 'locked') {
+        void handleLogout(
+          `Layar kasir dikunci otomatis setelah ${outletSettings.posIdleLockMinutes} menit tanpa aktivitas.`
+        );
+      } else if (evaluation.status === 'warning') {
+        setIdleWarningSec(evaluation.remainingSeconds);
+      } else {
+        setIdleWarningSec((prev) => (prev !== null ? null : prev));
+      }
+    }, 1000);
+
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, recordActivity);
+      }
+      window.clearInterval(intervalId);
+    };
+  }, [activeUser, outletSettings.posIdleLockMinutes, handleLogout]);
 
   const handleOpenShift = async (openingCash: number) => {
     if (!activeUser) return;
@@ -259,6 +360,7 @@ export function App() {
       payload: { shiftId, openingCash },
     });
     setActiveShift(shift);
+    setShiftRecoveryNotice(null);
     setScreen('K3');
     await runSync();
   };
@@ -414,6 +516,13 @@ export function App() {
       setPayingOrder(savedOrder);
       setScreen('K6');
     } else {
+      const printerCfg = await getPrinterConfig();
+      const hasActiveFnb = savedOrder.items.some((it) => it.status === 'active');
+      if (printerCfg.autoPrintChecker && hasActiveFnb) {
+        void printCheckerTicket(savedOrder, undefined, { cashier: activeUser }).catch(
+          () => undefined
+        );
+      }
       setScreen('K7');
     }
   };
@@ -881,6 +990,157 @@ export function App() {
     void runSync();
   };
 
+  const handleSplitOrder = async (
+    sourceOrderId: string,
+    itemIds: string[],
+    newDineInTable?: string
+  ) => {
+    if (!activeUser) return;
+    const sourceOrder = await posDb.orders.get(sourceOrderId);
+    if (!sourceOrder || sourceOrder.status !== 'open') {
+      throw new Error('Hanya pesanan terbuka yang bisa dipisah.');
+    }
+    if (sourceOrder.discount > 0) {
+      throw new Error('Hapus diskon pada pesanan asal terlebih dahulu sebelum memisah tagihan.');
+    }
+
+    const selectedSet = new Set(itemIds);
+    const movedItems = sourceOrder.items.filter(
+      (it) => it.status === 'active' && selectedSet.has(it.id)
+    );
+    const remainingItems = sourceOrder.items.filter((it) => !selectedSet.has(it.id));
+    const remainingActiveCount = remainingItems.filter((it) => it.status === 'active').length;
+    const hasSessions = (sourceOrder.sessions?.length ?? 0) > 0;
+
+    if (movedItems.length === 0) {
+      throw new Error('Pilih minimal satu item untuk dipindahkan ke tagihan baru.');
+    }
+    if (remainingActiveCount === 0 && !hasSessions) {
+      throw new Error('Minimal sisakan 1 item aktif pada pesanan asal saat memisah tagihan.');
+    }
+
+    const newOrderId = newUuid();
+    const newReceiptToken = generateReceiptTokenBrowser();
+    const trimmedLabel = newDineInTable?.trim() || null;
+
+    const sourceTotals = recomputeLocalOrderTotals(
+      remainingItems,
+      sourceOrder.sessions ?? [],
+      0,
+      outletSettings
+    );
+    const newTotals = recomputeLocalOrderTotals(movedItems, [], 0, outletSettings);
+
+    const updatedSource: LocalOrder = {
+      ...sourceOrder,
+      items: remainingItems,
+      ...sourceTotals,
+    };
+    const newOrder: LocalOrder = {
+      id: newOrderId,
+      shiftId: sourceOrder.shiftId,
+      type:
+        trimmedLabel || sourceOrder.type === 'table_play'
+          ? 'dine_in'
+          : sourceOrder.type === 'takeaway'
+            ? 'takeaway'
+            : 'dine_in',
+      dineInTable: trimmedLabel ?? sourceOrder.dineInTable,
+      status: 'open',
+      items: movedItems,
+      subtotal: newTotals.subtotal,
+      discount: 0,
+      discountReason: null,
+      service: newTotals.service,
+      tax: newTotals.tax,
+      total: newTotals.total,
+      taxBreakdown: newTotals.taxBreakdown,
+      payments: [],
+      receiptToken: newReceiptToken,
+      createdAt: new Date().toISOString(),
+      paidAt: null,
+      voidReason: null,
+    };
+
+    await posDb.orders.bulkPut([updatedSource, newOrder]);
+    await enqueueMutation({
+      type: 'order.split',
+      actor: activeUser,
+      payload: {
+        sourceOrderId,
+        newOrderId,
+        newReceiptToken,
+        itemIds: movedItems.map((it) => it.id),
+        ...(trimmedLabel ? { newDineInTable: trimmedLabel } : {}),
+      },
+    });
+    await refreshState();
+    void runSync();
+  };
+
+  const handleMergeOrder = async (sourceOrderId: string, targetOrderId: string) => {
+    if (!activeUser || sourceOrderId === targetOrderId) return;
+    const [sourceOrder, targetOrder] = await Promise.all([
+      posDb.orders.get(sourceOrderId),
+      posDb.orders.get(targetOrderId),
+    ]);
+    if (!sourceOrder || !targetOrder) {
+      throw new Error('Pesanan asal atau tujuan tidak ditemukan.');
+    }
+    if (sourceOrder.status !== 'open' || targetOrder.status !== 'open') {
+      throw new Error('Kedua pesanan harus berstatus terbuka untuk digabung.');
+    }
+    if (sourceOrder.discount > 0) {
+      throw new Error('Hapus diskon pada pesanan asal terlebih dahulu sebelum menggabungkan tagihan.');
+    }
+
+    const movedItems = sourceOrder.items.filter((it) => it.status === 'active');
+    const movedSessions = sourceOrder.sessions ?? [];
+    const mergedItems = [...targetOrder.items, ...movedItems];
+    const mergedSessions = [...(targetOrder.sessions ?? []), ...movedSessions];
+
+    const targetTotals = recomputeLocalOrderTotals(
+      mergedItems,
+      mergedSessions,
+      targetOrder.discount,
+      outletSettings
+    );
+
+    const updatedTarget: LocalOrder = {
+      ...targetOrder,
+      type: mergedSessions.length > 0 ? 'table_play' : targetOrder.type,
+      items: mergedItems,
+      ...(mergedSessions.length > 0 ? { sessions: mergedSessions } : {}),
+      ...targetTotals,
+    };
+    const closedSource: LocalOrder = {
+      ...sourceOrder,
+      status: 'void',
+      items: sourceOrder.items.filter((it) => it.status !== 'active'),
+      sessions: [],
+      subtotal: 0,
+      discount: 0,
+      discountReason: null,
+      service: 0,
+      tax: 0,
+      total: 0,
+      taxBreakdown: [],
+      voidReason: `Digabung ke pesanan #${targetOrderId.slice(0, 6).toUpperCase()}`,
+    };
+
+    await posDb.orders.bulkPut([updatedTarget, closedSource]);
+    await enqueueMutation({
+      type: 'order.merge',
+      actor: activeUser,
+      payload: {
+        sourceOrderId,
+        targetOrderId,
+      },
+    });
+    await refreshState();
+    void runSync();
+  };
+
   const handleForceDiscardDevice = async (approver: LocalUser) => {
     const pendingCount = outbox.filter((m) => m.status === 'pending').length;
     const challengeRes = await fetch('/api/v1/auth/devices/current/discard-challenge', {
@@ -1130,6 +1390,10 @@ export function App() {
     if (rejectedIds.length === 0) return;
     await posDb.outbox.bulkDelete(rejectedIds);
     setLastSyncMessage(`${rejectedIds.length} catatan gagal telah dibersihkan dari daftar.`);
+    notify({
+      tone: 'success',
+      message: `${rejectedIds.length} catatan gagal telah dibersihkan.`,
+    });
     await refreshState();
   };
 
@@ -1152,6 +1416,7 @@ export function App() {
         theme={theme}
         deviceToken={deviceToken}
         openShiftOwnerName={activeShiftOwnerName}
+        lockNotice={lockNotice}
         onPairDevice={handlePairDeviceFromLogin}
         onLoginSuccess={handleLogin}
       />
@@ -1170,8 +1435,9 @@ export function App() {
         carryOverOrdersCount={carryOverOrders.length}
         carryOverTablesCount={carryOverTables}
         lastClosedShift={lastClosedShift}
+        recoveryNotice={shiftRecoveryNotice}
         onOpenShift={handleOpenShift}
-        onSwitchUser={handleLogout}
+        onSwitchUser={() => void handleLogout()}
       />
     );
   }
@@ -1204,8 +1470,33 @@ export function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onOpenCashMovement={() => setCashModalOpen(true)}
-        onLogout={handleLogout}
+        onLogout={() => void handleLogout()}
       />
+
+      {idleWarningSec !== null && (
+        <div
+          className={`border-b px-4 py-2 text-xs font-semibold flex items-center justify-center gap-3 ${
+            theme === 'night'
+              ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+              : 'bg-amber-100 border-amber-600/40 text-amber-950'
+          }`}
+        >
+          <span>
+            Layar kasir akan terkunci otomatis dalam{' '}
+            <strong className="tabular-nums">{idleWarningSec}</strong> detik karena tidak ada aktivitas.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              lastActivityRef.current = Date.now();
+              setIdleWarningSec(null);
+            }}
+            className="rounded-full bg-[#D9A66C] px-3 py-1 text-[11px] font-bold text-[#1A100A] cursor-pointer"
+          >
+            Tetap Masuk
+          </button>
+        </div>
+      )}
 
       <main className="pb-10">
         {screen === 'K3' && (
@@ -1244,6 +1535,7 @@ export function App() {
               setScreen('K6');
             }}
             onRefreshSync={runSync}
+            onNotify={notify}
           />
         )}
 
@@ -1259,6 +1551,7 @@ export function App() {
               setScreen('K3');
             }}
             onCompletePayment={handleCompletePayment}
+            onNotify={notify}
           />
         )}
 
@@ -1279,6 +1572,9 @@ export function App() {
             }}
             onVoidOrder={handleVoidOrder}
             onVoidOrderItem={handleVoidOrderItem}
+            onSplitOrder={handleSplitOrder}
+            onMergeOrder={handleMergeOrder}
+            onNotify={notify}
           />
         )}
 
@@ -1309,6 +1605,7 @@ export function App() {
             onRetryMutation={handleRetryMutation}
             onClearRejected={handleClearRejected}
             onForceDiscardDevice={handleForceDiscardDevice}
+            onNotify={notify}
           />
         )}
       </main>
@@ -1321,6 +1618,8 @@ export function App() {
         onDelete={handleDeleteCashMovement}
         onClose={() => setCashModalOpen(false)}
       />
+
+      <PosToastContainer toasts={toasts} theme={theme} onDismiss={dismissToast} />
     </div>
   );
 }

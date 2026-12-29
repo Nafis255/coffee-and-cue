@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeIdleLockState,
   computePosPruningPlan,
   DEFAULT_OUTLET_SETTINGS,
   DEFAULT_PRINTER_CONFIG,
@@ -192,5 +193,24 @@ describe('POS formatting, UUID & outlet settings invariants', () => {
     } finally {
       g.window = prevWin;
     }
+  });
+
+  it('evaluates POS idle auto-lock states (disabled, active, warning, locked) accurately', () => {
+    const base = 1_700_000_000_000;
+    expect(computeIdleLockState(base, base + 600_000, 0).status).toBe('disabled');
+    expect(computeIdleLockState(base, base + 60_000, 5)).toEqual({
+      status: 'active',
+      remainingSeconds: 240,
+    });
+    expect(computeIdleLockState(base, base + 290_000, 5)).toEqual({
+      status: 'warning',
+      remainingSeconds: 10,
+    });
+    expect(computeIdleLockState(base, base + 300_000, 5)).toEqual({
+      status: 'locked',
+      remainingSeconds: 0,
+    });
+    expect(DEFAULT_OUTLET_SETTINGS.posIdleLockMinutes).toBe(5);
+    expect(DEFAULT_PRINTER_CONFIG.autoPrintChecker).toBe(false);
   });
 });

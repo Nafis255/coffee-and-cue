@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRightLeft,
-  CheckCircle2,
   Clock,
   CreditCard,
   Play,
@@ -14,6 +13,7 @@ import {
 } from 'lucide-react';
 import { calculateSessionCharge } from '@coffee-and-cue/shared';
 import { BilliardTableTopDown } from '../components/BilliardTableTopDown.js';
+import type { PosNotifyInput } from '../components/PosToast.js';
 import type {
   LocalOrder,
   LocalOutletSettings,
@@ -43,6 +43,7 @@ interface K4TableMapProps {
   onAddFnbToOrder: (order: LocalOrder) => void;
   onPayOrder: (order: LocalOrder) => void;
   onRefreshSync: () => Promise<void>;
+  onNotify?: (toast: PosNotifyInput) => void;
 }
 
 function formatDuration(startedAtIso: string, nowMs: number): string {
@@ -83,6 +84,7 @@ export function K4TableMap({
   onAddFnbToOrder,
   onPayOrder,
   onRefreshSync,
+  onNotify,
 }: K4TableMapProps) {
   const isDark = theme === 'night';
   const activeTables = useMemo(() => tables.filter((t) => t.active), [tables]);
@@ -94,9 +96,6 @@ export function K4TableMap({
   const sseConnected = usePosRealtimeConnected(!isOffline);
   const [busyAction, setBusyAction] = useState(false);
   const [confirmEndId, setConfirmEndId] = useState<string | null>(null);
-  const [lastEndedOrder, setLastEndedOrder] = useState<LocalOrder | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!selectedId && activeTables[0]) {
@@ -239,22 +238,23 @@ export function K4TableMap({
 
   const handleStart = async (table: LocalPlayTable, payUpfront = false) => {
     setBusyAction(true);
-    setError(null);
-    setNotice(null);
-    setLastEndedOrder(null);
     try {
       const plannedMinutes =
         startMode === 'countdown' ? Math.max(15, Math.round(plannedMinutesInput)) : null;
       await onStartTable(table, { plannedMinutes, payUpfront });
       if (!payUpfront) {
-        setNotice(
-          plannedMinutes
+        onNotify?.({
+          tone: 'success',
+          message: plannedMinutes
             ? `Sesi paket ${plannedMinutes} menit meja ${table.code} dimulai.`
-            : `Sesi Main Bebas meja ${table.code} dimulai.`
-        );
+            : `Sesi Main Bebas meja ${table.code} dimulai.`,
+        });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memulai sesi meja');
+      onNotify?.({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memulai sesi meja.',
+      });
     } finally {
       setBusyAction(false);
     }
@@ -262,13 +262,17 @@ export function K4TableMap({
 
   const handleExtend = async (table: LocalPlayTable, addMinutes: number) => {
     setBusyAction(true);
-    setError(null);
-    setNotice(null);
     try {
       await onExtendTable(table, addMinutes);
-      setNotice(`Waktu meja ${table.code} diperpanjang +${addMinutes} menit.`);
+      onNotify?.({
+        tone: 'success',
+        message: `Waktu meja ${table.code} diperpanjang +${addMinutes} menit.`,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memperpanjang waktu');
+      onNotify?.({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memperpanjang waktu.',
+      });
     } finally {
       setBusyAction(false);
     }
@@ -279,15 +283,19 @@ export function K4TableMap({
     const toTable = availableTargets.find((t) => t.id === targetId);
     if (!toTable) return;
     setBusyAction(true);
-    setError(null);
-    setNotice(null);
     try {
       await onMoveTable(fromTable, toTable);
       setSelectedId(toTable.id);
       setMoveTargetId('');
-      setNotice(`Sesi dipindahkan dari ${fromTable.code} ke ${toTable.code} dalam pesanan yang sama.`);
+      onNotify?.({
+        tone: 'success',
+        message: `Sesi dipindahkan dari ${fromTable.code} ke ${toTable.code} dalam pesanan yang sama.`,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memindahkan meja');
+      onNotify?.({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal memindahkan meja.',
+      });
     } finally {
       setBusyAction(false);
     }
@@ -303,16 +311,26 @@ export function K4TableMap({
     }
     setConfirmEndId(null);
     setBusyAction(true);
-    setError(null);
-    setNotice(null);
     try {
       const res = await onEndTable(table);
-      setLastEndedOrder(res.order);
-      setNotice(
-        `Sesi ${table.code} selesai (${res.billedMinutes} mnt · Sewa ${formatRp(res.amount)} · Total Tagihan ${formatRp(res.order.total)}).`
-      );
+      onNotify?.({
+        tone: 'success',
+        durationMs: res.order.status === 'open' ? 7000 : 4000,
+        message: `Sesi ${table.code} selesai (${res.billedMinutes} mnt · Sewa ${formatRp(res.amount)} · Total ${formatRp(res.order.total)}).`,
+        ...(res.order.status === 'open'
+          ? {
+              action: {
+                label: 'Bayar Tagihan Meja',
+                onClick: () => onPayOrder(res.order),
+              },
+            }
+          : {}),
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengakhiri sesi');
+      onNotify?.({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal mengakhiri sesi.',
+      });
     } finally {
       setBusyAction(false);
     }
@@ -343,10 +361,16 @@ export function K4TableMap({
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold border ${
               isOffline
-                ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                ? isDark
+                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
+                  : 'bg-amber-100 border-amber-600/40 text-amber-950'
                 : sseConnected
-                  ? 'bg-felt-600/25 border-felt-400/40 text-felt-400'
-                  : 'bg-white/10 border-white/15 text-ink-muted'
+                  ? isDark
+                    ? 'bg-felt-600/25 border-felt-400/40 text-felt-400'
+                    : 'bg-emerald-100 border-emerald-700/35 text-emerald-900'
+                  : isDark
+                    ? 'bg-white/10 border-white/15 text-ink-muted'
+                    : 'bg-[#1A100A]/8 border-[#1A100A]/15 text-[#4A3528]'
             }`}
           >
             {isOffline ? (
@@ -372,31 +396,6 @@ export function K4TableMap({
           </button>
         </div>
       </div>
-
-      {notice && (
-        <div className="rounded-2xl bg-[#163B28] text-[#F5ECE2] px-4 py-3 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#5EB585] shrink-0" />
-            <span>{notice}</span>
-          </div>
-          {lastEndedOrder && lastEndedOrder.status === 'open' && (
-            <button
-              type="button"
-              onClick={() => onPayOrder(lastEndedOrder)}
-              className="rounded-full bg-[#D9A66C] text-[#1A100A] px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              <span>Bayar Tagihan Meja</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-2xl bg-rose-600/15 border border-rose-500/35 px-4 py-2.5 text-xs font-semibold text-rose-300">
-          {error}
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: 9-Feet Overhead Billiard Table Grid */}
@@ -432,7 +431,13 @@ export function K4TableMap({
 
                   <div className="flex items-center gap-1.5">
                     {isRunning && t.runningOrder?.status === 'paid' && (
-                      <span className="rounded-full px-2 py-0.5 text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/35">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                          isDark
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/35'
+                            : 'bg-emerald-100 text-emerald-900 border-emerald-700/30'
+                        }`}
+                      >
                         Lunas
                       </span>
                     )}
@@ -440,10 +445,16 @@ export function K4TableMap({
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
                         isRunning
                           ? t.countdown?.isExpired
-                            ? 'bg-rose-600/30 text-rose-300 border-rose-400/45'
+                            ? isDark
+                              ? 'bg-rose-600/30 text-rose-300 border-rose-400/45'
+                              : 'bg-rose-100 text-rose-900 border-rose-600/35'
                             : t.countdown?.isWarning
-                              ? 'bg-amber-500/25 text-amber-300 border-amber-400/45'
-                              : 'bg-felt-600/30 text-felt-400 border-felt-400/35'
+                              ? isDark
+                                ? 'bg-amber-500/25 text-amber-300 border-amber-400/45'
+                                : 'bg-amber-100 text-amber-950 border-amber-600/40'
+                              : isDark
+                                ? 'bg-felt-600/30 text-felt-400 border-felt-400/35'
+                                : 'bg-emerald-100 text-emerald-900 border-emerald-700/30'
                           : isDark
                             ? 'bg-white/8 text-ink-muted border-transparent'
                             : 'bg-[#1A100A]/8 text-[#594336] border-transparent'
@@ -752,7 +763,13 @@ export function K4TableMap({
 
                     {/* Prepaid status OR Extend & Pay Upfront controls for Countdown mode */}
                     {selected.runningOrder.status === 'paid' ? (
-                      <div className="rounded-2xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2.5 text-xs text-emerald-200 leading-relaxed">
+                      <div
+                        className={`rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                          isDark
+                            ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
+                            : 'border-emerald-700/30 bg-emerald-50 text-emerald-950'
+                        }`}
+                      >
                         <strong>Sudah Lunas di Awal.</strong> Biaya paket sudah dibayar. Akhiri
                         sesi saat tamu selesai bermain untuk mengosongkan meja.
                       </div>

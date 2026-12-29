@@ -10,6 +10,7 @@ interface K1PinLoginProps {
   theme: 'night' | 'day';
   deviceToken?: string;
   openShiftOwnerName?: string | null;
+  lockNotice?: string | null;
   onPairDevice?: (token: string) => Promise<{ ok: boolean; error?: string }>;
   onLoginSuccess: (user: LocalUser) => void;
 }
@@ -30,6 +31,7 @@ export function K1PinLogin({
   theme,
   deviceToken = '',
   openShiftOwnerName,
+  lockNotice,
   onPairDevice,
   onLoginSuccess,
 }: K1PinLoginProps) {
@@ -188,6 +190,13 @@ export function K1PinLogin({
               Pilih Kasir / Staf Aktif
             </div>
 
+            {lockNotice && (
+              <div className="mb-3 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2.5 text-xs font-medium leading-relaxed flex items-start gap-2">
+                <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{lockNotice}</span>
+              </div>
+            )}
+
             {openShiftOwnerName && (
               <div className="mb-3 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-3.5 py-2.5 text-xs leading-relaxed">
                 Laci kas masih dipegang <strong className="font-semibold">{openShiftOwnerName}</strong>.
@@ -237,7 +246,9 @@ export function K1PinLogin({
                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                               isSelected
                                 ? 'bg-[#1A100A]/18 text-[#1A100A]'
-                                : 'bg-emerald-500/20 text-emerald-300'
+                                : isNight
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-emerald-100 text-emerald-900'
                             }`}
                           >
                             Shift Aktif

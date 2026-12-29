@@ -113,6 +113,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
   const [outletName, setOutletName] = useState('Coffee & Cue Makassar');
   const [outletAddress, setOutletAddress] = useState('Jl. Penghibur No. 48, Losari, Makassar');
   const [receiptWidthMm, setReceiptWidthMm] = useState<80 | 58>(80);
+  const [posIdleLockMinutes, setPosIdleLockMinutes] = useState('5');
 
   const [servicePct, setServicePct] = useState('5');
   const [taxFnbPct, setTaxFnbPct] = useState('10');
@@ -151,6 +152,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
       setOutletName(readString(s, 'outlet_name', readString(s, 'store_name', 'Coffee & Cue Makassar')));
       setOutletAddress(readString(s, 'outlet_address', 'Jl. Penghibur No. 48, Losari, Makassar'));
       setReceiptWidthMm(readNumber(s, 'receipt_width_mm', 80) === 58 ? 58 : 80);
+      setPosIdleLockMinutes(String(readNumber(s, 'pos_idle_lock_minutes', 5)));
 
       setServicePct(String(readNumber(s, 'service_bps', 500) / 100));
       setTaxFnbPct(String(readNumber(s, 'tax_bps_fnb', 1000) / 100));
@@ -482,6 +484,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
         ['outlet_name', outletName.trim() || 'Coffee & Cue Makassar'],
         ['outlet_address', outletAddress.trim()],
         ['receipt_width_mm', receiptWidthMm],
+        ['pos_idle_lock_minutes', Math.min(120, toInt(posIdleLockMinutes, 5, 0))],
         ['service_bps', toBps(servicePct, 500)],
         ['tax_bps_fnb', toBps(taxFnbPct, 1000)],
         ['tax_bps_hiburan', toBps(taxHiburanPct, 1000)],
@@ -800,15 +803,29 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
               </label>
             </div>
 
-            <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
-              Alamat Outlet (Header Struk &amp; Struk QR)
-              <input
-                type="text"
-                value={outletAddress}
-                onChange={(e) => setOutletAddress(e.target.value)}
-                className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs font-medium text-[#2a1d15] outline-none"
-              />
-            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
+                Alamat Outlet (Header Struk &amp; Struk QR)
+                <input
+                  type="text"
+                  value={outletAddress}
+                  onChange={(e) => setOutletAddress(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs font-medium text-[#2a1d15] outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
+                Kunci Otomatis Layar Kasir (Menit, 0 = Mati)
+                <input
+                  type="number"
+                  min={0}
+                  max={120}
+                  step={1}
+                  value={posIdleLockMinutes}
+                  onChange={(e) => setPosIdleLockMinutes(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
+                />
+              </label>
+            </div>
           </div>
 
           {/* 2. Pajak PBJT & Service Charge */}

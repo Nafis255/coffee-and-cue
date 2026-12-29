@@ -17,6 +17,7 @@ interface K2OpenShiftProps {
   carryOverOrdersCount?: number;
   carryOverTablesCount?: number;
   lastClosedShift?: PreviousShiftHandover | null;
+  recoveryNotice?: string | null;
   onOpenShift: (openingCash: number) => Promise<void>;
   onSwitchUser: () => void;
 }
@@ -41,6 +42,7 @@ export function K2OpenShift({
   carryOverOrdersCount = 0,
   carryOverTablesCount = 0,
   lastClosedShift = null,
+  recoveryNotice = null,
   onOpenShift,
   onSwitchUser,
 }: K2OpenShiftProps) {
@@ -89,6 +91,21 @@ export function K2OpenShift({
         <p className={`mt-1 text-sm ${isNight ? 'text-[#C8B8A6]' : 'text-[#5C4A3B]'}`}>
           Kasir bertugas: <strong>{user.name}</strong>. Hitung modal uang tunai awal di laci kas sebelum menerima transaksi.
         </p>
+
+        {recoveryNotice && (
+          <div
+            className={`mt-4 rounded-2xl border px-4 py-3 text-xs leading-relaxed ${
+              isNight
+                ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
+                : 'border-amber-600/40 bg-amber-100 text-amber-950'
+            }`}
+          >
+            <strong className={`font-semibold ${isNight ? 'text-amber-300' : 'text-amber-900'}`}>
+              Pemulihan Shift:
+            </strong>{' '}
+            {recoveryNotice}
+          </div>
+        )}
 
         {(carryOverOrdersCount > 0 || carryOverTablesCount > 0) && (
           <div className="mt-4 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-4 py-3 text-xs">

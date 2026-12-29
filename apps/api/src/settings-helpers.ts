@@ -36,6 +36,7 @@ export const ALLOWED_SETTING_KEYS = new Set<string>([
   'rounding_minutes',
   'holidays',
   'receipt_width_mm',
+  'pos_idle_lock_minutes',
   'qris_image_url',
   'qris_emv_payload',
 ]);

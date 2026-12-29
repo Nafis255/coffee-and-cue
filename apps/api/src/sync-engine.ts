@@ -50,6 +50,8 @@ export const MVP_COMMAND_TYPES = [
   'order.addItems',
   'order.voidItem',
   'order.applyDiscount',
+  'order.split',
+  'order.merge',
   'order.pay',
   'order.void',
   'table.start',
@@ -114,6 +116,22 @@ export interface SyncPullOutput {
     settings: Array<typeof settings.$inferSelect>;
   };
   activeSessions: Array<typeof tableSessions.$inferSelect>;
+  activeShift: {
+    id: string;
+    userId: string;
+    userName: string;
+    openedAt: string;
+    openingCash: number;
+    cashMovements: Array<{
+      id: string;
+      type: 'in' | 'out';
+      amount: number;
+      note: string;
+      userId: string;
+      userName: string;
+      createdAt: string;
+    }>;
+  } | null;
   openOrders: Array<
     typeof orders.$inferSelect & {
       items: Array<typeof orderItems.$inferSelect>;
@@ -211,6 +229,7 @@ function extractCreatedEntityIds(type: MvpCommandType, payload: Record<string, u
   const ids: string[] = [];
   if (type === 'shift.open' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
   if (type === 'order.create' && typeof payload.orderId === 'string') ids.push(payload.orderId);
+  if (type === 'order.split' && typeof payload.newOrderId === 'string') ids.push(payload.newOrderId);
   if (type === 'table.start') {
     if (typeof payload.sessionId === 'string') ids.push(payload.sessionId);
     if (typeof payload.orderId === 'string') ids.push(payload.orderId);
@@ -242,6 +261,13 @@ function extractReferencedEntityIds(type: MvpCommandType, payload: Record<string
     ids.push(payload.orderId);
   }
   if (type === 'order.pay' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
+  if (type === 'order.split' && typeof payload.sourceOrderId === 'string') {
+    ids.push(payload.sourceOrderId);
+  }
+  if (type === 'order.merge') {
+    if (typeof payload.sourceOrderId === 'string') ids.push(payload.sourceOrderId);
+    if (typeof payload.targetOrderId === 'string') ids.push(payload.targetOrderId);
+  }
   if (type === 'table.start' && typeof payload.shiftId === 'string') ids.push(payload.shiftId);
   if (type === 'table.move' && typeof payload.fromSessionId === 'string') {
     ids.push(payload.fromSessionId);
@@ -1610,6 +1636,260 @@ async function applyCommand(
       };
     }
 
+    case 'order.split': {
+      const sourceOrderId = String(p.sourceOrderId ?? '').trim();
+      const newOrderId = String(p.newOrderId ?? '').trim();
+      const rawItemIds = Array.isArray(p.itemIds) ? p.itemIds : [];
+      const itemIds = Array.from(
+        new Set(rawItemIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0))
+      );
+      const newDineInTable =
+        typeof p.newDineInTable === 'string' && p.newDineInTable.trim().length > 0
+          ? p.newDineInTable.trim().slice(0, 32)
+          : null;
+
+      if (!sourceOrderId || !newOrderId || sourceOrderId === newOrderId || itemIds.length === 0) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'sourceOrderId, newOrderId berbeda, dan minimal satu item wajib diisi'
+        );
+      }
+
+      let receiptToken: string;
+      if (p.newReceiptToken !== undefined && p.newReceiptToken !== null && p.newReceiptToken !== '') {
+        if (typeof p.newReceiptToken !== 'string' || !isValidReceiptToken(p.newReceiptToken)) {
+          throw new ApiError(
+            'VALIDATION_FAILED',
+            400,
+            'newReceiptToken harus minimal 24 karakter URL-safe (>= 128-bit)'
+          );
+        }
+        receiptToken = p.newReceiptToken;
+      } else {
+        receiptToken = generateReceiptToken();
+      }
+
+      return await db.transaction(async (tx) => {
+        const [sourceOrder] = await tx
+          .select()
+          .from(orders)
+          .where(eq(orders.id, sourceOrderId))
+          .for('update')
+          .limit(1);
+        if (!sourceOrder) throw new ApiError('NOT_FOUND', 404, 'Pesanan asal tidak ditemukan');
+        if (sourceOrder.status !== 'open') {
+          throw new ApiError('ORDER_NOT_OPEN', 422, 'Hanya pesanan terbuka yang bisa dipisah');
+        }
+        if (sourceOrder.discount > 0) {
+          throw new ApiError(
+            'INVALID_TRANSITION',
+            422,
+            'Hapus diskon pada pesanan asal terlebih dahulu sebelum memisah tagihan'
+          );
+        }
+
+        const activeItems = await tx
+          .select()
+          .from(orderItems)
+          .where(and(eq(orderItems.orderId, sourceOrderId), eq(orderItems.status, 'active')));
+        const activeIdSet = new Set(activeItems.map((it) => it.id));
+        for (const id of itemIds) {
+          if (!activeIdSet.has(id)) {
+            throw new ApiError(
+              'NOT_FOUND',
+              404,
+              'Salah satu item yang dipilih tidak ditemukan atau sudah dibatalkan'
+            );
+          }
+        }
+
+        const sessions = await tx
+          .select({ id: tableSessions.id })
+          .from(tableSessions)
+          .where(eq(tableSessions.orderId, sourceOrderId));
+
+        if (itemIds.length >= activeItems.length && sessions.length === 0) {
+          throw new ApiError(
+            'INVALID_TRANSITION',
+            422,
+            'Minimal sisakan 1 item aktif pada pesanan asal saat memisah tagihan'
+          );
+        }
+
+        const newType: 'dine_in' | 'takeaway' =
+          newDineInTable || sourceOrder.type === 'table_play'
+            ? 'dine_in'
+            : sourceOrder.type === 'takeaway'
+              ? 'takeaway'
+              : 'dine_in';
+
+        await tx.insert(orders).values({
+          id: newOrderId,
+          shiftId: sourceOrder.shiftId,
+          deviceId,
+          type: newType,
+          dineInTable: newDineInTable ?? sourceOrder.dineInTable,
+          status: 'open',
+          subtotal: 0,
+          discount: 0,
+          service: 0,
+          tax: 0,
+          total: 0,
+          taxBreakdown: [],
+          receiptToken,
+          createdAt: effectiveAt,
+        });
+
+        await tx
+          .update(orderItems)
+          .set({ orderId: newOrderId })
+          .where(and(eq(orderItems.orderId, sourceOrderId), inArray(orderItems.id, itemIds)));
+
+        const sourceTotals = await recalculateAndPersistOrder(tx, sourceOrderId);
+        const newTotals = await recalculateAndPersistOrder(tx, newOrderId, 0);
+
+        await tx.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'order.split',
+          entity: 'order',
+          entityId: sourceOrderId,
+          payload: {
+            sourceOrderId,
+            newOrderId,
+            itemCount: itemIds.length,
+            sourceTotal: sourceTotals.total,
+            newTotal: newTotals.total,
+          },
+          createdAt: effectiveAt,
+        });
+
+        return {
+          sourceOrderId,
+          newOrderId,
+          receiptToken,
+          sourceTotal: sourceTotals.total,
+          newTotal: newTotals.total,
+        };
+      });
+    }
+
+    case 'order.merge': {
+      const sourceOrderId = String(p.sourceOrderId ?? '').trim();
+      const targetOrderId = String(p.targetOrderId ?? '').trim();
+      if (!sourceOrderId || !targetOrderId || sourceOrderId === targetOrderId) {
+        throw new ApiError(
+          'VALIDATION_FAILED',
+          400,
+          'sourceOrderId dan targetOrderId wajib diisi dan berbeda'
+        );
+      }
+
+      return await db.transaction(async (tx) => {
+        const sortedIds = [sourceOrderId, targetOrderId].sort();
+        const lockedRows = [];
+        for (const id of sortedIds) {
+          const [row] = await tx
+            .select()
+            .from(orders)
+            .where(eq(orders.id, id))
+            .for('update')
+            .limit(1);
+          if (row) lockedRows.push(row);
+        }
+
+        const sourceOrder = lockedRows.find((r) => r.id === sourceOrderId);
+        const targetOrder = lockedRows.find((r) => r.id === targetOrderId);
+        if (!sourceOrder || !targetOrder) {
+          throw new ApiError('NOT_FOUND', 404, 'Pesanan asal atau tujuan tidak ditemukan');
+        }
+        if (sourceOrder.status !== 'open' || targetOrder.status !== 'open') {
+          throw new ApiError('ORDER_NOT_OPEN', 422, 'Kedua pesanan harus berstatus terbuka untuk digabung');
+        }
+        if (sourceOrder.discount > 0) {
+          throw new ApiError(
+            'INVALID_TRANSITION',
+            422,
+            'Hapus diskon pada pesanan asal terlebih dahulu sebelum menggabungkan tagihan'
+          );
+        }
+
+        const sourceItems = await tx
+          .select({ id: orderItems.id })
+          .from(orderItems)
+          .where(and(eq(orderItems.orderId, sourceOrderId), eq(orderItems.status, 'active')));
+        const sourceSessions = await tx
+          .select({ id: tableSessions.id })
+          .from(tableSessions)
+          .where(eq(tableSessions.orderId, sourceOrderId));
+
+        if (sourceItems.length > 0) {
+          await tx
+            .update(orderItems)
+            .set({ orderId: targetOrderId })
+            .where(and(eq(orderItems.orderId, sourceOrderId), eq(orderItems.status, 'active')));
+        }
+
+        if (sourceSessions.length > 0) {
+          await tx
+            .update(tableSessions)
+            .set({ orderId: targetOrderId })
+            .where(eq(tableSessions.orderId, sourceOrderId));
+          if (targetOrder.type !== 'table_play') {
+            await tx
+              .update(orders)
+              .set({ type: 'table_play' })
+              .where(eq(orders.id, targetOrderId));
+          }
+        }
+
+        await tx
+          .update(orders)
+          .set({
+            status: 'void',
+            subtotal: 0,
+            discount: 0,
+            discountReason: null,
+            service: 0,
+            tax: 0,
+            total: 0,
+            taxBreakdown: [],
+            voidReason: `Digabung ke pesanan #${targetOrderId.slice(0, 6).toUpperCase()}`,
+            voidedBy: actor.id,
+            voidedAt: effectiveAt,
+            version: sourceOrder.version + 1,
+          })
+          .where(eq(orders.id, sourceOrderId));
+
+        const targetTotals = await recalculateAndPersistOrder(tx, targetOrderId);
+
+        await tx.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'order.merge',
+          entity: 'order',
+          entityId: targetOrderId,
+          payload: {
+            sourceOrderId,
+            targetOrderId,
+            movedItemCount: sourceItems.length,
+            movedSessionCount: sourceSessions.length,
+            targetTotal: targetTotals.total,
+          },
+          createdAt: effectiveAt,
+        });
+
+        return {
+          sourceOrderId,
+          targetOrderId,
+          movedItemCount: sourceItems.length,
+          movedSessionCount: sourceSessions.length,
+          targetTotal: targetTotals.total,
+        };
+      });
+    }
+
     case 'receipt.reprint': {
       const orderId = String(p.orderId ?? '');
       const reason = typeof p.reason === 'string' ? p.reason : 'Cetak ulang kasir';
@@ -2058,7 +2338,8 @@ export async function handleSyncPush(
 export async function handleSyncPull(
   db: AppDb,
   cursor: number,
-  limit = 500
+  limit = 500,
+  deviceId?: string
 ): Promise<SyncPullOutput> {
   const [menuRows, tableRows, rateRows, userRows, settingRows, activeSessions, openOrders] =
     await Promise.all([
@@ -2156,6 +2437,60 @@ export async function handleSyncPull(
     itemsByOrderId.set(it.orderId, list);
   }
 
+  let activeShiftPayload: SyncPullOutput['activeShift'] = null;
+  if (deviceId) {
+    const [openShiftRow] = await db
+      .select()
+      .from(shifts)
+      .where(and(eq(shifts.deviceId, deviceId), isNull(shifts.closedAt)))
+      .orderBy(desc(shifts.openedAt))
+      .limit(1);
+    if (openShiftRow) {
+      const [openerUser] = await db
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .where(eq(users.id, openShiftRow.userId))
+        .limit(1);
+      const movementRows = await db
+        .select()
+        .from(shiftCashMovements)
+        .where(
+          and(eq(shiftCashMovements.shiftId, openShiftRow.id), isNull(shiftCashMovements.deletedAt))
+        )
+        .orderBy(asc(shiftCashMovements.createdAt));
+      const moverIds = Array.from(new Set(movementRows.map((m) => m.userId)));
+      const moverUsers =
+        moverIds.length > 0
+          ? await db
+              .select({ id: users.id, name: users.name })
+              .from(users)
+              .where(inArray(users.id, moverIds))
+          : [];
+      const moverNameById = new Map(moverUsers.map((u) => [u.id, u.name]));
+
+      activeShiftPayload = {
+        id: openShiftRow.id,
+        userId: openShiftRow.userId,
+        userName: openerUser?.name ?? 'Kasir',
+        openedAt:
+          openShiftRow.openedAt instanceof Date
+            ? openShiftRow.openedAt.toISOString()
+            : String(openShiftRow.openedAt),
+        openingCash: openShiftRow.openingCash,
+        cashMovements: movementRows.map((m) => ({
+          id: m.id,
+          type: (m.type === 'out' ? 'out' : 'in') as 'in' | 'out',
+          amount: m.amount,
+          note: m.reason,
+          userId: m.userId,
+          userName: moverNameById.get(m.userId) ?? 'Kasir',
+          createdAt:
+            m.createdAt instanceof Date ? m.createdAt.toISOString() : String(m.createdAt),
+        })),
+      };
+    }
+  }
+
   return {
     serverTime: new Date().toISOString(),
     cursor,
@@ -2169,6 +2504,7 @@ export async function handleSyncPull(
       settings: outSettingRows.filter((s) => ALLOWED_SETTING_KEYS.has(s.key)),
     },
     activeSessions,
+    activeShift: activeShiftPayload,
     openOrders: openOrders.map((o) => ({
       ...o,
       items: itemsByOrderId.get(o.id) ?? [],

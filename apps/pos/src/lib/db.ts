@@ -22,6 +22,7 @@ export interface LocalPrinterConfig {
   networkEndpoint: string;
   qzPrinterName: string;
   openCashDrawer: boolean;
+  autoPrintChecker: boolean;
 }
 
 export const DEFAULT_PRINTER_CONFIG: LocalPrinterConfig = {
@@ -30,6 +31,7 @@ export const DEFAULT_PRINTER_CONFIG: LocalPrinterConfig = {
   networkEndpoint: 'http://127.0.0.1:9100/print',
   qzPrinterName: 'POS-Thermal',
   openCashDrawer: true,
+  autoPrintChecker: false,
 };
 
 export interface LocalMeta {
@@ -52,6 +54,7 @@ export interface LocalOutletSettings {
   openTime: string;
   closeTime: string;
   receiptWidthMm: 58 | 80;
+  posIdleLockMinutes: number;
   qrisImageUrl: string | null;
   qrisEmvPayload: string | null;
 }
@@ -71,6 +74,7 @@ export const DEFAULT_OUTLET_SETTINGS: LocalOutletSettings = {
   openTime: '10:00',
   closeTime: '02:00',
   receiptWidthMm: 80,
+  posIdleLockMinutes: 5,
   qrisImageUrl: null,
   qrisEmvPayload: IS_DEMO_MODE
     ? createDemoStaticEmvQris('COFFEE & CUE MAKASSAR', 'MAKASSAR')
@@ -358,6 +362,7 @@ export async function getPrinterConfig(): Promise<LocalPrinterConfig> {
         ? saved.qzPrinterName.trim()
         : DEFAULT_PRINTER_CONFIG.qzPrinterName,
     openCashDrawer: saved?.openCashDrawer !== false,
+    autoPrintChecker: Boolean(saved?.autoPrintChecker),
   };
 }
 
@@ -382,6 +387,13 @@ export async function getOutletSettings(): Promise<LocalOutletSettings> {
     ...(saved ?? {}),
     holidays: Array.isArray(saved?.holidays) ? saved.holidays : DEFAULT_OUTLET_SETTINGS.holidays,
     receiptWidthMm: saved?.receiptWidthMm === 58 ? 58 : 80,
+    posIdleLockMinutes:
+      typeof saved?.posIdleLockMinutes === 'number' &&
+      Number.isFinite(saved.posIdleLockMinutes) &&
+      saved.posIdleLockMinutes >= 0 &&
+      saved.posIdleLockMinutes <= 120
+        ? Math.round(saved.posIdleLockMinutes)
+        : DEFAULT_OUTLET_SETTINGS.posIdleLockMinutes,
     qrisImageUrl:
       saved && 'qrisImageUrl' in saved ? (saved.qrisImageUrl ?? null) : DEFAULT_OUTLET_SETTINGS.qrisImageUrl,
     qrisEmvPayload:
@@ -448,6 +460,11 @@ export async function saveOutletSettingsPatch(
       case 'receipt_width_mm':
         next.receiptWidthMm = Number(row.value) === 58 ? 58 : 80;
         break;
+      case 'pos_idle_lock_minutes': {
+        const mins = Math.round(asNum(row.value, next.posIdleLockMinutes));
+        next.posIdleLockMinutes = Math.min(120, Math.max(0, mins));
+        break;
+      }
       case 'qris_image_url':
         next.qrisImageUrl =
           typeof row.value === 'string' && row.value.trim() ? row.value.trim() : null;
@@ -462,6 +479,33 @@ export async function saveOutletSettingsPatch(
   }
   await setMeta('outletSettings', next);
   return next;
+}
+
+export interface IdleLockEvaluation {
+  status: 'disabled' | 'active' | 'warning' | 'locked';
+  remainingSeconds: number;
+}
+
+export function computeIdleLockState(
+  lastActivityMs: number,
+  nowMs: number,
+  timeoutMinutes: number,
+  warningWindowSec = 15
+): IdleLockEvaluation {
+  if (!Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0) {
+    return { status: 'disabled', remainingSeconds: 0 };
+  }
+  const timeoutMs = timeoutMinutes * 60 * 1000;
+  const elapsedMs = Math.max(0, nowMs - lastActivityMs);
+  const remainingMs = timeoutMs - elapsedMs;
+  if (remainingMs <= 0) {
+    return { status: 'locked', remainingSeconds: 0 };
+  }
+  const remainingSeconds = Math.ceil(remainingMs / 1000);
+  if (remainingSeconds <= warningWindowSec) {
+    return { status: 'warning', remainingSeconds };
+  }
+  return { status: 'active', remainingSeconds };
 }
 
 // PRD POS-01 & TDD §6.3: 5 failed PIN attempts -> 5-minute offline lockout per user on device

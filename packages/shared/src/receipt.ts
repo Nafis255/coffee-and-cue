@@ -177,14 +177,32 @@ export function renderReceiptHtml(model: ReceiptModel, width: ReceiptPaperWidth 
   <meta charset="UTF-8" />
   <title>Struk #${escapeHtml(model.orderCode)}</title>
   <style>
-    @page { size: ${width} auto; margin: 3mm; }
+    @page { size: ${width} auto; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      color: #111;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
     body {
       width: ${width};
+      max-width: 100%;
       margin: 0 auto;
-      padding: 8px;
-      font-family: 'Courier New', monospace;
-      font-size: ${width === '58mm' ? '11px' : '12px'};
+      padding: 3mm 3.5mm;
+      font-family: 'Courier New', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: ${width === '58mm' ? '11.5px' : '13px'};
+      line-height: 1.42;
       color: #111;
+    }
+    @media print {
+      body {
+        width: 100%;
+        max-width: ${width};
+        padding: 2.5mm 3mm;
+      }
     }
     .center { text-align: center; }
     .bold { font-weight: 700; }
@@ -192,10 +210,10 @@ export function renderReceiptHtml(model: ReceiptModel, width: ReceiptPaperWidth 
     .row { margin-bottom: 5px; }
     .void { text-decoration: line-through; color: #666; }
     .line, .subline { display: flex; justify-content: space-between; gap: 8px; }
-    .subline { font-size: 10px; color: #444; padding-left: 6px; }
-    .total { font-size: 14px; font-weight: 700; margin-top: 4px; }
-    .badge { display: inline-block; border: 1px solid #111; padding: 2px 6px; margin-top: 4px; font-size: 10px; font-weight: 700; }
-    .small { font-size: 10px; color: #333; word-break: break-all; }
+    .subline { font-size: ${width === '58mm' ? '10.5px' : '11.5px'}; color: #444; padding-left: 6px; }
+    .total { font-size: ${width === '58mm' ? '14px' : '15.5px'}; font-weight: 700; margin-top: 4px; }
+    .badge { display: inline-block; border: 1px solid #111; padding: 2px 6px; margin-top: 4px; font-size: 10.5px; font-weight: 700; }
+    .small { font-size: 10.5px; color: #333; word-break: break-all; }
   </style>
 </head>
 <body>
@@ -333,6 +351,8 @@ export interface EscPosRenderOptions {
 
 /** Standard ESC/POS RJ-11 cash drawer kick pulse (pin 2, 50ms on, 500ms off). */
 export const ESC_POS_CASH_DRAWER_KICK = new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]);
+const ESC_POS_INIT = new Uint8Array([0x1b, 0x40]);
+const ESC_POS_PARTIAL_CUT = new Uint8Array([0x0a, 0x0a, 0x1d, 0x56, 0x42, 0x00]);
 
 export function renderReceiptEscPos(
   model: ReceiptModel,
@@ -393,6 +413,234 @@ export interface ThermalPrinterAdapter {
     width?: ReceiptPaperWidth,
     options?: EscPosRenderOptions
   ): Promise<void>;
+  printRaw?(html: string, escPosBytes: Uint8Array, width?: ReceiptPaperWidth): Promise<void>;
+}
+
+export type CheckerTicketStation = 'bar' | 'kitchen';
+
+export interface CheckerTicketItem {
+  name: string;
+  qty: number;
+  category?: string;
+  note?: string | null;
+  station?: CheckerTicketStation;
+}
+
+export interface CheckerTicketModel {
+  storeName: string;
+  orderCode: string;
+  orderType: OrderType;
+  tableLabel: string;
+  cashierName: string;
+  timestampIso: string;
+  isReprint?: boolean;
+  items: CheckerTicketItem[];
+}
+
+const BAR_STATION_RE =
+  /kopi|coffee|minum|non-?kopi|tea|teh|jus|juice|bar|drink|latte|espresso|matcha|mocktail|soda|beverage/i;
+
+export function classifyMenuStation(category?: string): CheckerTicketStation {
+  if (!category) return 'kitchen';
+  return BAR_STATION_RE.test(category) ? 'bar' : 'kitchen';
+}
+
+export function renderCheckerTicketTextLines(
+  model: CheckerTicketModel,
+  width: ReceiptPaperWidth = '80mm'
+): string[] {
+  const cols = width === '58mm' ? 32 : 42;
+  const hr = '-'.repeat(cols);
+  const dbl = '='.repeat(cols);
+  const ts = new Date(model.timestampIso);
+  const timeStr = Number.isNaN(ts.getTime())
+    ? model.timestampIso
+    : ts.toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Makassar',
+      });
+  const dateStr = Number.isNaN(ts.getTime())
+    ? ''
+    : ts.toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        timeZone: 'Asia/Makassar',
+      });
+
+  const barItems: CheckerTicketItem[] = [];
+  const kitchenItems: CheckerTicketItem[] = [];
+  for (const item of model.items) {
+    const station = item.station ?? classifyMenuStation(item.category);
+    if (station === 'bar') barItems.push(item);
+    else kitchenItems.push(item);
+  }
+
+  const lines: string[] = [
+    dbl,
+    centerText('TIKET DAPUR & BAR', cols),
+    ...(model.isReprint ? [centerText('*** CETAK ULANG ***', cols)] : []),
+    centerText(model.storeName.toUpperCase(), cols),
+    dbl,
+    formatLineColumns(`No: ${model.orderCode}`, `${dateStr} ${timeStr}`.trim(), cols),
+    formatLineColumns(`Tujuan: ${model.tableLabel}`, `Kasir: ${model.cashierName}`, cols),
+    hr,
+  ];
+
+  const appendGroup = (title: string, items: CheckerTicketItem[]) => {
+    if (items.length === 0) return;
+    lines.push(`[ ${title} ]`);
+    for (const item of items) {
+      lines.push(`[ ] ${item.qty}x ${item.name}`);
+      if (item.note?.trim()) {
+        lines.push(`    Catatan: ${item.note.trim()}`);
+      }
+    }
+    lines.push(hr);
+  };
+
+  appendGroup('BAR / MINUMAN', barItems);
+  appendGroup('DAPUR / MAKANAN', kitchenItems);
+
+  const totalQty = model.items.reduce((sum, it) => sum + it.qty, 0);
+  lines.push(formatLineColumns('Total Item', `${totalQty} pcs`, cols));
+  lines.push(dbl);
+  return lines;
+}
+
+export function renderCheckerTicketHtml(
+  model: CheckerTicketModel,
+  width: ReceiptPaperWidth = '80mm'
+): string {
+  const ts = new Date(model.timestampIso);
+  const timeStr = Number.isNaN(ts.getTime())
+    ? model.timestampIso
+    : ts.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Makassar',
+      });
+
+  const barItems: CheckerTicketItem[] = [];
+  const kitchenItems: CheckerTicketItem[] = [];
+  for (const item of model.items) {
+    const station = item.station ?? classifyMenuStation(item.category);
+    if (station === 'bar') barItems.push(item);
+    else kitchenItems.push(item);
+  }
+
+  const renderGroup = (title: string, items: CheckerTicketItem[]) => {
+    if (items.length === 0) return '';
+    return `
+      <div class="group-title">${escapeHtml(title)}</div>
+      ${items
+        .map(
+          (item) => `
+          <div class="item-row">
+            <span class="chk">&#9744;</span>
+            <span class="qty">${item.qty}x</span>
+            <span class="name">${escapeHtml(item.name)}</span>
+          </div>
+          ${item.note?.trim() ? `<div class="note">Catatan: ${escapeHtml(item.note.trim())}</div>` : ''}
+        `
+        )
+        .join('')}
+      <div class="hr"></div>
+    `;
+  };
+
+  const totalQty = model.items.reduce((sum, it) => sum + it.qty, 0);
+
+  return `<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<title>Tiket Dapur &amp; Bar ${escapeHtml(model.orderCode)}</title>
+<style>
+  @page { margin: 0; size: ${width} auto; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    color: #111;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body {
+    margin: 0 auto;
+    padding: 3mm 3.5mm;
+    width: ${width};
+    max-width: 100%;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: ${width === '58mm' ? '12.5px' : '13.5px'};
+    line-height: 1.45;
+    color: #111;
+    background: #fff;
+  }
+  @media print {
+    body {
+      width: 100%;
+      max-width: ${width};
+      padding: 2.5mm 3mm;
+    }
+  }
+  .center { text-align: center; }
+  .bold { font-weight: 700; }
+  .title { font-size: ${width === '58mm' ? '16px' : '18px'}; font-weight: 800; letter-spacing: 0.04em; }
+  .meta { display: flex; justify-content: space-between; gap: 6px; font-size: ${width === '58mm' ? '11.5px' : '12.5px'}; }
+  .hr { border-top: 1px dashed #333; margin: 7px 0; }
+  .group-title {
+    font-weight: 800;
+    font-size: 11.5px;
+    letter-spacing: 0.06em;
+    background: #111;
+    color: #fff;
+    padding: 2.5px 7px;
+    margin: 6px 0 5px;
+    display: inline-block;
+  }
+  .item-row { display: flex; align-items: flex-start; gap: 6px; margin: 5px 0; font-size: ${width === '58mm' ? '13.5px' : '15px'}; }
+  .chk { font-size: 15px; line-height: 1.2; }
+  .qty { font-weight: 800; min-width: 28px; }
+  .name { font-weight: 700; flex: 1; }
+  .note { margin: -2px 0 5px 24px; font-size: 12px; font-style: italic; }
+  .badge { display: inline-block; border: 1px solid #111; padding: 1.5px 6px; font-size: 10.5px; font-weight: 700; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <div class="center">
+    <div class="title">TIKET DAPUR &amp; BAR</div>
+    ${model.isReprint ? '<div class="badge">CETAK ULANG</div>' : ''}
+    <div style="font-size:11px;">${escapeHtml(model.storeName)}</div>
+  </div>
+  <div class="hr"></div>
+  <div class="meta"><span>No: <strong>${escapeHtml(model.orderCode)}</strong></span><span>${escapeHtml(timeStr)}</span></div>
+  <div class="meta"><span>Tujuan: <strong>${escapeHtml(model.tableLabel)}</strong></span><span>Kasir: ${escapeHtml(model.cashierName)}</span></div>
+  <div class="hr"></div>
+  ${renderGroup('BAR / MINUMAN', barItems)}
+  ${renderGroup('DAPUR / MAKANAN', kitchenItems)}
+  <div class="meta bold"><span>TOTAL ITEM</span><span>${totalQty} pcs</span></div>
+</body>
+</html>`;
+}
+
+export function renderCheckerTicketEscPos(
+  model: CheckerTicketModel,
+  width: ReceiptPaperWidth = '80mm'
+): Uint8Array {
+  const text = `${renderCheckerTicketTextLines(model, width).join('\n')}\n\n\n`;
+  const body = new TextEncoder().encode(text);
+  const out = new Uint8Array(ESC_POS_INIT.length + body.length + ESC_POS_PARTIAL_CUT.length);
+  let offset = 0;
+  out.set(ESC_POS_INIT, offset);
+  offset += ESC_POS_INIT.length;
+  out.set(body, offset);
+  offset += body.length;
+  out.set(ESC_POS_PARTIAL_CUT, offset);
+  return out;
 }
 
 export interface QzTrayGlobal {
@@ -448,12 +696,7 @@ export class QzTrayPrinter implements ThermalPrinterAdapter {
     private readonly transport?: (printer: string, bytes: Uint8Array) => Promise<void>
   ) {}
 
-  async print(
-    model: ReceiptModel,
-    width: ReceiptPaperWidth = '80mm',
-    options?: EscPosRenderOptions
-  ): Promise<void> {
-    const bytes = renderReceiptEscPos(model, width, options);
+  async printRaw(_html: string, bytes: Uint8Array): Promise<void> {
     if (this.transport) {
       await this.transport(this.printerName, bytes);
       return;
@@ -490,6 +733,15 @@ export class QzTrayPrinter implements ThermalPrinterAdapter {
       },
     ]);
   }
+
+  async print(
+    model: ReceiptModel,
+    width: ReceiptPaperWidth = '80mm',
+    options?: EscPosRenderOptions
+  ): Promise<void> {
+    const bytes = renderReceiptEscPos(model, width, options);
+    await this.printRaw('', bytes);
+  }
 }
 
 export type NetworkPrintTransport = (
@@ -519,15 +771,10 @@ export class NetworkPrinter implements ThermalPrinterAdapter {
       })
   ) {}
 
-  async print(
-    model: ReceiptModel,
-    width: ReceiptPaperWidth = '80mm',
-    options?: EscPosRenderOptions
-  ): Promise<void> {
+  async printRaw(_html: string, bytes: Uint8Array): Promise<void> {
     if (!isValidPrinterBridgeUrl(this.bridgeEndpoint)) {
       throw new Error('Alamat URL jembatan printer tidak valid (harus diawali http:// atau https://).');
     }
-    const bytes = renderReceiptEscPos(model, width, options);
     let res: unknown;
     try {
       res = await this.fetcher(this.bridgeEndpoint, {
@@ -548,5 +795,14 @@ export class NetworkPrinter implements ThermalPrinterAdapter {
         `Jembatan printer menolak permintaan cetak (HTTP ${status}) di ${this.bridgeEndpoint}.`
       );
     }
+  }
+
+  async print(
+    model: ReceiptModel,
+    width: ReceiptPaperWidth = '80mm',
+    options?: EscPosRenderOptions
+  ): Promise<void> {
+    const bytes = renderReceiptEscPos(model, width, options);
+    await this.printRaw('', bytes);
   }
 }

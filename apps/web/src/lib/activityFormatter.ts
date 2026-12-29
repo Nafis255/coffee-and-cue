@@ -3,6 +3,8 @@ import { formatNumber, formatRp, type ApiActivityLog } from './api.js';
 const ACTION_LABELS: Record<string, string> = {
   'order.void': 'Pembatalan Pesanan',
   'order.item_void': 'Pembatalan Item Pesanan',
+  'order.split': 'Pisah Tagihan Pesanan',
+  'order.merge': 'Gabung Tagihan Pesanan',
   'order.discount': 'Pemberian Diskon',
   discount: 'Pemberian Diskon',
   'receipt.reprint': 'Cetak Ulang Struk',
@@ -87,6 +89,9 @@ const SETTING_KEY_LABELS: Record<string, string> = {
   session_rounding_minutes: 'Pembulatan Menit Meja',
   holidays: 'Daftar Hari Libur',
   receipt_width_mm: 'Lebar Kertas Struk',
+  pos_idle_lock_minutes: 'Kunci Otomatis Kasir (Menit)',
+  qris_image_url: 'Gambar QRIS Outlet',
+  qris_emv_payload: 'Kode QRIS Dinamis',
 };
 
 const PAYLOAD_KEY_LABELS: Record<string, string> = {

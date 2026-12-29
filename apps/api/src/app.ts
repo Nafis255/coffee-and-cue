@@ -1038,7 +1038,9 @@ export function createApp(options: CreateAppOptions) {
     const applied = out.results.filter((r) => r.status === 'applied').length;
     const rejected = out.results.filter((r) => r.status === 'rejected').length;
     if (applied > 0) {
-      const hasTableCmd = parsed.commands.some((cmd) => cmd.type.startsWith('table.'));
+      const hasTableCmd = parsed.commands.some(
+        (cmd) => cmd.type.startsWith('table.') || cmd.type === 'order.merge'
+      );
       const hasOrderCmd = parsed.commands.some((cmd) => cmd.type.startsWith('order.'));
       const hasStockCmd = parsed.commands.some(
         (cmd) => cmd.type === 'order.pay' || cmd.type === 'order.void'
@@ -1061,7 +1063,7 @@ export function createApp(options: CreateAppOptions) {
     if (!Number.isInteger(cursor) || cursor < 0) {
       throw new ApiError('VALIDATION_FAILED', 400, 'Parameter cursor harus bilangan bulat >= 0');
     }
-    const out = await handleSyncPull(db, cursor);
+    const out = await handleSyncPull(db, cursor, 500, device.id);
     return c.json(out);
   });
 
