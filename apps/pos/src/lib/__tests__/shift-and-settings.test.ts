@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   computePosPruningPlan,
   DEFAULT_OUTLET_SETTINGS,
+  DEFAULT_PRINTER_CONFIG,
   type LocalOrder,
   type LocalShift,
   type OutboxMutation,
 } from '../db.js';
+import {
+  PrinterPopupBlockedError,
+  resolveConfiguredPrinterAdapter,
+  ScreenPreviewPrinter,
+} from '../receipt.js';
 import { formatRp, newUuid } from '../sync.js';
 
 describe('POS formatting, UUID & outlet settings invariants', () => {
@@ -144,5 +150,47 @@ describe('POS formatting, UUID & outlet settings invariants', () => {
       { nowMs }
     );
     expect(planAfterOrderCleared.shiftIdsToDelete).toEqual(['sh-very-old']);
+  });
+
+  it('resolves per-device printer adapters and throws PrinterPopupBlockedError when browser blocks window.open', async () => {
+    expect(resolveConfiguredPrinterAdapter(DEFAULT_PRINTER_CONFIG).name).toBe('ScreenPreview');
+    expect(
+      resolveConfiguredPrinterAdapter({ ...DEFAULT_PRINTER_CONFIG, mode: 'network' }).name
+    ).toBe('NetworkPrinter');
+    expect(resolveConfiguredPrinterAdapter({ ...DEFAULT_PRINTER_CONFIG, mode: 'qz' }).name).toBe(
+      'QzTrayPrinter'
+    );
+
+    const g = globalThis as { window?: unknown };
+    const prevWin = g.window;
+    try {
+      g.window = { open: () => null };
+      const preview = new ScreenPreviewPrinter();
+      await expect(
+        preview.print({
+          storeName: 'Coffee & Cue',
+          storeAddress: 'Makassar',
+          orderId: '00000000-0000-4000-8000-000000000001',
+          orderCode: '000001',
+          receiptToken: 'rcpt_popup_test_01234567890123',
+          receiptUrl: 'http://localhost:5177/r/rcpt_popup_test_01234567890123',
+          orderType: 'takeaway',
+          timestampIso: '2026-06-12T06:00:00.000Z',
+          sessions: [],
+          items: [],
+          subtotal: 0,
+          discount: 0,
+          service: 0,
+          tax: 0,
+          total: 0,
+          taxBreakdown: [],
+          payments: [],
+          changeAmount: 0,
+          isOfflineUnsynced: false,
+        })
+      ).rejects.toBeInstanceOf(PrinterPopupBlockedError);
+    } finally {
+      g.window = prevWin;
+    }
   });
 });

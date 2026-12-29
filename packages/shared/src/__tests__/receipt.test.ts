@@ -217,4 +217,53 @@ describe('TDD §8.3 Receipt Pipeline & §8.4 Stage 2-3 Mock Contracts', () => {
     expect(Array.from(bytesNoKick.slice(-4))).toEqual([0x1d, 0x56, 0x42, 0x00]);
     expect(Array.from(bytesNoKick.slice(-11, -6))).not.toEqual([0x1b, 0x70, 0x00, 0x19, 0xfa]);
   });
+
+  it('drives global window.qz WebSocket raw base64 printing and enforces valid HTTP(S) bridge URLs', async () => {
+    const model = createSampleReceipt();
+    const g = globalThis as { qz?: unknown };
+    const prevQz = g.qz;
+    try {
+      g.qz = undefined;
+      const missingQz = new QzTrayPrinter('EPSON-TM-T82X');
+      await expect(missingQz.print(model, '80mm')).rejects.toThrow(/QZ Tray belum terdeteksi/);
+
+      let connected = false;
+      const printedPayloads: Array<{ cfg: unknown; data: string }> = [];
+      g.qz = {
+        websocket: {
+          isActive: () => connected,
+          connect: async () => {
+            connected = true;
+          },
+        },
+        printers: {
+          find: async (q?: string) => `${q}-RESOLVED`,
+        },
+        configs: {
+          create: (printer: string) => ({ printer }),
+        },
+        print: async (cfg: unknown, items: Array<{ data: string }>) => {
+          printedPayloads.push({ cfg, data: items[0]?.data ?? '' });
+        },
+      };
+
+      const realQz = new QzTrayPrinter('EPSON-TM-T82X');
+      await realQz.print(model, '80mm');
+      expect(connected).toBe(true);
+      expect(printedPayloads).toHaveLength(1);
+      expect(printedPayloads[0]?.cfg).toEqual({ printer: 'EPSON-TM-T82X-RESOLVED' });
+      expect((printedPayloads[0]?.data.length ?? 0) > 100).toBe(true);
+    } finally {
+      g.qz = prevQz;
+    }
+
+    const badUrlPrinter = new NetworkPrinter('javascript:alert(1)');
+    await expect(badUrlPrinter.print(model, '80mm')).rejects.toThrow(/URL jembatan printer tidak valid/);
+
+    const errStatusPrinter = new NetworkPrinter('http://127.0.0.1:9100/print', async () => ({
+      ok: false,
+      status: 502,
+    }));
+    await expect(errStatusPrinter.print(model, '80mm')).rejects.toThrow(/HTTP 502/);
+  });
 });

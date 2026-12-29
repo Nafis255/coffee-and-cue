@@ -1,20 +1,29 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertCircle,
   ArrowLeft,
   Banknote,
   Building2,
   CheckCircle2,
   CreditCard,
   Delete,
+  Maximize2,
   Plus,
   Printer,
   QrCode,
   RotateCcw,
   Trash2,
   WifiOff,
+  X,
 } from 'lucide-react';
-import { renderQrDataUri, type PaymentMethod } from '@coffee-and-cue/shared';
+import {
+  buildDynamicEmvQris,
+  parseAndValidateEmvQris,
+  renderQrDataUri,
+  type PaymentMethod,
+  type ReceiptPaperWidth,
+} from '@coffee-and-cue/shared';
 import type { LocalOrder, LocalOutletSettings, LocalPayment, LocalUser } from '../lib/db.js';
 import { formatRp, newUuid } from '../lib/sync.js';
 import { printThermalReceipt, resolvePublicWebOrigin } from '../lib/receipt.js';
@@ -66,11 +75,79 @@ export function K6Payment({
   const [paidOrder, setPaidOrder] = useState<LocalOrder | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmRemoveSplitId, setConfirmRemoveSplitId] = useState<string | null>(null);
+  const [printErrorMsg, setPrintErrorMsg] = useState<string | null>(null);
+  const [qrisDisplayMode, setQrisDisplayMode] = useState<'dynamic' | 'static'>('dynamic');
+  const [showQrisFullscreen, setShowQrisFullscreen] = useState(false);
 
   const alreadyPaid = splitPayments.reduce((s, p) => s + p.amount, 0);
   const remainingDue = Math.max(0, order.total - alreadyPaid);
   const numericInput = Number(inputDigits) || 0;
   const cashChange = selectedMethod === 'cash' ? Math.max(0, numericInput - remainingDue) : 0;
+
+  const qrisTargetAmount =
+    numericInput > 0 && numericInput < remainingDue ? numericInput : remainingDue;
+
+  const qrisInfo = useMemo(() => {
+    const staticImageUrl = outletSettings.qrisImageUrl?.trim() || null;
+    const rawEmv = outletSettings.qrisEmvPayload?.trim() || null;
+    let dynamicDataUri: string | null = null;
+    let merchantName = outletSettings.outletName;
+
+    if (rawEmv && qrisTargetAmount > 0) {
+      const parsed = parseAndValidateEmvQris(rawEmv);
+      if (parsed.valid) {
+        merchantName = parsed.merchantName || outletSettings.outletName;
+        try {
+          const dynamicPayload = buildDynamicEmvQris(parsed.normalized, qrisTargetAmount);
+          dynamicDataUri = renderQrDataUri(dynamicPayload);
+        } catch {
+          dynamicDataUri = null;
+        }
+      }
+    }
+
+    const activeSrc =
+      qrisDisplayMode === 'static' && staticImageUrl
+        ? staticImageUrl
+        : (dynamicDataUri ?? staticImageUrl);
+    const activeIsDynamic = Boolean(
+      dynamicDataUri && (qrisDisplayMode === 'dynamic' || !staticImageUrl)
+    );
+
+    return {
+      staticImageUrl,
+      dynamicDataUri,
+      hasBoth: Boolean(dynamicDataUri && staticImageUrl),
+      activeSrc,
+      activeIsDynamic,
+      merchantName,
+    };
+  }, [
+    outletSettings.qrisImageUrl,
+    outletSettings.qrisEmvPayload,
+    outletSettings.outletName,
+    qrisTargetAmount,
+    qrisDisplayMode,
+  ]);
+
+  const handlePrintAction = async (
+    targetOrder: LocalOrder,
+    width: ReceiptPaperWidth,
+    isReprint = false
+  ) => {
+    setPrintErrorMsg(null);
+    try {
+      await printThermalReceipt(targetOrder, width, {
+        cashier: activeUser,
+        isOffline,
+        isReprint,
+      });
+    } catch (err) {
+      setPrintErrorMsg(
+        err instanceof Error ? err.message : 'Gagal mencetak struk pada perangkat ini.'
+      );
+    }
+  };
 
   const handleNumpad = (key: string) => {
     if (key === 'C') setInputDigits('0');
@@ -189,12 +266,7 @@ export function K6Payment({
                 <>
                   <button
                     type="button"
-                    onClick={() =>
-                      void printThermalReceipt(paidOrder, primaryWidth, {
-                        cashier: activeUser,
-                        isOffline,
-                      })
-                    }
+                    onClick={() => void handlePrintAction(paidOrder, primaryWidth, false)}
                     className="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] px-5 py-2.5 text-xs font-bold text-[#1A100A] cursor-pointer"
                   >
                     <Printer className="h-4 w-4" />
@@ -202,12 +274,7 @@ export function K6Payment({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      void printThermalReceipt(paidOrder, altWidth, {
-                        cashier: activeUser,
-                        isOffline,
-                      })
-                    }
+                    onClick={() => void handlePrintAction(paidOrder, altWidth, false)}
                     className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
                   >
                     <Printer className="h-4 w-4" />
@@ -215,13 +282,7 @@ export function K6Payment({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      void printThermalReceipt(paidOrder, primaryWidth, {
-                        cashier: activeUser,
-                        isOffline,
-                        isReprint: true,
-                      })
-                    }
+                    onClick={() => void handlePrintAction(paidOrder, primaryWidth, true)}
                     className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
                   >
                     <Printer className="h-4 w-4" />
@@ -231,6 +292,13 @@ export function K6Payment({
               );
             })()}
           </div>
+
+          {printErrorMsg && (
+            <div className="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-300 flex items-center gap-2 text-left">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{printErrorMsg}</span>
+            </div>
+          )}
 
           <button
             type="button"
@@ -530,6 +598,104 @@ export function K6Payment({
             </AnimatePresence>
           </div>
 
+          {/* Live QRIS Customer Scan Card (Dynamic EMVCo Nominal & Static QRIS Image) */}
+          {selectedMethod === 'qris' && remainingDue > 0 && (
+            <div className={`rounded-2xl p-3.5 space-y-3 ${subSurface}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold">
+                    <QrCode className="w-4 h-4 text-[#D9A66C]" />
+                    <span>
+                      {qrisInfo.activeIsDynamic
+                        ? 'QRIS Nominal Otomatis'
+                        : 'QRIS Statis Outlet'}
+                    </span>
+                  </div>
+                  <div className={`text-[11px] ${subtleText}`}>
+                    {qrisInfo.merchantName} · Tagihan QRIS{' '}
+                    <strong className={accentValue}>{formatRp(qrisTargetAmount)}</strong>
+                  </div>
+                </div>
+
+                {qrisInfo.hasBoth && (
+                  <div className="inline-flex rounded-full bg-black/15 p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setQrisDisplayMode('dynamic')}
+                      className={`px-2.5 py-1 rounded-full cursor-pointer ${
+                        qrisInfo.activeIsDynamic
+                          ? 'bg-[#D9A66C] text-[#1A100A] font-bold'
+                          : 'opacity-75'
+                      }`}
+                    >
+                      Otomatis
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQrisDisplayMode('static')}
+                      className={`px-2.5 py-1 rounded-full cursor-pointer ${
+                        !qrisInfo.activeIsDynamic
+                          ? 'bg-[#D9A66C] text-[#1A100A] font-bold'
+                          : 'opacity-75'
+                      }`}
+                    >
+                      Gambar Statis
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {qrisInfo.activeSrc ? (
+                <div className="flex flex-col sm:flex-row items-center gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowQrisFullscreen(true)}
+                    title="Perbesar QRIS untuk dipindai tamu"
+                    className="shrink-0 rounded-2xl bg-white p-2 border border-black/10 shadow-sm cursor-pointer hover:scale-[1.02] transition-transform"
+                  >
+                    <img
+                      src={qrisInfo.activeSrc}
+                      alt={`QRIS ${qrisInfo.merchantName}`}
+                      width={124}
+                      height={124}
+                      className="w-[124px] h-[124px] object-contain"
+                    />
+                  </button>
+                  <div className="flex-1 space-y-2 text-xs w-full">
+                    <p className={`text-[11px] leading-relaxed ${subtleText}`}>
+                      {qrisInfo.activeIsDynamic
+                        ? `Tamu cukup memindai kode ini, nominal ${formatRp(qrisTargetAmount)} otomatis terisi di aplikasi bank/e-wallet.`
+                        : `Tamu memindai QRIS statis outlet dan memasukkan nominal ${formatRp(qrisTargetAmount)} secara manual.`}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowQrisFullscreen(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C]/20 text-[#D9A66C] hover:bg-[#D9A66C]/30 px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        <span>Layar Tamu</span>
+                      </button>
+                      {numericInput !== qrisTargetAmount && (
+                        <button
+                          type="button"
+                          onClick={() => setInputDigits(String(qrisTargetAmount))}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C] text-[#1A100A] px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                        >
+                          <span>Isi Nominal Pas ({formatRp(qrisTargetAmount)})</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className={`text-[11px] leading-relaxed ${subtleText}`}>
+                  Gambar atau kode EMVCo QRIS belum diatur di Pengaturan Outlet (Panel Pengelola). Tamu tetap dapat membayar lewat QRIS meja/EDC lalu kasir mencatat nominalnya di sini.
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Structured Quick Actions: Row 1 (Uang Pas + Bersihkan), Row 2 (3-col Denominations aligned with 3x4 Numpad) */}
           <div className="space-y-2">
             <div className="grid grid-cols-12 gap-2">
@@ -628,6 +794,70 @@ export function K6Payment({
           </div>
         </section>
       </div>
+
+      {/* Fullscreen High-Contrast Customer QRIS Modal */}
+      {showQrisFullscreen && qrisInfo.activeSrc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Kode QRIS Pembayaran"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowQrisFullscreen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white text-[#1A100A] p-6 text-center space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#7A5435]">
+                {qrisInfo.activeIsDynamic ? 'QRIS Nominal Otomatis' : 'QRIS Statis Outlet'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowQrisFullscreen(false)}
+                aria-label="Tutup tampilan QRIS"
+                className="rounded-full p-1.5 bg-[#1A100A]/8 hover:bg-[#1A100A]/15 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <div className="font-display text-2xl font-bold">{qrisInfo.merchantName}</div>
+              <div className="text-2xl font-extrabold tabular-nums text-[#7A4B1E] mt-1">
+                {formatRp(qrisTargetAmount)}
+              </div>
+            </div>
+
+            <div className="mx-auto w-[256px] h-[256px] rounded-2xl border-2 border-[#1A100A]/10 p-3 flex items-center justify-center bg-white">
+              <img
+                src={qrisInfo.activeSrc}
+                alt={`QRIS ${qrisInfo.merchantName}`}
+                width={232}
+                height={232}
+                className="w-full h-full object-contain"
+              />
+            </div>
+
+            <p className="text-xs text-[#5C4536]">
+              {qrisInfo.activeIsDynamic
+                ? 'Pindai dengan aplikasi mobile banking atau e-wallet. Nominal tagihan terisi otomatis.'
+                : `Pindai QRIS dan masukkan nominal ${formatRp(qrisTargetAmount)} pada aplikasi pembayaran Anda.`}
+            </p>
+
+            <button
+              type="button"
+              onClick={() => {
+                setInputDigits(String(qrisTargetAmount));
+                setShowQrisFullscreen(false);
+              }}
+              className="w-full min-h-[44px] rounded-full bg-[#1A100A] text-[#F5ECE2] text-xs font-bold cursor-pointer"
+            >
+              Selesai Pindai &amp; Isi Nominal Pas
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

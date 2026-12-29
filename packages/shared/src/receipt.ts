@@ -395,6 +395,52 @@ export interface ThermalPrinterAdapter {
   ): Promise<void>;
 }
 
+export interface QzTrayGlobal {
+  websocket?: {
+    isActive: () => boolean;
+    connect: () => Promise<void>;
+  };
+  printers?: {
+    find?: (query?: string) => Promise<string | string[]>;
+    getDefault?: () => Promise<string>;
+  };
+  configs?: {
+    create: (printer: string, options?: Record<string, unknown>) => unknown;
+  };
+  print?: (
+    config: unknown,
+    data: Array<{ type: 'raw'; format: 'base64'; flavor?: 'plain'; data: string }>
+  ) => Promise<void>;
+}
+
+export function encodeBytesBase64(bytes: Uint8Array): string {
+  if (typeof btoa === 'function') {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]!);
+    }
+    return btoa(binary);
+  }
+  return Buffer.from(bytes).toString('base64');
+}
+
+export function isQzTrayAvailable(): boolean {
+  const qz = (globalThis as { qz?: QzTrayGlobal }).qz;
+  return Boolean(qz?.websocket && qz?.configs && qz?.print);
+}
+
+export async function listAvailableQzPrinters(): Promise<string[]> {
+  const qz = (globalThis as { qz?: QzTrayGlobal }).qz;
+  if (!qz?.websocket || !qz.printers?.find) {
+    throw new Error('Aplikasi QZ Tray belum terdeteksi di perangkat ini.');
+  }
+  if (!qz.websocket.isActive()) {
+    await qz.websocket.connect();
+  }
+  const found = await qz.printers.find();
+  return Array.isArray(found) ? found : found ? [found] : [];
+}
+
 export class QzTrayPrinter implements ThermalPrinterAdapter {
   readonly name = 'QzTrayPrinter' as const;
   constructor(
@@ -410,7 +456,39 @@ export class QzTrayPrinter implements ThermalPrinterAdapter {
     const bytes = renderReceiptEscPos(model, width, options);
     if (this.transport) {
       await this.transport(this.printerName, bytes);
+      return;
     }
+
+    const qz = (globalThis as { qz?: QzTrayGlobal }).qz;
+    if (!qz?.websocket || !qz.configs || !qz.print) {
+      throw new Error(
+        'Aplikasi QZ Tray belum terdeteksi di perangkat ini. Pastikan QZ Tray sudah berjalan atau ganti mode printer di Pengaturan Perangkat.'
+      );
+    }
+    if (!qz.websocket.isActive()) {
+      await qz.websocket.connect();
+    }
+
+    const requested = this.printerName.trim();
+    let targetPrinter = requested || 'POS-Thermal';
+    if (requested && qz.printers?.find) {
+      const found = await qz.printers.find(requested);
+      const resolved = Array.isArray(found) ? found[0] : found;
+      if (resolved) targetPrinter = resolved;
+    } else if (!requested && qz.printers?.getDefault) {
+      const def = await qz.printers.getDefault();
+      if (def) targetPrinter = def;
+    }
+
+    const cfg = qz.configs.create(targetPrinter);
+    await qz.print(cfg, [
+      {
+        type: 'raw',
+        format: 'base64',
+        flavor: 'plain',
+        data: encodeBytesBase64(bytes),
+      },
+    ]);
   }
 }
 
@@ -419,12 +497,26 @@ export type NetworkPrintTransport = (
   init: { method: string; headers: Record<string, string>; body: Uint8Array }
 ) => Promise<unknown>;
 
+export function isValidPrinterBridgeUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export class NetworkPrinter implements ThermalPrinterAdapter {
   readonly name = 'NetworkPrinter' as const;
   constructor(
     private readonly bridgeEndpoint = 'http://127.0.0.1:9100/print',
     private readonly fetcher: NetworkPrintTransport = (url, init) =>
-      fetch(url, { method: init.method, headers: init.headers, body: init.body as never })
+      fetch(url, {
+        method: init.method,
+        headers: init.headers,
+        body: init.body as never,
+        signal: AbortSignal.timeout(5_000),
+      })
   ) {}
 
   async print(
@@ -432,11 +524,29 @@ export class NetworkPrinter implements ThermalPrinterAdapter {
     width: ReceiptPaperWidth = '80mm',
     options?: EscPosRenderOptions
   ): Promise<void> {
+    if (!isValidPrinterBridgeUrl(this.bridgeEndpoint)) {
+      throw new Error('Alamat URL jembatan printer tidak valid (harus diawali http:// atau https://).');
+    }
     const bytes = renderReceiptEscPos(model, width, options);
-    await this.fetcher(this.bridgeEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: bytes,
-    });
+    let res: unknown;
+    try {
+      res = await this.fetcher(this.bridgeEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes,
+      });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'koneksi ditolak';
+      throw new Error(
+        `Tidak dapat menghubungi jembatan printer di ${this.bridgeEndpoint} (${detail}). Pastikan layanan jembatan aktif dan origin diizinkan.`
+      );
+    }
+
+    if (res && typeof res === 'object' && 'ok' in res && !(res as { ok: boolean }).ok) {
+      const status = 'status' in res ? String((res as { status: unknown }).status) : 'gagal';
+      throw new Error(
+        `Jembatan printer menolak permintaan cetak (HTTP ${status}) di ${this.bridgeEndpoint}.`
+      );
+    }
   }
 }

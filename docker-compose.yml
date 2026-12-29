@@ -4,6 +4,7 @@ services:
     restart: unless-stopped
     environment:
       APP_DOMAIN: ${APP_DOMAIN:-localhost}
+      PRINTER_BRIDGE_CSP_ORIGINS: ${PRINTER_BRIDGE_CSP_ORIGINS:-}
     ports:
       - "80:80"
       - "443:443"

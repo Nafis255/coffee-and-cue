@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { can } from '@coffee-and-cue/shared';
-import { CreditCard, Edit3, Printer, Trash2, X } from 'lucide-react';
+import { AlertCircle, CreditCard, Edit3, Printer, Trash2, X } from 'lucide-react';
 import type { LocalOrder, LocalOrderItem, LocalUser } from '../lib/db.js';
 import { printThermalReceipt } from '../lib/receipt.js';
 import { formatRp } from '../lib/sync.js';
@@ -38,6 +38,7 @@ export function K7OpenOrders({
 }: K7OpenOrdersProps) {
   const isNight = theme === 'night';
   const [tab, setTab] = useState<'open' | 'paid'>('open');
+  const [printErrorMsg, setPrintErrorMsg] = useState<string | null>(null);
   const [voidTarget, setVoidTarget] = useState<LocalOrder | null>(null);
   const [voidItemTarget, setVoidItemTarget] = useState<{
     order: LocalOrder;
@@ -105,6 +106,22 @@ export function K7OpenOrders({
           </button>
         </div>
       </div>
+
+      {printErrorMsg && (
+        <div className="mb-4 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3 text-xs font-semibold text-amber-300 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{printErrorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPrintErrorMsg(null)}
+            className="rounded-full p-1 hover:bg-white/10 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {visibleOrders.length === 0 ? (
         <div className={`rounded-3xl p-12 text-center text-sm opacity-65 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
@@ -231,13 +248,20 @@ export function K7OpenOrders({
                   <div className="mt-4 flex gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        void printThermalReceipt(order, '80mm', {
+                      onClick={() => {
+                        setPrintErrorMsg(null);
+                        void printThermalReceipt(order, undefined, {
                           cashier: activeUser,
                           isOffline,
                           isReprint: true,
-                        })
-                      }
+                        }).catch((err: unknown) => {
+                          setPrintErrorMsg(
+                            err instanceof Error
+                              ? err.message
+                              : 'Gagal mencetak ulang struk pada perangkat ini.'
+                          );
+                        });
+                      }}
                       className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold cursor-pointer ${
                         isNight ? 'bg-white/8 hover:bg-white/14' : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/14'
                       }`}

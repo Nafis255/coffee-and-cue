@@ -1,13 +1,36 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type {
-  DayType,
-  OrderType,
-  PaymentMethod,
-  TableType,
-  TaxCategory,
-  TaxCategoryBreakdown,
-  UserRole,
+import {
+  createDemoStaticEmvQris,
+  type DayType,
+  type OrderType,
+  type PaymentMethod,
+  type TableType,
+  type TaxCategory,
+  type TaxCategoryBreakdown,
+  type UserRole,
 } from '@coffee-and-cue/shared';
+
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
+
+export type PosPrinterMode = 'screen' | 'network' | 'qz';
+
+export interface LocalPrinterConfig {
+  mode: PosPrinterMode;
+  paperWidthOverride: 'outlet_default' | '80mm' | '58mm';
+  networkEndpoint: string;
+  qzPrinterName: string;
+  openCashDrawer: boolean;
+}
+
+export const DEFAULT_PRINTER_CONFIG: LocalPrinterConfig = {
+  mode: 'screen',
+  paperWidthOverride: 'outlet_default',
+  networkEndpoint: 'http://127.0.0.1:9100/print',
+  qzPrinterName: 'POS-Thermal',
+  openCashDrawer: true,
+};
 
 export interface LocalMeta {
   key: string;
@@ -29,6 +52,8 @@ export interface LocalOutletSettings {
   openTime: string;
   closeTime: string;
   receiptWidthMm: 58 | 80;
+  qrisImageUrl: string | null;
+  qrisEmvPayload: string | null;
 }
 
 export const DEFAULT_OUTLET_SETTINGS: LocalOutletSettings = {
@@ -46,6 +71,10 @@ export const DEFAULT_OUTLET_SETTINGS: LocalOutletSettings = {
   openTime: '10:00',
   closeTime: '02:00',
   receiptWidthMm: 80,
+  qrisImageUrl: null,
+  qrisEmvPayload: IS_DEMO_MODE
+    ? createDemoStaticEmvQris('COFFEE & CUE MAKASSAR', 'MAKASSAR')
+    : null,
 };
 
 export interface LocalUser {
@@ -308,6 +337,44 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
   await posDb.meta.put({ key, value });
 }
 
+export async function getPrinterConfig(): Promise<LocalPrinterConfig> {
+  const saved = await getMeta<Partial<LocalPrinterConfig> | null>('printerConfig', null);
+  const mode: PosPrinterMode =
+    saved?.mode === 'network' || saved?.mode === 'qz' ? saved.mode : 'screen';
+  const paperWidthOverride: LocalPrinterConfig['paperWidthOverride'] =
+    saved?.paperWidthOverride === '80mm' || saved?.paperWidthOverride === '58mm'
+      ? saved.paperWidthOverride
+      : 'outlet_default';
+
+  return {
+    mode,
+    paperWidthOverride,
+    networkEndpoint:
+      typeof saved?.networkEndpoint === 'string' && saved.networkEndpoint.trim()
+        ? saved.networkEndpoint.trim()
+        : DEFAULT_PRINTER_CONFIG.networkEndpoint,
+    qzPrinterName:
+      typeof saved?.qzPrinterName === 'string' && saved.qzPrinterName.trim()
+        ? saved.qzPrinterName.trim()
+        : DEFAULT_PRINTER_CONFIG.qzPrinterName,
+    openCashDrawer: saved?.openCashDrawer !== false,
+  };
+}
+
+export async function savePrinterConfig(
+  next: Partial<LocalPrinterConfig>
+): Promise<LocalPrinterConfig> {
+  const current = await getPrinterConfig();
+  const merged: LocalPrinterConfig = {
+    ...current,
+    ...next,
+    networkEndpoint: (next.networkEndpoint ?? current.networkEndpoint).trim(),
+    qzPrinterName: (next.qzPrinterName ?? current.qzPrinterName).trim(),
+  };
+  await setMeta('printerConfig', merged);
+  return merged;
+}
+
 export async function getOutletSettings(): Promise<LocalOutletSettings> {
   const saved = await getMeta<Partial<LocalOutletSettings> | null>('outletSettings', null);
   return {
@@ -315,6 +382,12 @@ export async function getOutletSettings(): Promise<LocalOutletSettings> {
     ...(saved ?? {}),
     holidays: Array.isArray(saved?.holidays) ? saved.holidays : DEFAULT_OUTLET_SETTINGS.holidays,
     receiptWidthMm: saved?.receiptWidthMm === 58 ? 58 : 80,
+    qrisImageUrl:
+      saved && 'qrisImageUrl' in saved ? (saved.qrisImageUrl ?? null) : DEFAULT_OUTLET_SETTINGS.qrisImageUrl,
+    qrisEmvPayload:
+      saved && 'qrisEmvPayload' in saved
+        ? (saved.qrisEmvPayload ?? null)
+        : DEFAULT_OUTLET_SETTINGS.qrisEmvPayload,
   };
 }
 
@@ -375,6 +448,14 @@ export async function saveOutletSettingsPatch(
       case 'receipt_width_mm':
         next.receiptWidthMm = Number(row.value) === 58 ? 58 : 80;
         break;
+      case 'qris_image_url':
+        next.qrisImageUrl =
+          typeof row.value === 'string' && row.value.trim() ? row.value.trim() : null;
+        break;
+      case 'qris_emv_payload':
+        next.qrisEmvPayload =
+          typeof row.value === 'string' && row.value.trim() ? row.value.trim() : null;
+        break;
       default:
         break;
     }
@@ -428,10 +509,6 @@ export async function recordPinAttempt(
     fails,
   };
 }
-
-const IS_DEMO_MODE =
-  import.meta.env.VITE_DEMO_MODE === 'true' ||
-  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
 
 export async function ensureLocalSeed(): Promise<void> {
   if (IS_DEMO_MODE) {

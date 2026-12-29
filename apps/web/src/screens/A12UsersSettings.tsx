@@ -1,17 +1,58 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
+  CheckCircle2,
   Clock,
   KeyRound,
   Lock,
   Percent,
   Plus,
+  QrCode,
   Save,
   Store,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
+import {
+  buildDynamicEmvQris,
+  createDemoStaticEmvQris,
+  parseAndValidateEmvQris,
+  renderQrDataUri,
+} from '@coffee-and-cue/shared';
 import { api, type ApiUserRow, type AuthUser } from '../lib/api.js';
+
+const IS_DEMO_MODE =
+  import.meta.env.VITE_DEMO_MODE === 'true' ||
+  (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE !== 'false');
+
+async function compressQrisImageToDataUrl(file: File, maxDim = 560): Promise<string> {
+  const bitmapUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Gagal membaca berkas gambar QRIS'));
+      el.src = bitmapUrl;
+    });
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas browser tidak tersedia');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const pngUrl = canvas.toDataURL('image/png');
+    if (pngUrl.length <= 240_000) return pngUrl;
+    return canvas.toDataURL('image/jpeg', 0.9);
+  } finally {
+    URL.revokeObjectURL(bitmapUrl);
+  }
+}
 
 interface A12UsersSettingsProps {
   currentUser: AuthUser;
@@ -88,6 +129,8 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
 
   const [holidays, setHolidays] = useState<string[]>(['2026-08-17', '2026-12-25']);
   const [newHolidayDate, setNewHolidayDate] = useState('');
+  const [qrisImageUrl, setQrisImageUrl] = useState('');
+  const [qrisEmvPayload, setQrisEmvPayload] = useState('');
 
   const [savingSettings, setSavingSettings] = useState(false);
   // Change own admin password state
@@ -122,6 +165,8 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
       setSessionMinMinutes(String(readNumber(s, 'session_minimum_minutes', 60)));
       setSessionRoundUpMinutes(String(readNumber(s, 'session_round_up_minutes', 15)));
       setHolidays(readHolidays(s));
+      setQrisImageUrl(readString(s, 'qris_image_url', ''));
+      setQrisEmvPayload(readString(s, 'qris_emv_payload', ''));
     } catch (err) {
       setMsg({
         type: 'err',
@@ -377,14 +422,51 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
     setNewHolidayDate('');
   };
 
+  const emvValidation = useMemo(() => {
+    const trimmed = qrisEmvPayload.trim();
+    if (!trimmed) return null;
+    const res = parseAndValidateEmvQris(trimmed);
+    if (!res.valid) return res;
+    let previewUri: string | null = null;
+    try {
+      previewUri = renderQrDataUri(buildDynamicEmvQris(res.normalized, 50_000));
+    } catch {
+      previewUri = null;
+    }
+    return { ...res, previewUri };
+  }, [qrisEmvPayload]);
+
+  const handleUploadQrisImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setMsg(null);
+    try {
+      const dataUrl = await compressQrisImageToDataUrl(file);
+      setQrisImageUrl(dataUrl);
+    } catch (err) {
+      setMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memproses gambar QRIS',
+      });
+    }
+  };
+
   const handleRemoveHoliday = (dateStr: string) => {
     setHolidays((prev) => prev.filter((d) => d !== dateStr));
   };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingSettings(true);
     setMsg(null);
+    if (qrisEmvPayload.trim()) {
+      const check = parseAndValidateEmvQris(qrisEmvPayload.trim());
+      if (!check.valid) {
+        setMsg({ type: 'err', text: check.error });
+        return;
+      }
+    }
+    setSavingSettings(true);
     try {
       const toBps = (pctStr: string, fallbackBps: number) => {
         const n = Number(pctStr);
@@ -412,6 +494,8 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
         ['session_minimum_minutes', toInt(sessionMinMinutes, 60, 15)],
         ['session_round_up_minutes', toInt(sessionRoundUpMinutes, 15, 1)],
         ['holidays', holidays],
+        ['qris_image_url', qrisImageUrl.trim() || null],
+        ['qris_emv_payload', qrisEmvPayload.trim() || null],
       ];
 
       await Promise.all(entries.map(([key, value]) => api.putSetting(key, value)));
@@ -918,6 +1002,118 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                     </span>
                   ))
                 )}
+              </div>
+            </div>
+
+            {/* Pembayaran QRIS Kasir: Gambar Statis + String EMVCo Dinamis (V3-HIGH-08) */}
+            <div className="pt-2 border-t border-[#2a1d15]/10 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#8a786b]">
+                  <QrCode className="w-3.5 h-3.5 text-[#a0673f]" />
+                  <span>Pembayaran QRIS Kasir (Gambar Statis &amp; Nominal Otomatis)</span>
+                </div>
+                {IS_DEMO_MODE && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQrisEmvPayload(
+                        createDemoStaticEmvQris(
+                          (outletName.trim() || 'COFFEE & CUE MAKASSAR').toUpperCase(),
+                          'MAKASSAR'
+                        )
+                      )
+                    }
+                    className="rounded-full bg-[#3a2619]/10 hover:bg-[#3a2619]/18 text-[#2a1d15] px-3 py-1 text-[10.5px] font-semibold cursor-pointer"
+                  >
+                    Isi Contoh EMVCo Demo
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                <div className="sm:col-span-5 space-y-2">
+                  <div className="text-[11px] font-semibold text-[#5c4536]">
+                    1. Gambar QRIS Statis Outlet
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3 py-2 text-xs font-semibold cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Unggah Gambar</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => void handleUploadQrisImage(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {qrisImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setQrisImageUrl('')}
+                        className="rounded-xl bg-rose-600/12 text-rose-700 px-3 py-2 text-xs font-semibold cursor-pointer"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                  {qrisImageUrl ? (
+                    <div className="rounded-xl bg-white border border-[#2a1d15]/12 p-2 inline-block">
+                      <img
+                        src={qrisImageUrl}
+                        alt="Pratinjau QRIS Statis Outlet"
+                        width={108}
+                        height={108}
+                        className="w-[108px] h-[108px] object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#8a786b]">
+                      Unggah gambar cetak QRIS resmi outlet (PNG/JPG) untuk ditampilkan di layar kasir.
+                    </p>
+                  )}
+                </div>
+
+                <div className="sm:col-span-7 space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-[#5c4536]">
+                    2. Kode String EMVCo QRIS (Opsional - Nominal Otomatis)
+                    <textarea
+                      rows={3}
+                      value={qrisEmvPayload}
+                      onChange={(e) => setQrisEmvPayload(e.target.value)}
+                      placeholder="00020101021126...6304XXXX (tempel isi teks QRIS statis resmi merchant)"
+                      className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-[11px] font-mono text-[#2a1d15] outline-none"
+                    />
+                  </label>
+                  {emvValidation &&
+                    (emvValidation.valid ? (
+                      <div className="rounded-xl bg-[#163B28]/10 border border-[#163B28]/25 p-2.5 flex items-center gap-2.5 text-[11px] text-[#163B28]">
+                        {emvValidation.previewUri && (
+                          <img
+                            src={emvValidation.previewUri}
+                            alt="Pratinjau QRIS Dinamis"
+                            width={52}
+                            height={52}
+                            className="w-[52px] h-[52px] rounded-lg bg-white p-1 shrink-0"
+                          />
+                        )}
+                        <div>
+                          <div className="font-bold flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Terverifikasi: {emvValidation.merchantName} ({emvValidation.merchantCity})
+                            </span>
+                          </div>
+                          <div className="text-[10.5px] opacity-85 mt-0.5">
+                            Layar pembayaran kasir otomatis menghasilkan QRIS nominal pas sesuai tagihan tamu (100% offline).
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-rose-600/12 border border-rose-600/25 px-3 py-2 text-[11px] font-semibold text-rose-800">
+                        {emvValidation.error}
+                      </div>
+                    ))}
+                </div>
               </div>
             </div>
 

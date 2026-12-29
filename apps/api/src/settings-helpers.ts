@@ -36,6 +36,8 @@ export const ALLOWED_SETTING_KEYS = new Set<string>([
   'rounding_minutes',
   'holidays',
   'receipt_width_mm',
+  'qris_image_url',
+  'qris_emv_payload',
 ]);
 
 export const DEFAULT_TAX_CONFIG: TaxConfig = {

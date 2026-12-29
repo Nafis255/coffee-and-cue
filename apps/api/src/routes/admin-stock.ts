@@ -18,6 +18,7 @@ import {
   calculateRecipeHpp,
   calculateWeightedAvgCost,
   can,
+  parseAndValidateEmvQris,
   type PermissionAction,
 } from '@coffee-and-cue/shared';
 import { ApiError } from '../errors.js';
@@ -1112,21 +1113,68 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
     if (!ALLOWED_SETTING_KEYS.has(body.key)) {
       throw new ApiError('VALIDATION_FAILED', 400, `Kunci pengaturan '${body.key}' tidak diizinkan`);
     }
+
+    let normalizedValue: unknown = body.value;
+    if (body.key === 'qris_image_url') {
+      if (body.value === null || body.value === '') {
+        normalizedValue = null;
+      } else if (typeof body.value !== 'string') {
+        throw new ApiError('VALIDATION_FAILED', 400, 'Gambar QRIS harus berupa teks URL atau data gambar.');
+      } else {
+        const trimmed = body.value.trim();
+        if (!trimmed) {
+          normalizedValue = null;
+        } else if (trimmed.length > 300_000 || !isSafeImageUrl(trimmed)) {
+          throw new ApiError(
+            'VALIDATION_FAILED',
+            400,
+            'Format gambar QRIS tidak didukung atau melebihi batas ukuran (maks. 300 KB JPEG/PNG/WebP).'
+          );
+        } else {
+          normalizedValue = trimmed;
+        }
+      }
+    } else if (body.key === 'qris_emv_payload') {
+      if (body.value === null || body.value === '') {
+        normalizedValue = null;
+      } else if (typeof body.value !== 'string') {
+        throw new ApiError('VALIDATION_FAILED', 400, 'Kode EMVCo QRIS harus berupa teks.');
+      } else {
+        const trimmed = body.value.trim();
+        if (!trimmed) {
+          normalizedValue = null;
+        } else {
+          const check = parseAndValidateEmvQris(trimmed);
+          if (!check.valid) {
+            throw new ApiError('VALIDATION_FAILED', 400, check.error);
+          }
+          normalizedValue = check.normalized;
+        }
+      }
+    }
+
     const version = await nextMasterVersion(db);
 
     const [existing] = await db.select().from(settings).where(eq(settings.key, body.key)).limit(1);
     if (existing) {
       await db
         .update(settings)
-        .set({ value: body.value as Record<string, unknown>, version })
+        .set({ value: normalizedValue as Record<string, unknown>, version })
         .where(eq(settings.key, body.key));
     } else {
       await db.insert(settings).values({
         key: body.key,
-        value: body.value as Record<string, unknown>,
+        value: normalizedValue as Record<string, unknown>,
         version,
       });
     }
+
+    const loggedVal =
+      body.key === 'qris_image_url' &&
+      typeof normalizedValue === 'string' &&
+      normalizedValue.startsWith('data:')
+        ? `[data-image:${normalizedValue.length}b]`
+        : normalizedValue;
 
     await db.insert(activityLogs).values({
       id: randomUUID(),
@@ -1134,12 +1182,12 @@ export function registerAdminStockRoutes(app: Hono, deps: AdminRoutesDeps): void
       action: 'settings.update',
       entity: 'settings',
       entityId: body.key,
-      payload: { key: body.key, value: body.value },
+      payload: { key: body.key, value: loggedVal },
       createdAt: getNow(),
     });
     emitMasterChanged('settings', body.key);
 
-    return c.json({ key: body.key, value: body.value, version });
+    return c.json({ key: body.key, value: normalizedValue, version });
   });
 
   app.get('/api/v1/devices', async (c) => {

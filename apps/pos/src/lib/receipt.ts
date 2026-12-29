@@ -1,14 +1,25 @@
 import {
   formatOrderCode,
+  isQzTrayAvailable,
+  isValidPrinterBridgeUrl,
+  listAvailableQzPrinters,
   NetworkPrinter,
   QzTrayPrinter,
   renderReceiptEscPos,
   renderReceiptHtml,
+  type EscPosRenderOptions,
   type ReceiptModel,
   type ReceiptPaperWidth,
   type ThermalPrinterAdapter,
 } from '@coffee-and-cue/shared';
-import { getOutletSettings, posDb, type LocalOrder, type LocalUser } from './db.js';
+import {
+  getOutletSettings,
+  getPrinterConfig,
+  posDb,
+  type LocalOrder,
+  type LocalPrinterConfig,
+  type LocalUser,
+} from './db.js';
 import { enqueueMutation, flushOutbox } from './sync.js';
 
 export function resolvePublicWebOrigin(): string {
@@ -98,13 +109,29 @@ export async function buildPosReceiptModel(
   };
 }
 
+export class PrinterPopupBlockedError extends Error {
+  readonly code = 'POPUP_BLOCKED' as const;
+  constructor() {
+    super(
+      'Jendela cetak struk diblokir browser. Izinkan pop-up untuk situs kasir ini, atau pilih mode Jembatan Jaringan / QZ Tray di layar Sinkronisasi Data.'
+    );
+    this.name = 'PrinterPopupBlockedError';
+  }
+}
+
 export class ScreenPreviewPrinter implements ThermalPrinterAdapter {
   readonly name = 'ScreenPreview' as const;
 
-  async print(model: ReceiptModel, width: ReceiptPaperWidth = '80mm'): Promise<void> {
+  async print(
+    model: ReceiptModel,
+    width: ReceiptPaperWidth = '80mm',
+    _options?: EscPosRenderOptions
+  ): Promise<void> {
     if (typeof window === 'undefined') return;
     const win = window.open('', '_blank', 'width=430,height=740');
-    if (!win) return;
+    if (!win) {
+      throw new PrinterPopupBlockedError();
+    }
     const html = renderReceiptHtml(model, width);
     win.document.open();
     win.document.write(html);
@@ -127,7 +154,25 @@ export class ScreenPreviewPrinter implements ThermalPrinterAdapter {
   }
 }
 
-export { QzTrayPrinter, NetworkPrinter, renderReceiptEscPos, renderReceiptHtml };
+export function resolveConfiguredPrinterAdapter(cfg: LocalPrinterConfig): ThermalPrinterAdapter {
+  if (cfg.mode === 'network') {
+    return new NetworkPrinter(cfg.networkEndpoint);
+  }
+  if (cfg.mode === 'qz') {
+    return new QzTrayPrinter(cfg.qzPrinterName);
+  }
+  return new ScreenPreviewPrinter();
+}
+
+export {
+  QzTrayPrinter,
+  NetworkPrinter,
+  renderReceiptEscPos,
+  renderReceiptHtml,
+  isQzTrayAvailable,
+  isValidPrinterBridgeUrl,
+  listAvailableQzPrinters,
+};
 
 export async function printThermalReceipt(
   order: LocalOrder,
@@ -139,17 +184,25 @@ export async function printThermalReceipt(
     adapter?: ThermalPrinterAdapter;
   }
 ): Promise<ReceiptModel> {
-  const outlet = await getOutletSettings();
+  const [outlet, printerCfg] = await Promise.all([getOutletSettings(), getPrinterConfig()]);
   const effectiveWidth: ReceiptPaperWidth =
-    width ?? (outlet.receiptWidthMm === 58 ? '58mm' : '80mm');
+    width ??
+    (printerCfg.paperWidthOverride !== 'outlet_default'
+      ? printerCfg.paperWidthOverride
+      : outlet.receiptWidthMm === 58
+        ? '58mm'
+        : '80mm');
   const model = await buildPosReceiptModel(order, {
     cashierName: opts?.cashier?.name,
     forceOfflineBadge: opts?.isOffline,
     isReprint: opts?.isReprint,
   });
 
-  const adapter = opts?.adapter ?? new ScreenPreviewPrinter();
-  await adapter.print(model, effectiveWidth);
+  const adapter = opts?.adapter ?? resolveConfiguredPrinterAdapter(printerCfg);
+  const escOptions: EscPosRenderOptions = printerCfg.openCashDrawer
+    ? {}
+    : { openCashDrawer: false };
+  await adapter.print(model, effectiveWidth, escOptions);
 
   if (opts?.isReprint && opts?.cashier) {
     await enqueueMutation({
@@ -165,4 +218,53 @@ export async function printThermalReceipt(
   }
 
   return model;
+}
+
+export async function printSampleTestReceipt(overrideCfg?: LocalPrinterConfig): Promise<void> {
+  const [outlet, savedCfg] = await Promise.all([getOutletSettings(), getPrinterConfig()]);
+  const cfg = overrideCfg ?? savedCfg;
+  const effectiveWidth: ReceiptPaperWidth =
+    cfg.paperWidthOverride !== 'outlet_default'
+      ? cfg.paperWidthOverride
+      : outlet.receiptWidthMm === 58
+        ? '58mm'
+        : '80mm';
+
+  const nowIso = new Date().toISOString();
+  const sampleModel: ReceiptModel = {
+    storeName: outlet.outletName,
+    storeAddress: outlet.outletAddress,
+    orderId: '00000000-0000-4000-8000-000000000001',
+    orderCode: 'TES-PRN',
+    receiptToken: 'tes-printer-kasir-lokal-01',
+    receiptUrl: `${resolvePublicWebOrigin()}/`,
+    orderType: 'dine_in',
+    dineInTable: 'BAR-01',
+    cashierName: 'Tes Perangkat Kasir',
+    timestampIso: nowIso,
+    sessions: [],
+    items: [
+      {
+        name: 'Tes Koneksi Printer Struk',
+        qty: 1,
+        unitPrice: 28_000,
+        lineTotal: 28_000,
+        status: 'active',
+      },
+    ],
+    subtotal: 28_000,
+    discount: 0,
+    discountReason: null,
+    service: 1_400,
+    tax: 2_940,
+    total: 32_340,
+    taxBreakdown: [],
+    payments: [{ method: 'qris', amount: 32_340 }],
+    changeAmount: 0,
+    isOfflineUnsynced: false,
+    isReprint: false,
+  };
+
+  const adapter = resolveConfiguredPrinterAdapter(cfg);
+  await adapter.print(sampleModel, effectiveWidth, { openCashDrawer: false });
 }

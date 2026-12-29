@@ -1,16 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
   Clock,
   KeyRound,
+  Printer,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { LocalUser, OutboxMutation } from '../lib/db.js';
+import {
+  DEFAULT_PRINTER_CONFIG,
+  getPrinterConfig,
+  savePrinterConfig,
+  type LocalPrinterConfig,
+  type LocalUser,
+  type OutboxMutation,
+  type PosPrinterMode,
+} from '../lib/db.js';
+import {
+  isQzTrayAvailable,
+  isValidPrinterBridgeUrl,
+  listAvailableQzPrinters,
+  printSampleTestReceipt,
+} from '../lib/receipt.js';
 import { ManagerPinModal } from '../components/ManagerPinModal.js';
 
 const ACTIVITY_LABELS: Record<string, string> = {
@@ -88,6 +103,90 @@ export function K9SyncStatus({
   const [showSaveTokenModal, setShowSaveTokenModal] = useState(false);
   const [confirmClearRejected, setConfirmClearRejected] = useState(false);
 
+  // Per-device thermal printer configuration (stored locally in IndexedDB meta)
+  const [printerCfg, setPrinterCfg] = useState<LocalPrinterConfig>(DEFAULT_PRINTER_CONFIG);
+  const [qzPrinters, setQzPrinters] = useState<string[]>([]);
+  const [testingPrint, setTestingPrint] = useState(false);
+  const [printerFeedback, setPrinterFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    void getPrinterConfig().then((cfg) => setPrinterCfg(cfg));
+  }, []);
+
+  const handleSavePrinter = async () => {
+    setPrinterFeedback(null);
+    if (printerCfg.mode === 'network' && !isValidPrinterBridgeUrl(printerCfg.networkEndpoint)) {
+      setPrinterFeedback({
+        type: 'err',
+        text: 'Alamat jembatan printer harus diawali http:// atau https:// (contoh: http://127.0.0.1:9100/print).',
+      });
+      return;
+    }
+    const saved = await savePrinterConfig(printerCfg);
+    setPrinterCfg(saved);
+    setPrinterFeedback({
+      type: 'ok',
+      text: 'Pengaturan printer untuk perangkat kasir ini berhasil disimpan.',
+    });
+  };
+
+  const handleTestPrint = async () => {
+    setPrinterFeedback(null);
+    if (printerCfg.mode === 'network' && !isValidPrinterBridgeUrl(printerCfg.networkEndpoint)) {
+      setPrinterFeedback({
+        type: 'err',
+        text: 'Alamat jembatan printer tidak valid. Perbaiki URL sebelum menjalankan tes cetak.',
+      });
+      return;
+    }
+    setTestingPrint(true);
+    try {
+      const saved = await savePrinterConfig(printerCfg);
+      setPrinterCfg(saved);
+      await printSampleTestReceipt(saved);
+      setPrinterFeedback({
+        type: 'ok',
+        text:
+          saved.mode === 'screen'
+            ? 'Jendela pratinjau struk tes berhasil dibuka.'
+            : 'Struk tes berhasil dikirim ke printer.',
+      });
+    } catch (err) {
+      setPrinterFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal menjalankan tes cetak struk.',
+      });
+    } finally {
+      setTestingPrint(false);
+    }
+  };
+
+  const handleDiscoverQzPrinters = async () => {
+    setPrinterFeedback(null);
+    try {
+      const list = await listAvailableQzPrinters();
+      setQzPrinters(list);
+      if (list[0] && !printerCfg.qzPrinterName.trim()) {
+        setPrinterCfg((prev) => ({ ...prev, qzPrinterName: list[0]! }));
+      }
+      setPrinterFeedback({
+        type: 'ok',
+        text:
+          list.length > 0
+            ? `Ditemukan ${list.length} printer di QZ Tray.`
+            : 'QZ Tray aktif, namun belum ada daftar printer yang terpasang.',
+      });
+    } catch (err) {
+      setPrinterFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal membaca daftar printer dari QZ Tray.',
+      });
+    }
+  };
+
   const pending = outbox.filter((m) => m.status === 'pending');
   const applied = outbox.filter((m) => m.status === 'applied' || m.status === 'duplicate');
   const rejected = outbox.filter((m) => m.status === 'rejected');
@@ -159,6 +258,229 @@ export function K9SyncStatus({
           {lastSyncMessage}
         </div>
       )}
+
+      {/* Per-Device Thermal Printer Configuration (V3-HIGH-06) */}
+      <div className={`rounded-3xl p-5 space-y-4 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 rounded-2xl p-2 bg-[#D9A66C]/15 text-[#D9A66C]">
+              <Printer className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold">Printer Struk Kasir (Perangkat Ini)</span>
+                {printerCfg.mode === 'qz' && (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      isQzTrayAvailable()
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-400'
+                    }`}
+                  >
+                    {isQzTrayAvailable() ? 'QZ Tray Terdeteksi' : 'QZ Tray Belum Aktif'}
+                  </span>
+                )}
+              </div>
+              <p className={`text-xs mt-0.5 ${isNight ? 'text-[#B5A391]' : 'text-[#6B5746]'}`}>
+                Pengaturan ini disimpan khusus untuk tablet/komputer ini agar setiap titik kasir dapat memakai printer berbeda.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {printerFeedback && (
+          <div
+            className={`rounded-2xl px-4 py-2.5 text-xs font-semibold flex items-center gap-2 ${
+              printerFeedback.type === 'ok'
+                ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
+                : 'bg-amber-500/15 border border-amber-500/40 text-amber-200'
+            }`}
+          >
+            {printerFeedback.type === 'ok' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            )}
+            <span>{printerFeedback.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {(
+            [
+              {
+                id: 'screen',
+                title: 'Pratinjau & Dialog Browser',
+                desc: 'Cocok untuk printer USB/Bluetooth bawaan tablet atau pratinjau layar.',
+              },
+              {
+                id: 'network',
+                title: 'Jembatan Jaringan (ESC/POS)',
+                desc: 'Kirim perintah potong kertas & laci kas langsung ke layanan cetak lokal.',
+              },
+              {
+                id: 'qz',
+                title: 'QZ Tray Desktop (ESC/POS)',
+                desc: 'Cetak instan tanpa jendela pop-up melalui aplikasi QZ Tray di komputer kasir.',
+              },
+            ] as Array<{ id: PosPrinterMode; title: string; desc: string }>
+          ).map((opt) => {
+            const active = printerCfg.mode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPrinterCfg((prev) => ({ ...prev, mode: opt.id }))}
+                className={`text-left rounded-2xl p-3.5 border transition cursor-pointer ${
+                  active
+                    ? 'border-[#D9A66C] bg-[#D9A66C]/14'
+                    : isNight
+                      ? 'border-white/10 bg-black/20 hover:bg-white/5'
+                      : 'border-[#1A100A]/12 bg-white/70 hover:bg-white'
+                }`}
+              >
+                <div className="text-xs font-bold">{opt.title}</div>
+                <div className={`text-[11px] mt-1 leading-relaxed ${isNight ? 'text-[#B5A391]' : 'text-[#6B5746]'}`}>
+                  {opt.desc}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {printerCfg.mode === 'network' && (
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold">
+              Alamat URL Jembatan Printer
+              <input
+                type="url"
+                value={printerCfg.networkEndpoint}
+                onChange={(e) =>
+                  setPrinterCfg((prev) => ({ ...prev, networkEndpoint: e.target.value }))
+                }
+                placeholder="http://127.0.0.1:9100/print"
+                className={`mt-1 w-full rounded-xl px-3.5 py-2 text-xs font-mono outline-none ${
+                  isNight ? 'bg-black/35 border border-white/15' : 'bg-white border border-[#1A100A]/15'
+                }`}
+              />
+            </label>
+            <p className={`text-[11px] ${isNight ? 'text-[#A89684]' : 'text-[#6B5746]'}`}>
+              Pastikan layanan jembatan printer lokal aktif dan alamatnya sudah diizinkan pada pengaturan jaringan server bila memakai HTTPS.
+            </p>
+          </div>
+        )}
+
+        {printerCfg.mode === 'qz' && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex-1 min-w-[220px] block text-xs font-semibold">
+                Nama Printer di QZ Tray
+                <input
+                  type="text"
+                  value={printerCfg.qzPrinterName}
+                  onChange={(e) =>
+                    setPrinterCfg((prev) => ({ ...prev, qzPrinterName: e.target.value }))
+                  }
+                  placeholder="POS-Thermal atau EPSON TM-T82X"
+                  className={`mt-1 w-full rounded-xl px-3.5 py-2 text-xs outline-none ${
+                    isNight ? 'bg-black/35 border border-white/15' : 'bg-white border border-[#1A100A]/15'
+                  }`}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => void handleDiscoverQzPrinters()}
+                className={`rounded-full px-4 py-2 text-xs font-semibold cursor-pointer ${
+                  isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
+                }`}
+              >
+                Cari Printer QZ
+              </button>
+            </div>
+            {qzPrinters.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {qzPrinters.map((pName) => (
+                  <button
+                    key={pName}
+                    type="button"
+                    onClick={() => setPrinterCfg((prev) => ({ ...prev, qzPrinterName: pName }))}
+                    className={`rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer ${
+                      printerCfg.qzPrinterName === pName
+                        ? 'bg-[#D9A66C] text-[#1A100A]'
+                        : isNight
+                          ? 'bg-white/10 text-[#E6D9C8]'
+                          : 'bg-[#1A100A]/10 text-[#2A1D15]'
+                    }`}
+                  >
+                    {pName}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center rounded-full p-1 text-xs font-semibold bg-black/15">
+              {(
+                [
+                  { id: 'outlet_default', label: 'Kertas Outlet' },
+                  { id: '80mm', label: '80mm' },
+                  { id: '58mm', label: '58mm' },
+                ] as const
+              ).map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() =>
+                    setPrinterCfg((prev) => ({ ...prev, paperWidthOverride: w.id }))
+                  }
+                  className={`rounded-full px-3 py-1 cursor-pointer ${
+                    printerCfg.paperWidthOverride === w.id
+                      ? 'bg-[#D9A66C] text-[#1A100A] font-bold'
+                      : 'opacity-75'
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={printerCfg.openCashDrawer}
+                onChange={(e) =>
+                  setPrinterCfg((prev) => ({ ...prev, openCashDrawer: e.target.checked }))
+                }
+                className="accent-[#D9A66C] h-4 w-4 rounded"
+              />
+              <span>Buka Laci Kas Otomatis (Tunai)</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={testingPrint}
+              onClick={() => void handleTestPrint()}
+              className={`rounded-full px-4 py-2 text-xs font-semibold cursor-pointer ${
+                isNight ? 'bg-white/10 hover:bg-white/15' : 'bg-[#1A100A]/10 hover:bg-[#1A100A]/15'
+              }`}
+            >
+              {testingPrint ? 'Mencetak Tes...' : 'Tes Cetak Struk'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSavePrinter()}
+              className="rounded-full bg-[#D9A66C] px-4 py-2 text-xs font-bold text-[#1A100A] hover:brightness-105 cursor-pointer"
+            >
+              Simpan Printer
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* Cashier-friendly device status + collapsible Manager-only activation code */}
       <div className={`rounded-3xl p-5 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
