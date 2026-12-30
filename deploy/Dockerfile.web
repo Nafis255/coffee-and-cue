@@ -4,18 +4,15 @@ RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json turbo.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY packages/db/package.json ./packages/db/
-COPY packages/ui/package.json ./packages/ui/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY apps/pos/package.json ./apps/pos/
 RUN pnpm install --frozen-lockfile
 COPY packages/shared ./packages/shared
-COPY packages/ui ./packages/ui
 COPY apps/web ./apps/web
 ARG VITE_DEMO_MODE=false
 ENV VITE_DEMO_MODE=$VITE_DEMO_MODE
 RUN pnpm --filter @coffee-and-cue/shared build \
-  && pnpm --filter @coffee-and-cue/ui build \
   && pnpm --filter @coffee-and-cue/web build
 
 FROM caddy:2-alpine

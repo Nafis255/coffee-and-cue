@@ -1,0 +1,192 @@
+import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
+import {
+  menuItems,
+  orderItems,
+  orders,
+  playTables,
+  ratePlans,
+  settings,
+  shiftCashMovements,
+  shifts,
+  tableSessions,
+  users,
+} from '@coffee-and-cue/db';
+import { ALLOWED_SETTING_KEYS } from '../settings-helpers.js';
+import type { AppDb, SyncPullOutput } from './types.js';
+
+export async function handleSyncPull(
+  db: AppDb,
+  cursor: number,
+  limit = 500,
+  deviceId?: string
+): Promise<SyncPullOutput> {
+  const [menuRows, tableRows, rateRows, userRows, settingRows, activeSessions, openOrders] =
+    await Promise.all([
+      db
+        .select()
+        .from(menuItems)
+        .where(gt(menuItems.version, cursor))
+        .orderBy(asc(menuItems.version))
+        .limit(limit),
+      db
+        .select()
+        .from(playTables)
+        .where(gt(playTables.version, cursor))
+        .orderBy(asc(playTables.version))
+        .limit(limit),
+      db
+        .select()
+        .from(ratePlans)
+        .where(gt(ratePlans.version, cursor))
+        .orderBy(asc(ratePlans.version))
+        .limit(limit),
+      db
+        .select({
+          id: users.id,
+          name: users.name,
+          role: users.role,
+          email: users.email,
+          pinProofSalt: users.pinProofSalt,
+          active: users.active,
+          deactivatedAt: users.deactivatedAt,
+          version: users.version,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(gt(users.version, cursor))
+        .orderBy(asc(users.version))
+        .limit(limit),
+      db
+        .select()
+        .from(settings)
+        .where(gt(settings.version, cursor))
+        .orderBy(asc(settings.version))
+        .limit(limit),
+      db.select().from(tableSessions).where(isNull(tableSessions.endedAt)),
+      db.select().from(orders).where(eq(orders.status, 'open')),
+    ]);
+
+  const saturatedMaxes: number[] = [];
+  if (menuRows.length === limit) saturatedMaxes.push(menuRows[menuRows.length - 1]!.version);
+  if (tableRows.length === limit) saturatedMaxes.push(tableRows[tableRows.length - 1]!.version);
+  if (rateRows.length === limit) saturatedMaxes.push(rateRows[rateRows.length - 1]!.version);
+  if (userRows.length === limit) saturatedMaxes.push(userRows[userRows.length - 1]!.version);
+  if (settingRows.length === limit) {
+    saturatedMaxes.push(settingRows[settingRows.length - 1]!.version);
+  }
+
+  const hasMore = saturatedMaxes.length > 0;
+  let nextCursor = cursor;
+  let outMenuRows = menuRows;
+  let outTableRows = tableRows;
+  let outRateRows = rateRows;
+  let outUserRows = userRows;
+  let outSettingRows = settingRows;
+
+  if (hasMore) {
+    // Use the minimum last version across all saturated tables so no table's rows
+    // between pages are ever skipped when another table contains higher versions.
+    const safeCutoff = Math.min(...saturatedMaxes);
+    nextCursor = Math.max(cursor, safeCutoff);
+    outMenuRows = menuRows.filter((r) => r.version <= safeCutoff);
+    outTableRows = tableRows.filter((r) => r.version <= safeCutoff);
+    outRateRows = rateRows.filter((r) => r.version <= safeCutoff);
+    outUserRows = userRows.filter((r) => r.version <= safeCutoff);
+    outSettingRows = settingRows.filter((r) => r.version <= safeCutoff);
+  } else {
+    for (const r of menuRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of tableRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of rateRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of userRows) if (r.version > nextCursor) nextCursor = r.version;
+    for (const r of settingRows) if (r.version > nextCursor) nextCursor = r.version;
+  }
+
+  const openOrderIds = openOrders.map((o) => o.id);
+  const openOrderItemRows =
+    openOrderIds.length > 0
+      ? await db
+          .select()
+          .from(orderItems)
+          .where(inArray(orderItems.orderId, openOrderIds))
+      : [];
+  const itemsByOrderId = new Map<string, Array<typeof orderItems.$inferSelect>>();
+  for (const it of openOrderItemRows) {
+    const list = itemsByOrderId.get(it.orderId) ?? [];
+    list.push(it);
+    itemsByOrderId.set(it.orderId, list);
+  }
+
+  let activeShiftPayload: SyncPullOutput['activeShift'] = null;
+  if (deviceId) {
+    const [openShiftRow] = await db
+      .select()
+      .from(shifts)
+      .where(and(eq(shifts.deviceId, deviceId), isNull(shifts.closedAt)))
+      .orderBy(desc(shifts.openedAt))
+      .limit(1);
+    if (openShiftRow) {
+      const [openerUser] = await db
+        .select({ id: users.id, name: users.name })
+        .from(users)
+        .where(eq(users.id, openShiftRow.userId))
+        .limit(1);
+      const movementRows = await db
+        .select()
+        .from(shiftCashMovements)
+        .where(
+          and(eq(shiftCashMovements.shiftId, openShiftRow.id), isNull(shiftCashMovements.deletedAt))
+        )
+        .orderBy(asc(shiftCashMovements.createdAt));
+      const moverIds = Array.from(new Set(movementRows.map((m) => m.userId)));
+      const moverUsers =
+        moverIds.length > 0
+          ? await db
+              .select({ id: users.id, name: users.name })
+              .from(users)
+              .where(inArray(users.id, moverIds))
+          : [];
+      const moverNameById = new Map(moverUsers.map((u) => [u.id, u.name]));
+
+      activeShiftPayload = {
+        id: openShiftRow.id,
+        userId: openShiftRow.userId,
+        userName: openerUser?.name ?? 'Kasir',
+        openedAt:
+          openShiftRow.openedAt instanceof Date
+            ? openShiftRow.openedAt.toISOString()
+            : String(openShiftRow.openedAt),
+        openingCash: openShiftRow.openingCash,
+        cashMovements: movementRows.map((m) => ({
+          id: m.id,
+          type: (m.type === 'out' ? 'out' : 'in') as 'in' | 'out',
+          amount: m.amount,
+          note: m.reason,
+          userId: m.userId,
+          userName: moverNameById.get(m.userId) ?? 'Kasir',
+          createdAt:
+            m.createdAt instanceof Date ? m.createdAt.toISOString() : String(m.createdAt),
+        })),
+      };
+    }
+  }
+
+  return {
+    serverTime: new Date().toISOString(),
+    cursor,
+    nextCursor,
+    hasMore,
+    changes: {
+      menuItems: outMenuRows,
+      playTables: outTableRows,
+      ratePlans: outRateRows,
+      users: outUserRows,
+      settings: outSettingRows.filter((s) => ALLOWED_SETTING_KEYS.has(s.key)),
+    },
+    activeSessions,
+    activeShift: activeShiftPayload,
+    openOrders: openOrders.map((o) => ({
+      ...o,
+      items: itemsByOrderId.get(o.id) ?? [],
+    })),
+  };
+}

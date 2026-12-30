@@ -24,15 +24,15 @@ interface OrnamentPlacement {
 
 const ORNAMENT_ASSETS: Record<OrnamentKind, { src: string; toneFilter: string }> = {
   bean: {
-    src: '/images/v2/ornament-coffee-bean.png',
+    src: '/images/v2/ornament-coffee-bean.webp',
     toneFilter: 'brightness(0.74) contrast(1.08) saturate(0.92)',
   },
   leaf: {
-    src: '/images/v2/ornament-matcha-leaf.png',
+    src: '/images/v2/ornament-matcha-leaf.webp',
     toneFilter: 'brightness(0.58) contrast(1.1) saturate(0.78)',
   },
   citrus: {
-    src: '/images/v2/ornament-citrus-slice.png',
+    src: '/images/v2/ornament-citrus-slice.webp',
     toneFilter: 'brightness(0.68) contrast(1.1) saturate(0.84)',
   },
 };

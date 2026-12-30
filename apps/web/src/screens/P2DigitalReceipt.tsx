@@ -340,7 +340,7 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
             {/* Header */}
             <header className="text-center pb-4 border-b border-dashed border-[#594336]/30 space-y-1.5">
               <img
-                src="/images/v2/logo-black.png"
+                src="/images/v2/logo-black.webp"
                 alt={data.store.name}
                 width={120}
                 height={84}

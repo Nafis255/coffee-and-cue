@@ -66,7 +66,7 @@ const HERO_DRINKS: HeroDrinkItem[] = [
     tastingNotes:
       'Dua shot Toraja Sapan di atas susu segar dingin dan gula aren organik. Lembut dan seimbang.',
     origin: 'Toraja Sapan, 18g dose',
-    image: '/images/v2/hero-iced-palm-latte-cutout.png',
+    image: '/images/v2/hero-iced-palm-latte-cutout.webp',
     alt: 'Gelas tinggi Velvet Palm Espresso Latte dingin dengan pusaran crema dan krim kocok',
     ornament: 'coffee',
   },
@@ -80,7 +80,7 @@ const HERO_DRINKS: HeroDrinkItem[] = [
     tastingNotes:
       'House blend medium-dark dengan susu steam 62 derajat Celsius untuk tekstur sutra cokelat panggang.',
     origin: 'Toraja & Flores Bajawa',
-    image: '/images/v2/hero-hot-rosetta-latte-cutout.png',
+    image: '/images/v2/hero-hot-rosetta-latte-cutout.webp',
     alt: 'Cangkir keramik stoneware berisi Artisan Rosetta Caffe Latte hangat dengan latte art rosetta',
     ornament: 'coffee',
   },
@@ -94,7 +94,7 @@ const HERO_DRINKS: HeroDrinkItem[] = [
     tastingNotes:
       'Matcha seremonial dikocok tangan dengan chasen bambu di atas susu oat dingin. Bersih dan lembut.',
     origin: 'Uji Kyoto, 4g ceremonial',
-    image: '/images/v2/hero-matcha-cloud-cutout.png',
+    image: '/images/v2/hero-matcha-cloud-cutout.webp',
     alt: 'Gelas tinggi Ceremonial Uji Matcha Oat berlapis hijau pekat dan susu oat dingin',
     ornament: 'matcha',
   },
@@ -108,7 +108,7 @@ const HERO_DRINKS: HeroDrinkItem[] = [
     tastingNotes:
       'Ekstraksi dingin 18 jam bersama air tonik dingin dan irisan jeruk kering. Ringan dan menyegarkan.',
     origin: 'Single Origin Gayo Washed',
-    image: '/images/v2/hero-coldbrew-citrus-cutout.png',
+    image: '/images/v2/hero-coldbrew-citrus-cutout.webp',
     alt: 'Gelas Cold Brew Citrus Tonic dengan balok es bening dan irisan jeruk',
     ornament: 'citrus',
     stageSizeClass: 'max-w-[78%] max-h-[78%]',
@@ -120,11 +120,11 @@ const STORY_CHAPTERS = [
     id: 'roast',
     bannerTitle: 'Sangrai Harian Toraja',
     bannerSub: 'Batch kecil tiap pekan untuk crema pekat',
-    bannerImage: '/images/v2/story-roast-beans.jpg',
+    bannerImage: '/images/v2/story-roast-beans.webp',
     heading: 'Tentang Suasana',
     subtitle: 'Kopi Sangrai Gelap, Permainan Presisi',
     body: 'Di tepi Pantai Losari, Coffee & Cue menyatukan bar espresso single-origin Toraja Sapan dengan delapan meja biliar 9-feet dalam satu ruang hangat. Pencahayaan terarah di atas meja slate, aroma sangrai gelap dari bar, dan pencatatan kasir offline berjalan tenang tanpa mengganggu obrolan maupun permainan.',
-    photo: '/images/v2/story-espresso-pull.jpg',
+    photo: '/images/v2/story-espresso-pull.webp',
     photoAlt: 'Ekstraksi double espresso berwarna keemasan mengalir dari portafilter ke cangkir keramik',
     photoTag: 'Bar Espresso · Toraja Sapan 18g',
   },
@@ -132,11 +132,11 @@ const STORY_CHAPTERS = [
     id: 'biliar',
     bannerTitle: 'Delapan Meja 9-Feet',
     bannerSub: 'Enam meja reguler & dua ruang VIP privat',
-    bannerImage: '/images/v2/story-billiard-lounge.jpg',
+    bannerImage: '/images/v2/story-billiard-lounge.webp',
     heading: 'Lantai Biliar',
     subtitle: 'Felt Hijau Zamrud & Lampu Kuningan',
     body: 'Enam meja reguler berlapis felt hijau dan dua ruang VIP berlapis felt burgundy siap menemani sesi santai hingga larut malam. Setiap sesi terhubung ke peta kasir K4 dengan pembulatan 15 menit dan peralihan tarif siang ke malam yang otomatis akurat.',
-    photo: '/images/v2/story-billiard-lounge.jpg',
+    photo: '/images/v2/story-billiard-lounge.webp',
     photoAlt: 'Meja biliar 9-feet berlapis felt hijau zamrud dengan lampu gantung kuningan dan secangkir espresso',
     photoTag: 'Lantai Biliar · 8 Meja Slate',
   },
@@ -144,11 +144,11 @@ const STORY_CHAPTERS = [
     id: 'kasir',
     bannerTitle: 'Kasir Tetap Jalan Offline',
     bannerSub: 'Stok gram & tagihan meja tersinkron otomatis',
-    bannerImage: '/images/v2/story-espresso-pull.jpg',
+    bannerImage: '/images/v2/story-espresso-pull.webp',
     heading: 'Presisi di Balik Bar',
     subtitle: 'Setiap Rupiah & Gram Tercatat Rapi',
     body: 'Di balik suasana santai, setiap cangkir yang dipesan langsung memotong resep biji kopi, susu, dan sirup di buku stok per gram. Saat WiFi outlet terputus di jam ramai malam minggu, kasir tetap mencatat pesanan dan sesi meja secara lokal lalu menyinkronkannya kembali otomatis.',
-    photo: '/images/v2/story-roast-beans.jpg',
+    photo: '/images/v2/story-roast-beans.webp',
     photoAlt: 'Biji kopi sangrai Toraja Sapan di dalam karung goni di atas meja kayu walnut',
     photoTag: 'Sistem POS · Offline-First',
   },
@@ -473,9 +473,9 @@ export const P1Landing: React.FC<P1LandingProps> = ({
   useEffect(() => {
     const preloadUrls = [
       ...HERO_DRINKS.map((d) => d.image),
-      '/images/v2/ornament-coffee-bean.png',
-      '/images/v2/ornament-matcha-leaf.png',
-      '/images/v2/ornament-citrus-slice.png',
+      '/images/v2/ornament-coffee-bean.webp',
+      '/images/v2/ornament-matcha-leaf.webp',
+      '/images/v2/ornament-citrus-slice.webp',
     ];
     preloadUrls.forEach((url) => {
       const img = new Image();
@@ -579,7 +579,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
             aria-label="Coffee & Cue Makassar, kembali ke atas"
           >
             <img
-              src="/images/v2/logo-mark-white.png"
+              src="/images/v2/logo-mark-white.webp"
               alt="Logo Coffee & Cue"
               width={48}
               height={40}
@@ -999,7 +999,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                     className="hidden sm:block pointer-events-none absolute -bottom-5 -right-5 w-36 h-36 rounded-full overflow-hidden border-4 border-[#F4EBDF] shadow-[0_12px_28px_-10px_rgba(30,19,13,0.45)] opacity-95"
                   >
                     <img
-                      src="/images/v2/hero-hot-rosetta-latte.jpg"
+                      src="/images/v2/hero-hot-rosetta-latte.webp"
                       alt=""
                       width={160}
                       height={160}
@@ -1202,7 +1202,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                 <div className="lg:col-span-6 flex justify-center lg:justify-start order-2 lg:order-1">
                   <div className="gsap-billiard-8ball relative w-[260px] sm:w-[340px] lg:w-[400px] -mb-20 sm:-mb-28 lg:-mb-32 select-none will-change-transform">
                     <img
-                      src="/images/v2/billiard-eight-ball-cutout.png"
+                      src="/images/v2/billiard-eight-ball-cutout.webp"
                       alt="Bola biliar hitam nomor 8 mengilap"
                       width={440}
                       height={446}
@@ -1293,7 +1293,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                 <div className="lg:col-span-6 flex justify-center lg:justify-end">
                   <div className="gsap-billiard-rack relative w-[300px] sm:w-[390px] lg:w-[460px] -mb-16 sm:-mb-24 lg:-mb-28 select-none will-change-transform">
                     <img
-                      src="/images/v2/billiard-rack-cutout.png"
+                      src="/images/v2/billiard-rack-cutout.webp"
                       alt="Rak kayu walnut segitiga berisi 15 bola biliar mengilap"
                       width={480}
                       height={415}
@@ -1504,7 +1504,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               </div>
               <div className="lg:col-span-5 h-full overflow-hidden">
                 <img
-                  src="/images/v2/hero-hot-rosetta-latte.jpg"
+                  src="/images/v2/hero-hot-rosetta-latte.webp"
                   alt="Secangkir latte hangat dengan latte art rosetta di atas meja kayu gelap"
                   width={680}
                   height={520}
@@ -1535,7 +1535,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               className="inline-block"
             >
               <img
-                src="/images/v2/logo-white.png"
+                src="/images/v2/logo-white.webp"
                 alt="Logo Coffee & Cue Makassar"
                 width={144}
                 height={100}

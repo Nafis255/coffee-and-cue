@@ -121,7 +121,7 @@ export const A9PrintReport: React.FC<A9PrintReportProps> = ({
       <header className="flex items-start justify-between gap-4 pb-3 border-b-2 border-[#1e130d]">
         <div className="flex items-center gap-3.5">
           <img
-            src="/images/v2/logo-mark-black.png"
+            src="/images/v2/logo-mark-black.webp"
             alt="Coffee & Cue Makassar"
             className="h-12 w-auto object-contain"
           />

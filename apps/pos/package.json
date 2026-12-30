@@ -12,10 +12,8 @@
   },
   "dependencies": {
     "@coffee-and-cue/shared": "workspace:*",
-    "@coffee-and-cue/ui": "workspace:*",
     "@fontsource/cormorant-garamond": "^6.0.0",
     "@fontsource/plus-jakarta-sans": "^6.0.0",
-    "@tanstack/react-query": "^5.66.0",
     "dexie": "^4.0.11",
     "lucide-react": "^0.475.0",
     "motion": "^12.4.7",

@@ -236,18 +236,12 @@ importers:
       '@coffee-and-cue/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@coffee-and-cue/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
       '@fontsource/cormorant-garamond':
         specifier: ^6.0.0
         version: 6.0.0
       '@fontsource/plus-jakarta-sans':
         specifier: ^6.0.0
         version: 6.0.0
-      '@tanstack/react-query':
-        specifier: ^5.66.0
-        version: 5.108.7(@types/react@19.3.4)(react@19.3.1)
       dexie:
         specifier: ^4.0.11
         version: 4.4.7
@@ -297,15 +291,9 @@ importers:
       '@coffee-and-cue/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@coffee-and-cue/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
       '@gsap/react':
         specifier: ^2.1.2
         version: 2.1.2(gsap@3.15.1)(react@19.3.1)
-      '@tanstack/react-query':
-        specifier: ^5.66.0
-        version: 5.108.7(@types/react@19.3.4)(react@19.3.1)
       gsap:
         specifier: ^3.15.1
         version: 3.15.1
@@ -393,12 +381,6 @@ importers:
       vitest:
         specifier: ^3.1.2
         version: 3.2.7(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.16)
-
-  packages/ui:
-    devDependencies:
-      typescript:
-        specifier: ^5.8.3
-        version: 5.9.3
 
 packages:
 
@@ -1674,18 +1656,6 @@ packages:
     resolution: {integrity: sha512-BCNiY0a1ZjdOHVqw7kyb7U72BwfMF3dfUuN+tQsLWky/J5JOI/r7abibglXfygrZhVO/3u3V+E25kkKTeMkXaQ==}
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
-
-  '@tanstack/query-core@5.108.7':
-    resolution: {integrity: sha512-xtKF9iDnfshAv9PCytGLAjt7CmZASPhDLa+7CacrrvvAo4ZEMyIlYxM0hcXHsWjoMzbLuPlqcgungQibpaDsyA==}
-
-  '@tanstack/react-query@5.108.7':
-    resolution: {integrity: sha512-vM3UWn7Q+0GYWrYl3ijwJMr6M77tbZfxNZjnsgT2yYAbr3D5jL7JqfLS/yWCICeAc3TWLCIvshTxH0i3+vqL5A==}
-    peerDependencies:
-      '@types/react': ^18 || ^19
-      react: ^18 || ^19
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
 
   '@trickfilm400/rollup-plugin-off-main-thread@3.0.0-pre1':
     resolution: {integrity: sha512-/67zpWDBLV+oYAEL682s1ktXL0HgqX76f6gaVGkGnVZlBbm1zd0v4Bz8MFF2GGhoX9rvfq3KSQHubFHwa6w6/Q==}
@@ -4482,15 +4452,6 @@ snapshots:
       '@tailwindcss/oxide': 4.3.5
       tailwindcss: 4.3.5
       vite: 6.4.6(@types/node@26.6.12)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.16)
-
-  '@tanstack/query-core@5.108.7': {}
-
-  '@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1)':
-    dependencies:
-      '@tanstack/query-core': 5.108.7
-      react: 19.3.1
-    optionalDependencies:
-      '@types/react': 19.3.4
 
   '@trickfilm400/rollup-plugin-off-main-thread@3.0.0-pre1':
     dependencies:

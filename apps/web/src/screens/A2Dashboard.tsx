@@ -99,16 +99,16 @@ function addDaysKey(key: string, delta: number): string {
 
 function getMenuPhoto(menu: ApiMenuItem): string {
   const lower = menu.name.toLowerCase();
-  if (lower.includes('matcha')) return '/images/v2/hero-matcha-cloud.jpg';
-  if (lower.includes('cold brew') || lower.includes('tonic')) return '/images/drink-coldbrew-tonic.jpg';
+  if (lower.includes('matcha')) return '/images/v2/hero-matcha-cloud.webp';
+  if (lower.includes('cold brew') || lower.includes('tonic')) return '/images/drink-coldbrew-tonic.webp';
   if (lower.includes('palm') || lower.includes('gula aren') || lower.includes('es kopi')) {
-    return '/images/v2/hero-iced-palm-latte.jpg';
+    return '/images/v2/hero-iced-palm-latte.webp';
   }
   if (lower.includes('latte') || lower.includes('cappuccino') || lower.includes('espresso')) {
-    return '/images/v2/hero-hot-rosetta-latte.jpg';
+    return '/images/v2/hero-hot-rosetta-latte.webp';
   }
   if (lower.includes('tiramisu') || lower.includes('brownie') || lower.includes('cake')) {
-    return '/images/food-tiramisu.jpg';
+    return '/images/food-tiramisu.webp';
   }
   if (
     menu.category.toLowerCase().includes('makan') ||
@@ -117,9 +117,9 @@ function getMenuPhoto(menu: ApiMenuItem): string {
     lower.includes('fries') ||
     lower.includes('nasi')
   ) {
-    return '/images/food-truffle-platter.jpg';
+    return '/images/food-truffle-platter.webp';
   }
-  return '/images/drink-velvet-latte.jpg';
+  return '/images/drink-velvet-latte.webp';
 }
 
 function formatLogTitle(log: ApiActivityLog): string {
@@ -1102,7 +1102,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                             src={
                               matched
                                 ? getMenuPhoto(matched)
-                                : '/images/v2/palm-latte-cutout.png'
+                                : '/images/v2/hero-iced-palm-latte.webp'
                             }
                             alt={tm.name}
                             width={160}

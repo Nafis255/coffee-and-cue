@@ -105,7 +105,7 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
           />
           <div className="relative z-10">
             <img
-              src="/images/v2/logo-mark-white.png"
+              src="/images/v2/logo-mark-white.webp"
               alt="Coffee & Cue"
               className="h-11 w-auto object-contain mb-5"
             />

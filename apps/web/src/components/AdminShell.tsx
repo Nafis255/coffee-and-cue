@@ -243,7 +243,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             className="fixed left-0 top-0 w-14 h-14 flex items-center justify-center"
           >
             <img
-              src="/images/v2/logo-mark-white.png"
+              src="/images/v2/logo-mark-white.webp"
               alt=""
               className="w-14 h-auto object-contain"
             />
@@ -287,7 +287,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
               >
                 <img
                   ref={logoImgRef}
-                  src="/images/v2/logo-mark-white.png"
+                  src="/images/v2/logo-mark-white.webp"
                   alt="Coffee & Cue"
                   width={28}
                   height={23}
