@@ -60,6 +60,20 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #d9a66c;
+    outline-offset: 2px;
+  }
+}
+
+@keyframes pos-toast-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 .font-display {

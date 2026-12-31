@@ -91,10 +91,11 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
       await page.getByRole('button', { name: /Selesaikan Pembayaran/i }).click();
       await expect(page.getByText('Pembayaran Lunas')).toBeVisible();
 
-      const receiptToken = (await page.locator('.font-mono').first().textContent())?.trim() ?? '';
+      const receiptLink = page.getByRole('link', { name: /Buka Struk Digital/i });
+      const receiptToken = (await receiptLink.getAttribute('data-receipt-token'))?.trim() ?? '';
       expect(receiptToken.length).toBeGreaterThanOrEqual(8);
 
-      await page.getByRole('button', { name: /Kembali ke Menu/i }).click();
+      await page.getByRole('button', { name: /Pesanan Baru|Kembali ke Menu/i }).click();
 
       // Pair fresh device activation code in K9 while still offline (opened via Antrean pill), then restore network and push outbox
       await page.getByRole('button', { name: /Antrean \(|Perlu Cek \(/i }).click();

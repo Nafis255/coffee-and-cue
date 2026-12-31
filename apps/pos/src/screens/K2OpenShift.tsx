@@ -73,14 +73,18 @@ export function K2OpenShift({
         className={`w-full max-w-lg rounded-3xl p-8 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}
       >
         <div className="flex items-center justify-between mb-6">
-          <div className="inline-flex items-center gap-2 rounded-full bg-[#D9A66C]/15 px-3 py-1 text-xs font-semibold text-[#D9A66C]">
+          <div
+            className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ${
+              isNight ? 'bg-[#D9A66C]/15 text-[#D9A66C]' : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
+            }`}
+          >
             <Banknote className="h-3.5 w-3.5" />
             <span>Buka Shift Kasir</span>
           </div>
           <button
             type="button"
             onClick={onSwitchUser}
-            className="inline-flex items-center gap-1 text-xs opacity-70 hover:opacity-100 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-1 px-2 text-xs opacity-80 hover:opacity-100 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>Ganti Kasir</span>
@@ -108,8 +112,17 @@ export function K2OpenShift({
         )}
 
         {(carryOverOrdersCount > 0 || carryOverTablesCount > 0) && (
-          <div className="mt-4 rounded-2xl border border-[#D9A66C]/35 bg-[#D9A66C]/12 px-4 py-3 text-xs">
-            <strong className="text-[#D9A66C]">Serah Terima Shift:</strong> Terdapat{' '}
+          <div
+            className={`mt-4 rounded-2xl border px-4 py-3 text-xs ${
+              isNight
+                ? 'border-[#D9A66C]/35 bg-[#D9A66C]/12'
+                : 'border-[#7C4A1D]/30 bg-amber-50 text-[#2A1D15]'
+            }`}
+          >
+            <strong className={isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'}>
+              Serah Terima Shift:
+            </strong>{' '}
+            Terdapat{' '}
             <strong>{carryOverOrdersCount} pesanan terbuka</strong>
             {carryOverTablesCount > 0 ? (
               <>
@@ -131,7 +144,9 @@ export function K2OpenShift({
           >
             <div className="flex items-center justify-between gap-3">
               <div className="space-y-0.5 leading-relaxed">
-                <div className="font-semibold text-[#D9A66C]">Serah Terima Modal</div>
+                <div className={`font-semibold ${isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'}`}>
+                  Serah Terima Modal
+                </div>
                 <div className="tabular-nums">
                   Shift sebelumnya (<strong>{lastClosedShift.userName}</strong>) meninggalkan{' '}
                   <strong>{formatRp(lastClosedShift.leftInDrawer)}</strong> di laci.
@@ -140,7 +155,11 @@ export function K2OpenShift({
               <button
                 type="button"
                 onClick={() => setCashText(String(lastClosedShift.leftInDrawer))}
-                className="shrink-0 rounded-full bg-[#D9A66C]/20 border border-[#D9A66C]/45 px-3 py-1.5 text-[11px] font-semibold text-[#D9A66C] hover:bg-[#D9A66C] hover:text-[#1A100A] transition cursor-pointer tabular-nums"
+                className={`min-h-[44px] shrink-0 rounded-full border px-3.5 py-1.5 text-[11px] font-semibold transition cursor-pointer tabular-nums ${
+                  isNight
+                    ? 'bg-[#D9A66C]/20 border-[#D9A66C]/45 text-[#D9A66C] hover:bg-[#D9A66C] hover:text-[#1A100A]'
+                    : 'bg-[#7C4A1D]/15 border-[#7C4A1D]/35 text-[#7C4A1D] hover:bg-[#7C4A1D] hover:text-white'
+                }`}
               >
                 Pakai {formatRp(lastClosedShift.leftInDrawer)}
               </button>
@@ -149,7 +168,11 @@ export function K2OpenShift({
         )}
 
         <div className="mt-6">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-[#D9A66C] mb-2">
+          <label
+            className={`block text-xs font-semibold uppercase tracking-wider mb-2 ${
+              isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'
+            }`}
+          >
             Modal Kas Awal di Laci
           </label>
           <div

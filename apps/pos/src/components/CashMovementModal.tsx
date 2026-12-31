@@ -78,6 +78,18 @@ export function CashMovementModal({
     return () => window.clearTimeout(t);
   }, [confirmDeleteId]);
 
+  useEffect(() => {
+    if (!open || pendingAction !== null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, pendingAction, onClose]);
+
   if (!open) return null;
 
   const isDark = theme === 'night';
@@ -120,7 +132,12 @@ export function CashMovementModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Kas Masuk dan Keluar"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+    >
       <div
         className={`w-full max-w-lg rounded-3xl p-6 border shadow-2xl max-h-[90vh] overflow-y-auto ${
           isDark
@@ -130,14 +147,18 @@ export function CashMovementModal({
       >
         <div className="flex items-start justify-between gap-3 mb-5">
           <div className="flex items-center gap-2.5">
-            <span className="w-10 h-10 rounded-2xl bg-[#D9A66C]/20 text-[#D9A66C] grid place-items-center shrink-0">
+            <span
+              className={`w-10 h-10 rounded-2xl grid place-items-center shrink-0 ${
+                isDark ? 'bg-[#D9A66C]/20 text-[#D9A66C]' : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
+              }`}
+            >
               <Wallet className="w-5 h-5" />
             </span>
             <div>
               <h2 className="font-display text-2xl font-semibold leading-tight">
                 Kas Masuk / Keluar
               </h2>
-              <p className="text-xs opacity-70 mt-0.5">
+              <p className="text-xs opacity-75 mt-0.5">
                 Otomatis dihitung dalam rekap laci saat tutup shift.
               </p>
             </div>
@@ -146,7 +167,9 @@ export function CashMovementModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="w-8 h-8 rounded-full grid place-items-center hover:bg-white/10 cursor-pointer"
+            className={`w-11 h-11 rounded-full grid place-items-center cursor-pointer ${
+              isDark ? 'hover:bg-white/10' : 'hover:bg-black/10'
+            }`}
           >
             <X className="w-4 h-4" />
           </button>
@@ -161,12 +184,14 @@ export function CashMovementModal({
                 setReason('');
                 setError(null);
               }}
-              className={`rounded-2xl px-3.5 py-2.5 text-xs font-semibold border flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              className={`min-h-[44px] rounded-2xl px-3.5 py-2.5 text-xs font-semibold border flex items-center justify-center gap-1.5 transition cursor-pointer ${
                 type === 'out'
-                  ? 'bg-rose-500/20 border-rose-400 text-rose-300'
+                  ? isDark
+                    ? 'bg-rose-500/20 border-rose-400 text-rose-300'
+                    : 'bg-rose-100 border-rose-600/45 text-rose-800'
                   : isDark
                     ? 'bg-black/25 border-white/12 text-[#C8B8A6] hover:bg-white/8'
-                    : 'bg-white border-[#1A100A]/12 text-[#5C4A3B] hover:bg-black/5'
+                    : 'bg-white border-[#1A100A]/15 text-[#4A372B] hover:bg-black/5'
               }`}
             >
               <ArrowUpRight className="w-4 h-4" />
@@ -179,12 +204,14 @@ export function CashMovementModal({
                 setReason('');
                 setError(null);
               }}
-              className={`rounded-2xl px-3.5 py-2.5 text-xs font-semibold border flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              className={`min-h-[44px] rounded-2xl px-3.5 py-2.5 text-xs font-semibold border flex items-center justify-center gap-1.5 transition cursor-pointer ${
                 type === 'in'
-                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                  ? isDark
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                    : 'bg-emerald-100 border-emerald-700/45 text-emerald-900'
                   : isDark
                     ? 'bg-black/25 border-white/12 text-[#C8B8A6] hover:bg-white/8'
-                    : 'bg-white border-[#1A100A]/12 text-[#5C4A3B] hover:bg-black/5'
+                    : 'bg-white border-[#1A100A]/15 text-[#4A372B] hover:bg-black/5'
               }`}
             >
               <ArrowDownLeft className="w-4 h-4" />

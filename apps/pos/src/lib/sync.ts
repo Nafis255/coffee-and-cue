@@ -242,17 +242,21 @@ async function flushOutboxInternal(): Promise<SyncRunSummary> {
 
 export async function retryRejectedMutation(
   failedMutationId: string,
-  actor: LocalUser
+  actor: LocalUser,
+  approver?: LocalUser
 ): Promise<OutboxMutation | null> {
   const original = await posDb.outbox.get(failedMutationId);
   if (!original || original.status !== 'rejected') return null;
 
-  return enqueueMutation({
+  const retried = await enqueueMutation({
     type: original.type,
     actor,
+    approver,
     payload: original.payload,
     retryOf: original.mutationId,
   });
+  await posDb.outbox.delete(original.mutationId);
+  return retried;
 }
 
 export type VerifyPinResult =

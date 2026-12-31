@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { can } from '@coffee-and-cue/shared';
 import {
   CreditCard,
@@ -80,9 +80,41 @@ export function K7OpenOrders({
   const [mergeTargetId, setMergeTargetId] = useState<string>('');
   const [mergeBusy, setMergeBusy] = useState(false);
 
-  const openOrders = orders.filter((o) => o.status === 'open');
-  const paidOrders = orders.filter((o) => o.status === 'paid');
+  const openOrders = [...orders.filter((o) => o.status === 'open')].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt)
+  );
+  const paidOrders = [...orders.filter((o) => o.status === 'paid')].sort((a, b) =>
+    (b.paidAt ?? b.createdAt).localeCompare(a.paidAt ?? a.createdAt)
+  );
   const visibleOrders = tab === 'open' ? openOrders : paidOrders;
+  const accentTextCls = isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]';
+  const dividerCls = isNight ? 'border-white/10' : 'border-[#2A1D15]/15';
+  const dangerPillCls = isNight
+    ? 'bg-red-500/15 text-red-300 hover:bg-red-500/25'
+    : 'bg-rose-100 text-rose-700 hover:bg-rose-200';
+
+  useEffect(() => {
+    const hasOpenModal =
+      Boolean(voidItemTarget) ||
+      (Boolean(voidTarget) && !needApproverModal) ||
+      Boolean(splitTarget) ||
+      Boolean(mergeSource);
+    if (!hasOpenModal || needApproverModal || needVoidItemApprover) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setVoidItemTarget(null);
+        setVoidTarget(null);
+        setVoidReason('');
+        setSplitTarget(null);
+        setSplitSelectedIds([]);
+        setMergeSource(null);
+        setMergeTargetId('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [voidItemTarget, voidTarget, needApproverModal, needVoidItemApprover, splitTarget, mergeSource]);
 
   const targetHasActiveItems =
     (voidTarget?.items.filter((i) => i.status === 'active').length ?? 0) > 0;
@@ -225,26 +257,30 @@ export function K7OpenOrders({
 
   const getOrderBadgeLabel = (o: LocalOrder) =>
     o.type === 'dine_in'
-      ? `Meja ${o.dineInTable ?? '-'}`
+      ? `Meja ${o.dineInTable || 'Tanpa Nomor'}`
       : o.type === 'table_play'
         ? `Biliar ${(o.sessions ?? []).map((s) => s.tableCode).join(', ') || ''}`
-        : 'Takeaway';
+        : 'Bawa Pulang';
 
   return (
     <div className="mx-auto max-w-6xl p-4">
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
           <h1 className="font-display text-3xl font-semibold">Pesanan Terbuka &amp; Riwayat Shift</h1>
-          <p className="text-xs opacity-70 mt-1">
+          <p className="text-xs opacity-75 mt-1">
             Kelola pesanan yang masih berjalan, cetak ulang struk, dan pembatalan pesanan dengan izin manajer.
           </p>
         </div>
-        <div className="inline-flex rounded-full bg-white/10 p-1 text-xs font-bold">
+        <div
+          className={`inline-flex rounded-full p-1 text-xs font-bold ${
+            isNight ? 'bg-white/10' : 'bg-[#2A1D15]/10'
+          }`}
+        >
           <button
             type="button"
             onClick={() => setTab('open')}
-            className={`px-3.5 py-1.5 rounded-full cursor-pointer ${
-              tab === 'open' ? 'bg-[#D9A66C] text-[#1A100A]' : 'opacity-75'
+            className={`min-h-[44px] px-4 py-1.5 rounded-full cursor-pointer ${
+              tab === 'open' ? 'bg-[#D9A66C] text-[#1A100A]' : 'opacity-80'
             }`}
           >
             Terbuka ({openOrders.length})
@@ -252,8 +288,8 @@ export function K7OpenOrders({
           <button
             type="button"
             onClick={() => setTab('paid')}
-            className={`px-3.5 py-1.5 rounded-full cursor-pointer ${
-              tab === 'paid' ? 'bg-[#D9A66C] text-[#1A100A]' : 'opacity-75'
+            className={`min-h-[44px] px-4 py-1.5 rounded-full cursor-pointer ${
+              tab === 'paid' ? 'bg-[#D9A66C] text-[#1A100A]' : 'opacity-80'
             }`}
           >
             Lunas Shift Ini ({paidOrders.length})
@@ -262,7 +298,7 @@ export function K7OpenOrders({
       </div>
 
       {visibleOrders.length === 0 ? (
-        <div className={`rounded-3xl p-12 text-center text-sm opacity-65 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
+        <div className={`rounded-3xl p-12 text-center text-sm opacity-75 ${isNight ? 'pos-card-night' : 'pos-card-day'}`}>
           {tab === 'open'
             ? 'Belum ada pesanan terbuka. Buat pesanan baru di tab Menu atau Meja Biliar.'
             : 'Belum ada pesanan lunas pada shift ini.'}
@@ -271,31 +307,47 @@ export function K7OpenOrders({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleOrders.map((order) => {
             const hasRunningSession = (order.sessions ?? []).some((s) => s.endedAt === null);
+            const hasUnpayableRunningSession = (order.sessions ?? []).some(
+              (s) => s.endedAt === null && !(s.plannedMinutes && s.plannedMinutes > 0)
+            );
+            const orderCode = `#${order.receiptToken.slice(0, 6).toUpperCase()}`;
             return (
               <div
                 key={order.id}
                 className={`rounded-3xl p-5 flex flex-col justify-between ${isNight ? 'pos-card-night' : 'pos-card-day'}`}
               >
                 <div>
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-full bg-[#D9A66C]/15 px-3 py-1 text-xs font-semibold text-[#D9A66C]">
-                      {order.type === 'dine_in'
-                        ? `Meja ${order.dineInTable ?? '-'}`
-                        : order.type === 'table_play'
-                          ? `Biliar ${(order.sessions ?? []).map((s) => s.tableCode).join(', ') || ''}`
-                          : 'Takeaway'}
-                    </span>
-                    <span className="text-xs opacity-65 tabular-nums">
-                      {new Date(order.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          isNight
+                            ? 'bg-[#D9A66C]/15 text-[#D9A66C]'
+                            : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
+                        }`}
+                      >
+                        {getOrderBadgeLabel(order)}
+                      </span>
+                      <span className="font-mono text-[11px] font-bold opacity-75">{orderCode}</span>
+                    </div>
+                    <span className="text-xs opacity-70 tabular-nums shrink-0">
+                      {new Date(order.paidAt ?? order.createdAt).toLocaleTimeString('id-ID', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
                     </span>
                   </div>
 
                   <div className="mt-3 space-y-1 text-xs">
                     {(order.sessions ?? []).map((s) => (
-                      <div key={s.id} className="flex justify-between font-semibold text-[#D9A66C]">
+                      <div key={s.id} className={`flex justify-between font-semibold ${accentTextCls}`}>
                         <span>Sesi Meja {s.tableCode}</span>
                         <span className="tabular-nums">
-                          {s.endedAt === null ? 'Sedang main' : formatRp(s.amount)}
+                          {s.endedAt === null
+                            ? s.plannedMinutes
+                              ? `Paket (${formatRp(s.amount)})`
+                              : 'Sedang main'
+                            : formatRp(s.amount)}
                         </span>
                       </div>
                     ))}
@@ -325,9 +377,9 @@ export function K7OpenOrders({
                                 }}
                                 title="Batalkan item ini"
                                 aria-label={`Batal item ${it.name}`}
-                                className="rounded-full bg-red-500/15 text-red-400 hover:bg-red-500/30 p-0.5 cursor-pointer"
+                                className={`min-w-[44px] min-h-[44px] -my-2 -mr-2 rounded-full inline-flex items-center justify-center cursor-pointer ${dangerPillCls}`}
                               >
-                                <X className="h-3 w-3" />
+                                <X className="h-4 w-4" />
                               </button>
                             )}
                           </div>
@@ -336,9 +388,9 @@ export function K7OpenOrders({
                     })}
                   </div>
 
-                  <div className="mt-4 flex justify-between border-t border-white/10 pt-3 font-bold">
+                  <div className={`mt-4 flex justify-between border-t pt-3 font-bold ${dividerCls}`}>
                     <span className="text-xs opacity-75">Total Tagihan</span>
-                    <span className="tabular-nums text-[#D9A66C]">{formatRp(order.total)}</span>
+                    <span className={`tabular-nums ${accentTextCls}`}>{formatRp(order.total)}</span>
                   </div>
                 </div>
 
@@ -348,7 +400,7 @@ export function K7OpenOrders({
                       <button
                         type="button"
                         onClick={() => onEditOrder(order)}
-                        className={`flex-1 inline-flex items-center justify-center gap-1 rounded-full py-2 text-xs font-semibold cursor-pointer ${
+                        className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-1 rounded-full py-2 text-xs font-semibold cursor-pointer ${
                           isNight ? 'bg-white/8 hover:bg-white/14' : 'bg-[#1A100A]/8 hover:bg-[#1A100A]/14'
                         }`}
                       >
@@ -357,17 +409,23 @@ export function K7OpenOrders({
                       </button>
                       <button
                         type="button"
-                        disabled={hasRunningSession}
+                        disabled={hasUnpayableRunningSession}
                         title={
-                          hasRunningSession
-                            ? 'Akhiri sesi meja di tab Meja Biliar terlebih dahulu'
+                          hasUnpayableRunningSession
+                            ? 'Akhiri sesi Main Bebas di tab Meja Biliar terlebih dahulu'
                             : undefined
                         }
                         onClick={() => onPayOrder(order)}
-                        className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-[#D9A66C] py-2 text-xs font-bold text-[#1A100A] disabled:opacity-40 cursor-pointer"
+                        className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1 rounded-full bg-[#D9A66C] py-2 text-xs font-bold text-[#1A100A] disabled:opacity-40 cursor-pointer"
                       >
                         <CreditCard className="h-3.5 w-3.5" />
-                        <span>{hasRunningSession ? 'Meja Aktif' : 'Bayar'}</span>
+                        <span>
+                          {hasUnpayableRunningSession
+                            ? 'Meja Aktif'
+                            : hasRunningSession
+                              ? 'Bayar Awal'
+                              : 'Bayar'}
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -382,9 +440,9 @@ export function K7OpenOrders({
                           setVoidTarget(order);
                         }}
                         aria-label="Batalkan pesanan"
-                        className="rounded-full bg-red-500/15 p-2 text-red-400 hover:bg-red-500/25 disabled:opacity-35 cursor-pointer"
+                        className={`min-w-[44px] min-h-[44px] rounded-full inline-flex items-center justify-center disabled:opacity-35 cursor-pointer ${dangerPillCls}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
 
@@ -493,7 +551,7 @@ export function K7OpenOrders({
                     <button
                       type="button"
                       onClick={() => setVoidTarget(order)}
-                      className="inline-flex items-center justify-center gap-1 rounded-full bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-red-400 hover:bg-red-500/25 cursor-pointer"
+                      className={`min-h-[44px] inline-flex items-center justify-center gap-1 rounded-full px-4 py-2 text-xs font-semibold cursor-pointer ${dangerPillCls}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       <span>Batalkan</span>
@@ -507,7 +565,12 @@ export function K7OpenOrders({
       )}
 
       {voidItemTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Batalkan item pesanan"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        >
           <div className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}>
             <h2 className="font-display text-2xl font-semibold">
               Batalkan Item: {voidItemTarget.item.name}
@@ -567,7 +630,12 @@ export function K7OpenOrders({
       )}
 
       {voidTarget && !needApproverModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Batalkan pesanan"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        >
           <div className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}>
             <h2 className="font-display text-2xl font-semibold">
               Batalkan Pesanan {voidTarget.status === 'paid' ? 'Lunas' : ''}?
@@ -629,7 +697,12 @@ export function K7OpenOrders({
 
       {/* Split Bill Modal */}
       {splitTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pisah tagihan"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+        >
           <div
             className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}
           >
@@ -728,7 +801,12 @@ export function K7OpenOrders({
 
       {/* Merge Bill Modal */}
       {mergeSource && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Gabung tagihan"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+        >
           <div
             className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}
           >
@@ -766,7 +844,7 @@ export function K7OpenOrders({
                             : ''}
                         </div>
                       </div>
-                      <span className="font-bold tabular-nums text-[#D9A66C]">
+                      <span className={`font-bold tabular-nums ${accentTextCls}`}>
                         {formatRp(candidate.total)}
                       </span>
                     </button>

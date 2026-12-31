@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, Delete, KeyRound, Link2, Lock, ShieldCheck } from 'lucide-react';
 import { ManagerPinModal } from '../components/ManagerPinModal.js';
 import { posAsset } from '../lib/assets.js';
@@ -105,62 +105,98 @@ export function K1PinLogin({
     };
   }, [selectedUser]);
 
-  const verifyPin = async (candidate: string) => {
-    if (!selectedUser || verifying) return;
-    const lock = await checkPinLockout(selectedUser.id);
-    if (lock.locked) {
-      setLockRemainingSec(lock.remainingSeconds);
-      setError(`Akun dikunci sementara. Coba lagi dalam ${lock.remainingSeconds} detik.`);
-      setPin('');
-      return;
-    }
-    setVerifying(true);
-    try {
-      const result = await verifyStaffPin(selectedUser, candidate);
-      if (result.ok) {
-        await recordPinAttempt(selectedUser.id, true);
-        onLoginSuccess(result.user);
-      } else {
-        const res = await recordPinAttempt(selectedUser.id, false);
+  const verifyPin = useCallback(
+    async (candidate: string) => {
+      if (!selectedUser || verifying) return;
+      const lock = await checkPinLockout(selectedUser.id);
+      if (lock.locked) {
+        setLockRemainingSec(lock.remainingSeconds);
+        setError(`Akun dikunci sementara. Coba lagi dalam ${lock.remainingSeconds} detik.`);
         setPin('');
-        if (res.locked) {
-          setLockRemainingSec(res.remainingSeconds);
-          setError('5 kali salah PIN. Akun dikunci sementara selama 5 menit.');
-        } else if (result.serverRejected) {
-          setError(`${result.message} (${res.fails}/5 percobaan).`);
-        } else {
-          setError(
-            result.message === 'PIN tidak sesuai.'
-              ? `PIN tidak sesuai (${res.fails}/5 percobaan).`
-              : result.message
-          );
-        }
+        return;
       }
-    } finally {
-      setVerifying(false);
-    }
-  };
+      setVerifying(true);
+      try {
+        const result = await verifyStaffPin(selectedUser, candidate);
+        if (result.ok) {
+          await recordPinAttempt(selectedUser.id, true);
+          onLoginSuccess(result.user);
+        } else {
+          setPin('');
+          const isWrongPinAttempt =
+            result.serverRejected || result.message === 'PIN tidak sesuai.';
+          if (!isWrongPinAttempt) {
+            // Do not count offline/network/policy errors toward the 5-attempt PIN lockout
+            setError(result.message);
+            return;
+          }
+          const res = await recordPinAttempt(selectedUser.id, false);
+          if (res.locked) {
+            setLockRemainingSec(res.remainingSeconds);
+            setError('5 kali salah PIN. Akun dikunci sementara selama 5 menit.');
+          } else if (result.serverRejected) {
+            setError(`${result.message} (${res.fails}/5 percobaan).`);
+          } else {
+            setError(
+              result.message === 'PIN tidak sesuai.'
+                ? `PIN tidak sesuai (${res.fails}/5 percobaan).`
+                : result.message
+            );
+          }
+        }
+      } finally {
+        setVerifying(false);
+      }
+    },
+    [selectedUser, verifying, onLoginSuccess]
+  );
 
-  const handleDigit = (digit: string) => {
-    if (lockRemainingSec > 0 || verifying) return;
-    setError(null);
-    if (pin.length >= 6) return;
-    const next = pin + digit;
-    setPin(next);
-    if (hasKnownDemoPin && selectedUser && next.length === selectedUser.pin.length) {
-      void verifyPin(next);
-    }
-  };
+  const handleDigit = useCallback(
+    (digit: string) => {
+      if (lockRemainingSec > 0 || verifying) return;
+      setError(null);
+      if (pin.length >= 6) return;
+      const next = pin + digit;
+      setPin(next);
+      if (hasKnownDemoPin && selectedUser && next.length === selectedUser.pin.length) {
+        void verifyPin(next);
+      }
+    },
+    [lockRemainingSec, verifying, pin, hasKnownDemoPin, selectedUser, verifyPin]
+  );
 
-  const handleBackspace = () => {
+  const handleBackspace = useCallback(() => {
     setError(null);
     setPin((p) => p.slice(0, -1));
-  };
+  }, []);
 
-  const handleClear = () => {
+  const handleClear = useCallback(() => {
     setError(null);
     setPin('');
-  };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showPairManagerModal || pairingOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        handleDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackspace();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        handleClear();
+      } else if (e.key === 'Enter' && pin.length >= 4 && !verifying && lockRemainingSec === 0) {
+        e.preventDefault();
+        void verifyPin(pin);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPairManagerModal, pairingOpen, handleDigit, handleBackspace, handleClear, pin, verifying, lockRemainingSec, verifyPin]);
 
   return (
     <div
@@ -259,21 +295,19 @@ export function K1PinLogin({
                         {ROLE_LABELS[u.role] ?? u.role}
                       </div>
                     </div>
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
-                        isSelected
-                          ? 'bg-[#1A100A]/15 text-[#1A100A]'
-                          : isNight
-                            ? 'bg-white/10 text-[#D9A66C]'
-                            : 'bg-[#1A100A]/10 text-[#5C4A3B]'
-                      }`}
-                    >
-                      {IS_DEMO_MODE && u.pin
-                        ? `Demo PIN: ${u.pin}`
-                        : u.pinVerifier || u.pin
-                          ? 'PIN Aktif'
-                          : 'PIN Staf'}
-                    </span>
+                    {IS_DEMO_MODE && u.pin && (
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums ${
+                          isSelected
+                            ? 'bg-[#1A100A]/15 text-[#1A100A]'
+                            : isNight
+                              ? 'bg-white/10 text-[#D9A66C]'
+                              : 'bg-[#1A100A]/10 text-[#5C4A3B]'
+                        }`}
+                      >
+                        Demo PIN: {u.pin}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -288,7 +322,11 @@ export function K1PinLogin({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D9A66C]">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                      isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'
+                    }`}
+                  >
                     <Link2 className="h-3.5 w-3.5" />
                     Hubungkan Perangkat Kasir
                   </span>
@@ -316,8 +354,14 @@ export function K1PinLogin({
                 />
                 {pairFeedback && (
                   <p
-                    className={`text-[11px] font-medium ${
-                      pairFeedback.ok ? 'text-emerald-400' : 'text-rose-400'
+                    className={`text-[11px] font-semibold ${
+                      pairFeedback.ok
+                        ? isNight
+                          ? 'text-emerald-300'
+                          : 'text-emerald-800'
+                        : isNight
+                          ? 'text-rose-300'
+                          : 'text-rose-700'
                     }`}
                   >
                     {pairFeedback.text}

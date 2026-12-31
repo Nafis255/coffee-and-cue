@@ -23,6 +23,15 @@ export interface CartLine {
   qty: number;
 }
 
+export interface K3DraftState {
+  orderType: OrderType;
+  dineInTable: string;
+  cart: CartLine[];
+  discountText: string;
+  discountReason: string;
+  discountMode: 'rp' | 'pct';
+}
+
 interface K3PosHomeProps {
   menus: LocalMenuItem[];
   users: LocalUser[];
@@ -30,6 +39,8 @@ interface K3PosHomeProps {
   outletSettings: LocalOutletSettings;
   theme: 'night' | 'day';
   editingOrder: LocalOrder | null;
+  draft?: K3DraftState;
+  onDraftChange?: (next: K3DraftState) => void;
   onCancelEdit: () => void;
   onSaveOpenOrder: (data: {
     orderType: OrderType;
@@ -41,6 +52,8 @@ interface K3PosHomeProps {
     approver?: LocalUser;
   }) => Promise<void>;
 }
+
+const QUICK_DINE_IN_TABLES = ['M-01', 'M-02', 'M-03', 'M-04', 'M-05', 'M-06'];
 
 const TAX_LABELS: Record<string, string> = {
   fnb: 'PBJT Makanan & Minuman',
@@ -72,6 +85,8 @@ export function K3PosHome({
   outletSettings,
   theme,
   editingOrder,
+  draft,
+  onDraftChange,
   onCancelEdit,
   onSaveOpenOrder,
 }: K3PosHomeProps) {
@@ -84,10 +99,14 @@ export function K3PosHome({
 
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [search, setSearch] = useState('');
-  const [orderType, setOrderType] = useState<OrderType>(editingOrder?.type ?? 'dine_in');
-  const [dineInTable, setDineInTable] = useState(editingOrder?.dineInTable ?? 'M-04');
+  const [orderType, setOrderType] = useState<OrderType>(
+    editingOrder?.type ?? draft?.orderType ?? 'dine_in'
+  );
+  const [dineInTable, setDineInTable] = useState(
+    editingOrder?.dineInTable ?? draft?.dineInTable ?? ''
+  );
   const [cart, setCart] = useState<CartLine[]>(() => {
-    if (!editingOrder) return [];
+    if (!editingOrder) return draft?.cart ?? [];
     const byMenu = new Map<string, CartLine>();
     for (const it of editingOrder.items) {
       if (it.status !== 'active') continue;
@@ -111,14 +130,40 @@ export function K3PosHome({
     }
     return Array.from(byMenu.values());
   });
-  const [discountText, setDiscountText] = useState(editingOrder ? String(editingOrder.discount) : '0');
-  const [discountReason, setDiscountReason] = useState(editingOrder?.discountReason ?? '');
+  const [discountText, setDiscountText] = useState(
+    editingOrder ? String(editingOrder.discount) : (draft?.discountText ?? '0')
+  );
+  const [discountReason, setDiscountReason] = useState(
+    editingOrder?.discountReason ?? draft?.discountReason ?? ''
+  );
+  const [discountMode, setDiscountMode] = useState<'rp' | 'pct'>(
+    editingOrder ? 'rp' : (draft?.discountMode ?? 'rp')
+  );
+  const [showDiscountForm, setShowDiscountForm] = useState<boolean>(() => {
+    const initialDisc = editingOrder
+      ? editingOrder.discount
+      : Number.parseInt((draft?.discountText ?? '0').replace(/\D/g, '') || '0', 10);
+    return initialDisc > 0;
+  });
   const [discountError, setDiscountError] = useState<string | null>(null);
   const [pendingProceedToPay, setPendingProceedToPay] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmClearCart, setConfirmClearCart] = useState(false);
   const [undoCartSnapshot, setUndoCartSnapshot] = useState<CartLine[] | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!editingOrder && onDraftChange) {
+      onDraftChange({
+        orderType,
+        dineInTable,
+        cart,
+        discountText,
+        discountReason,
+        discountMode,
+      });
+    }
+  }, [editingOrder, onDraftChange, orderType, dineInTable, cart, discountText, discountReason, discountMode]);
 
   useEffect(() => {
     return () => {
@@ -150,7 +195,6 @@ export function K3PosHome({
     });
   }, [activeMenus, search, selectedCategory]);
 
-  const [discountMode, setDiscountMode] = useState<'rp' | 'pct'>('rp');
   const rawDiscountInput = Math.max(0, Number.parseInt(discountText.replace(/\D/g, '') || '0', 10));
   const attachedSessions = editingOrder?.sessions ?? [];
   const hasBillableSession = attachedSessions.length > 0;
@@ -167,13 +211,49 @@ export function K3PosHome({
   }, [editingOrder]);
 
   const totals = useMemo(() => {
-    const fnbLines = cart.map((c) => ({
-      id: c.menuItem.id,
-      qty: c.qty,
-      unitPrice: c.menuItem.price,
-      taxCategory: c.menuItem.taxCategory,
-      status: 'active' as const,
-    }));
+    // MED-05: Preserve historical unitPrice for already-saved order items; apply current catalog price only to newly added delta qty
+    const fnbLines: Array<{
+      id: string;
+      qty: number;
+      unitPrice: number;
+      taxCategory: LocalMenuItem['taxCategory'];
+      status: 'active';
+    }> = [];
+    if (editingOrder) {
+      const prevActive = editingOrder.items.filter((it) => it.status === 'active');
+      for (const it of prevActive) {
+        fnbLines.push({
+          id: it.id,
+          qty: it.qty,
+          unitPrice: it.unitPrice,
+          taxCategory: it.taxCategory,
+          status: 'active',
+        });
+      }
+      for (const c of cart) {
+        const savedQty = savedQtyByMenuId.get(c.menuItem.id) ?? 0;
+        const delta = c.qty - savedQty;
+        if (delta > 0) {
+          fnbLines.push({
+            id: `${c.menuItem.id}-delta`,
+            qty: delta,
+            unitPrice: c.menuItem.price,
+            taxCategory: c.menuItem.taxCategory,
+            status: 'active',
+          });
+        }
+      }
+    } else {
+      for (const c of cart) {
+        fnbLines.push({
+          id: c.menuItem.id,
+          qty: c.qty,
+          unitPrice: c.menuItem.price,
+          taxCategory: c.menuItem.taxCategory,
+          status: 'active',
+        });
+      }
+    }
     const sessionLines = attachedSessions
       .filter((s) => s.amount > 0)
       .map((s) => ({
@@ -198,7 +278,7 @@ export function K3PosHome({
         hiburan_khusus: outletSettings.taxBpsHiburanKhusus,
       },
     });
-  }, [cart, rawDiscountInput, discountMode, attachedSessions, outletSettings]);
+  }, [cart, editingOrder, savedQtyByMenuId, rawDiscountInput, discountMode, attachedSessions, outletSettings]);
 
   const addItem = (menuItem: LocalMenuItem) => {
     setCart((prev) => {
@@ -243,8 +323,10 @@ export function K3PosHome({
         approver,
       });
       setCart([]);
+      setDineInTable('');
       setDiscountText('0');
       setDiscountReason('');
+      setShowDiscountForm(false);
     } finally {
       setSaving(false);
     }
@@ -277,43 +359,80 @@ export function K3PosHome({
   const inputCls = isDark
     ? 'bg-surface-elevated border-border-subtle text-ink-primary placeholder:text-ink-muted/70 focus:border-caramel-400'
     : 'bg-white/85 border-roast-600/15 text-ink-parchment placeholder:text-ink-parchment-muted/70 focus:border-caramel-600';
-  const subtleTextCls = isDark ? 'text-ink-muted' : 'text-ink-parchment-muted';
-  const accentTextCls = isDark ? 'text-caramel-400' : 'text-caramel-700';
-  const dividerCls = isDark ? 'border-border-subtle' : 'border-roast-600/12';
+  const subtleTextCls = isDark ? 'text-ink-muted' : 'text-[#5C4536]';
+  const accentTextCls = isDark ? 'text-caramel-400' : 'text-[#7C4A1D]';
+  const dividerCls = isDark ? 'border-border-subtle' : 'border-roast-600/15';
   const dangerTextCls = isDark ? 'text-rose-400' : 'text-rose-700';
-  const positiveTextCls = isDark ? 'text-felt-400' : 'text-felt-700';
+  const positiveTextCls = isDark ? 'text-felt-400' : 'text-emerald-800';
+  const servicePctLabel = Number((outletSettings.serviceBps / 100).toFixed(2));
+  const maxDiscountPctLabel = Number((outletSettings.cashierMaxDiscountBps / 100).toFixed(2));
 
   return (
     <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
       <section className="md:col-span-7 xl:col-span-8 min-w-0 space-y-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className={`inline-flex items-center gap-1 p-1 rounded-full border ${subBarCls}`}>
-            {(['dine_in', 'takeaway'] as const).map((t) => {
-              const active = orderType === t;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setOrderType(t)}
-                  className={`min-h-[40px] px-4 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                    active ? 'bg-[#D9A66C] text-[#1A100A]' : `${subtleTextCls} hover:opacity-100`
-                  }`}
-                >
-                  {t === 'dine_in' ? 'Dine-In' : 'Takeaway'}
-                </button>
-              );
-            })}
-          </div>
+          {editingOrder ? (
+            <div
+              className={`inline-flex items-center gap-2 px-3.5 min-h-[44px] rounded-full border text-xs font-semibold ${subBarCls}`}
+            >
+              <span>
+                {editingOrder.type === 'table_play'
+                  ? `Main Meja Biliar${editingOrder.dineInTable ? ` · ${editingOrder.dineInTable}` : ''}`
+                  : editingOrder.type === 'dine_in'
+                    ? `Makan di Tempat${editingOrder.dineInTable ? ` · Meja ${editingOrder.dineInTable}` : ''}`
+                    : 'Bawa Pulang'}
+              </span>
+              <span className={`text-[11px] font-normal ${subtleTextCls}`}>(Pesanan tersimpan)</span>
+            </div>
+          ) : (
+            <>
+              <div className={`inline-flex items-center gap-1 p-1 rounded-full border ${subBarCls}`}>
+                {(['dine_in', 'takeaway'] as const).map((t) => {
+                  const active = orderType === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setOrderType(t)}
+                      className={`min-h-[44px] px-4 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                        active ? 'bg-[#D9A66C] text-[#1A100A]' : `${subtleTextCls} hover:opacity-100`
+                      }`}
+                    >
+                      {t === 'dine_in' ? 'Makan di Tempat' : 'Bawa Pulang'}
+                    </button>
+                  );
+                })}
+              </div>
 
-          {orderType === 'dine_in' && (
-            <input
-              type="text"
-              value={dineInTable}
-              onChange={(e) => setDineInTable(e.target.value)}
-              placeholder="No. Meja (mis. M-04)"
-              aria-label="Nomor meja makan"
-              className={`min-h-[44px] w-44 px-3.5 rounded-2xl border text-xs font-semibold outline-none ${inputCls}`}
-            />
+              {orderType === 'dine_in' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={dineInTable}
+                    onChange={(e) => setDineInTable(e.target.value)}
+                    placeholder="No. Meja (opsional)"
+                    aria-label="Nomor meja makan"
+                    className={`min-h-[44px] w-40 px-3.5 rounded-2xl border text-xs font-semibold outline-none ${inputCls}`}
+                  />
+                  <div className="hidden xl:flex items-center gap-1">
+                    {QUICK_DINE_IN_TABLES.map((code) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setDineInTable(dineInTable === code ? '' : code)}
+                        className={`min-h-[44px] px-2.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                          dineInTable === code
+                            ? 'bg-[#D9A66C] text-[#1A100A] border-[#D9A66C]'
+                            : `${subBarCls} ${subtleTextCls}`
+                        }`}
+                      >
+                        {code}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -462,26 +581,24 @@ export function K3PosHome({
               <h2 className="font-display font-semibold text-2xl tracking-tight leading-none">
                 {editingOrder ? `Ubah #${editingOrder.receiptToken.slice(0, 6)}` : 'Pesanan Baru'}
               </h2>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                  editingOrder
-                    ? isDark
+              {editingOrder && (
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                    isDark
                       ? 'bg-felt-600/35 text-felt-400 border border-felt-400/35'
-                      : 'bg-felt-600/15 text-felt-700 border border-felt-700/25'
-                    : isDark
-                      ? 'bg-caramel-400/15 text-caramel-300 border border-caramel-400/30'
-                      : 'bg-caramel-400/25 text-ink-parchment border border-caramel-600/30'
-                }`}
-              >
-                {editingOrder ? 'Tersimpan' : 'Draf Lokal'}
-              </span>
+                      : 'bg-emerald-700/15 text-emerald-800 border border-emerald-700/25'
+                  }`}
+                >
+                  Tersimpan
+                </span>
+              )}
             </div>
             <div className={`text-xs mt-1 ${subtleTextCls}`}>
               {orderType === 'table_play'
                 ? `Main Meja Biliar · ${dineInTable || 'Meja Aktif'}`
                 : orderType === 'dine_in'
-                  ? `Dine-In · ${dineInTable || 'Belum isi meja'}`
-                  : 'Takeaway · Bungkus'}
+                  ? `Makan di Tempat · ${dineInTable || 'Tanpa nomor meja'}`
+                  : 'Bawa Pulang · Bungkus'}
             </div>
           </div>
 
@@ -489,7 +606,9 @@ export function K3PosHome({
             <button
               type="button"
               onClick={onCancelEdit}
-              className="min-h-[44px] px-3 rounded-xl text-xs font-bold text-amber-400 hover:underline cursor-pointer"
+              className={`min-h-[44px] px-3 rounded-xl text-xs font-bold hover:underline cursor-pointer ${
+                isDark ? 'text-amber-300' : 'text-amber-800'
+              }`}
             >
               Batal
             </button>
@@ -570,22 +689,22 @@ export function K3PosHome({
                     type="button"
                     onClick={() => updateQty(line.menuItem.id, -1)}
                     aria-label={`Kurangi ${line.menuItem.name}`}
-                    className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                    className={`w-11 h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                       isDark
                         ? 'bg-white/10 hover:bg-white/20 text-ink-primary'
                         : 'bg-ink-parchment/10 hover:bg-ink-parchment/20 text-ink-parchment'
                     }`}
                   >
-                    <Minus className="w-3.5 h-3.5" />
+                    <Minus className="w-4 h-4" />
                   </button>
                   <span className="w-6 text-center text-xs font-bold tabular-nums">{line.qty}</span>
                   <button
                     type="button"
                     onClick={() => updateQty(line.menuItem.id, 1)}
                     aria-label={`Tambah ${line.menuItem.name}`}
-                    className="w-9 h-9 rounded-full bg-[#D9A66C] text-[#1A100A] hover:bg-[#E8C79F] flex items-center justify-center transition-colors cursor-pointer"
+                    className="w-11 h-11 rounded-full bg-[#D9A66C] text-[#1A100A] hover:bg-[#E8C79F] flex items-center justify-center transition-colors cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-4 h-4" />
                   </button>
                 </div>
               </div>
@@ -594,55 +713,100 @@ export function K3PosHome({
         </div>
 
         {(cart.length > 0 || hasBillableSession) && (
-          <div className={`py-3 border-t ${dividerCls} space-y-2`}>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="flex items-center gap-1">
-                <div className="relative flex-1">
-                  <Tag className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${subtleTextCls}`} />
+          <div className={`py-2.5 border-t ${dividerCls} space-y-2`}>
+            {!showDiscountForm ? (
+              <button
+                type="button"
+                onClick={() => setShowDiscountForm(true)}
+                className={`w-full min-h-[44px] px-3.5 rounded-2xl border border-dashed text-xs font-bold inline-flex items-center justify-between transition-colors cursor-pointer ${
+                  isDark
+                    ? 'border-white/20 text-caramel-300 hover:bg-white/5'
+                    : 'border-[#2A1D15]/25 text-[#7C4A1D] hover:bg-[#2A1D15]/5'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Tambah Diskon (Opsional)</span>
+                </span>
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <span className={subtleTextCls}>
+                    Diskon Pesanan (Batas kasir {maxDiscountPctLabel}%)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDiscountText('0');
+                      setDiscountReason('');
+                      setDiscountError(null);
+                      setShowDiscountForm(false);
+                    }}
+                    className={`min-h-[32px] px-2 rounded-lg text-[11px] font-bold cursor-pointer ${dangerTextCls}`}
+                  >
+                    Hapus Diskon
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="flex items-center gap-1">
+                    <div className="relative flex-1">
+                      <Tag className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${subtleTextCls}`} />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={
+                          discountMode === 'rp' && rawDiscountInput > 0
+                            ? rawDiscountInput.toLocaleString('id-ID')
+                            : discountText === '0'
+                              ? ''
+                              : discountText
+                        }
+                        onChange={(e) => setDiscountText(e.target.value.replace(/\D/g, '') || '0')}
+                        placeholder={discountMode === 'pct' ? 'Persen (%)' : 'Nominal (Rp)'}
+                        aria-label="Nominal diskon"
+                        className={`w-full min-h-[44px] pl-7 pr-2 rounded-xl border text-xs font-semibold tabular-nums outline-none ${inputCls}`}
+                      />
+                    </div>
+                    <div className={`inline-flex rounded-xl border overflow-hidden shrink-0 ${dividerCls}`}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscountMode('rp');
+                          setDiscountText('0');
+                        }}
+                        className={`px-3 min-h-[44px] text-[11px] font-bold cursor-pointer ${
+                          discountMode === 'rp' ? 'bg-[#D9A66C] text-[#1A100A]' : subtleTextCls
+                        }`}
+                      >
+                        Rp
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiscountMode('pct');
+                          setDiscountText('0');
+                        }}
+                        className={`px-3 min-h-[44px] text-[11px] font-bold cursor-pointer ${
+                          discountMode === 'pct' ? 'bg-[#D9A66C] text-[#1A100A]' : subtleTextCls
+                        }`}
+                      >
+                        %
+                      </button>
+                    </div>
+                  </div>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={discountText}
-                    onChange={(e) => setDiscountText(e.target.value.replace(/\D/g, ''))}
-                    placeholder={discountMode === 'pct' ? 'Diskon (%)' : 'Diskon (Rp)'}
-                    className={`w-full min-h-[40px] pl-7 pr-2 rounded-xl border text-xs font-semibold tabular-nums outline-none ${inputCls}`}
+                    value={discountReason}
+                    onChange={(e) => setDiscountReason(e.target.value)}
+                    placeholder="Alasan diskon (wajib jika > 0)"
+                    aria-label="Alasan diskon"
+                    className={`w-full min-h-[44px] px-3 rounded-xl border text-xs font-medium outline-none ${inputCls}`}
                   />
                 </div>
-                <div className="inline-flex rounded-xl border border-border-subtle overflow-hidden shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDiscountMode('rp');
-                      setDiscountText('0');
-                    }}
-                    className={`px-2 min-h-[40px] text-[11px] font-bold cursor-pointer ${
-                      discountMode === 'rp' ? 'bg-[#D9A66C] text-[#1A100A]' : subtleTextCls
-                    }`}
-                  >
-                    Rp
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDiscountMode('pct');
-                      setDiscountText('0');
-                    }}
-                    className={`px-2 min-h-[40px] text-[11px] font-bold cursor-pointer ${
-                      discountMode === 'pct' ? 'bg-[#D9A66C] text-[#1A100A]' : subtleTextCls
-                    }`}
-                  >
-                    %
-                  </button>
-                </div>
               </div>
-              <input
-                type="text"
-                value={discountReason}
-                onChange={(e) => setDiscountReason(e.target.value)}
-                placeholder="Alasan diskon (wajib)"
-                className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-medium outline-none ${inputCls}`}
-              />
-            </div>
+            )}
           </div>
         )}
 
@@ -658,13 +822,13 @@ export function K3PosHome({
             </div>
           )}
           <div className="flex justify-between">
-            <span className={subtleTextCls}>Service Charge (5%)</span>
+            <span className={subtleTextCls}>Biaya Layanan ({servicePctLabel}%)</span>
             <span>{formatRp(totals.service)}</span>
           </div>
           {totals.taxBreakdown.map((tb) => (
             <div key={tb.category} className="flex justify-between">
               <span className={subtleTextCls}>
-                {TAX_LABELS[tb.category] ?? tb.category} ({tb.taxRateBps / 100}%)
+                {TAX_LABELS[tb.category] ?? tb.category} ({Number((tb.taxRateBps / 100).toFixed(2))}%)
               </span>
               <span>{formatRp(tb.tax)}</span>
             </div>
@@ -676,7 +840,14 @@ export function K3PosHome({
         </div>
 
         {discountError && (
-          <div className="mt-2 rounded-xl bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs font-semibold text-rose-400">
+          <div
+            role="alert"
+            className={`mt-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+              isDark
+                ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                : 'bg-rose-100 border-rose-300 text-rose-800'
+            }`}
+          >
             {discountError}
           </div>
         )}
@@ -705,8 +876,8 @@ export function K3PosHome({
 
         <ManagerPinModal
           open={pendingProceedToPay !== null}
-          title="Persetujuan Diskon > 10%"
-          description={`Diskon ${formatRp(totals.discount)} melampaui batas 10% kasir. Masukkan PIN Manajer atau Pemilik.`}
+          title={`Persetujuan Diskon > ${maxDiscountPctLabel}%`}
+          description={`Diskon ${formatRp(totals.discount)} melampaui batas ${maxDiscountPctLabel}% kasir. Masukkan PIN Manajer atau Pemilik.`}
           requiredPermission="pos:discount_over_limit"
           users={users}
           theme={theme}

@@ -42,6 +42,18 @@ export function ManagerPinModal({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onCancel]);
+
   if (!open) return null;
 
   const isDark = theme === 'night';
@@ -63,8 +75,13 @@ export function ManagerPinModal({
       await recordPinAttempt(selected.id, true);
       onApprove(result.user);
     } else {
-      const res = await recordPinAttempt(selected.id, false);
       setPin('');
+      const isWrongPinAttempt = result.serverRejected || result.message === 'PIN tidak sesuai.';
+      if (!isWrongPinAttempt) {
+        setError(result.message);
+        return;
+      }
+      const res = await recordPinAttempt(selected.id, false);
       if (res.locked) {
         setError(`5x salah PIN. Akun ${selected.name} dikunci selama 5 menit.`);
       } else {
@@ -78,7 +95,12 @@ export function ManagerPinModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+    >
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className={`w-full max-w-md rounded-3xl p-6 space-y-4 border shadow-2xl ${
@@ -89,26 +111,39 @@ export function ManagerPinModal({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="w-10 h-10 rounded-2xl bg-[#D9A66C]/20 text-[#D9A66C] grid place-items-center shrink-0">
+            <span
+              className={`w-10 h-10 rounded-2xl grid place-items-center shrink-0 ${
+                isDark ? 'bg-[#D9A66C]/20 text-[#D9A66C]' : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
+              }`}
+            >
               <ShieldAlert className="w-5 h-5" />
             </span>
             <div>
               <h2 className="font-display text-2xl font-semibold leading-tight">{title}</h2>
-              <p className="text-xs opacity-75 mt-0.5">{description}</p>
+              <p className="text-xs opacity-80 mt-0.5">{description}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onCancel}
             aria-label="Tutup"
-            className="w-8 h-8 rounded-full grid place-items-center hover:bg-white/10 cursor-pointer"
+            className={`w-11 h-11 rounded-full grid place-items-center cursor-pointer ${
+              isDark ? 'hover:bg-white/10' : 'hover:bg-black/10'
+            }`}
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {error && (
-          <div className="rounded-2xl bg-rose-500/15 border border-rose-500/30 px-3.5 py-2.5 text-xs font-semibold text-rose-400">
+          <div
+            role="alert"
+            className={`rounded-2xl border px-3.5 py-2.5 text-xs font-semibold ${
+              isDark
+                ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                : 'bg-rose-100 border-rose-300 text-rose-800'
+            }`}
+          >
             {error}
           </div>
         )}

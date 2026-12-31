@@ -305,9 +305,9 @@ export function usePosShiftDeviceActions(params: PosShiftDeviceActionsParams) {
     return { ok: true };
   };
 
-  const handleRetryMutation = async (mutationId: string) => {
+  const handleRetryMutation = async (mutationId: string, approver?: LocalUser) => {
     if (!activeUser) return;
-    await retryRejectedMutation(mutationId, activeUser);
+    await retryRejectedMutation(mutationId, activeUser, approver);
     await runSync();
   };
 

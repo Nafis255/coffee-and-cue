@@ -218,8 +218,16 @@ export function K8CloseShift({
       </div>
 
       {isDifferentCloser && (
-        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-[#D9A66C]/40 bg-[#D9A66C]/12 p-4 text-xs leading-relaxed">
-          <AlertTriangle className="h-5 w-5 shrink-0 text-[#D9A66C] mt-0.5" />
+        <div
+          className={`mb-5 flex items-start gap-3 rounded-2xl border p-4 text-xs leading-relaxed ${
+            isNight
+              ? 'border-[#D9A66C]/40 bg-[#D9A66C]/12'
+              : 'border-[#7C4A1D]/30 bg-amber-50 text-[#2A1D15]'
+          }`}
+        >
+          <AlertTriangle
+            className={`h-5 w-5 shrink-0 mt-0.5 ${isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'}`}
+          />
           <div>
             Shift laci kas ini dibuka oleh <strong>{ownerName}</strong> dan belum ditutup saat ganti kasir.
             Anda saat ini masuk sebagai <strong>{activeUser.name}</strong>.
@@ -231,8 +239,16 @@ export function K8CloseShift({
       )}
 
       {openCount > 0 && (
-        <div className="mb-5 flex items-center gap-3 rounded-2xl border border-[#D9A66C]/40 bg-[#D9A66C]/12 p-4 text-xs">
-          <AlertTriangle className="h-5 w-5 shrink-0 text-[#D9A66C]" />
+        <div
+          className={`mb-5 flex items-center gap-3 rounded-2xl border p-4 text-xs ${
+            isNight
+              ? 'border-[#D9A66C]/40 bg-[#D9A66C]/12'
+              : 'border-[#7C4A1D]/30 bg-amber-50 text-[#2A1D15]'
+          }`}
+        >
+          <AlertTriangle
+            className={`h-5 w-5 shrink-0 ${isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'}`}
+          />
           <span>
             Masih ada <strong>{openCount} pesanan terbuka</strong>
             {runningTableCount > 0 ? ` (${runningTableCount} meja biliar berjalan)` : ''}. Anda tetap
@@ -248,7 +264,11 @@ export function K8CloseShift({
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-2xl font-semibold">Rekap Sistem</h2>
             {isBlindLocked && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C]/15 px-2.5 py-1 text-[11px] font-semibold text-[#D9A66C]">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  isNight ? 'bg-[#D9A66C]/15 text-[#D9A66C]' : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
+                }`}
+              >
                 <EyeOff className="h-3 w-3" />
                 Hitung Mandiri
               </span>
@@ -256,30 +276,40 @@ export function K8CloseShift({
           </div>
 
           {isBlindLocked && (
-            <div className="rounded-2xl border border-[#D9A66C]/30 bg-[#D9A66C]/10 px-3.5 py-2.5 text-xs leading-relaxed">
+            <div
+              className={`rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed ${
+                isNight
+                  ? 'border-[#D9A66C]/30 bg-[#D9A66C]/10'
+                  : 'border-[#7C4A1D]/25 bg-amber-50/80 text-[#3B2A1E]'
+              }`}
+            >
               Total tunai sistem disembunyikan sementara agar kasir menghitung uang fisik di laci secara objektif terlebih dahulu.
             </div>
           )}
 
-          <div className="space-y-2 text-xs pt-2 border-t border-white/10">
+          <div
+            className={`space-y-2 text-xs pt-2 border-t ${
+              isNight ? 'border-white/10' : 'border-[#2A1D15]/12'
+            }`}
+          >
             <div className="flex justify-between">
-              <span className="opacity-70">Transaksi Lunas / Dibatalkan</span>
+              <span className="opacity-75">Transaksi Lunas / Dibatalkan</span>
               <span className="tabular-nums font-semibold">
                 {summary.paidCount} lunas · {summary.voidCount} batal
               </span>
             </div>
             <div className="flex justify-between">
-              <span className="opacity-70">Modal Kas Awal</span>
+              <span className="opacity-75">Modal Kas Awal</span>
               <span className="tabular-nums font-semibold">{formatRp(shift.openingCash)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="opacity-70">Penjualan Tunai</span>
+              <span className="opacity-75">Penjualan Tunai</span>
               <span className="tabular-nums font-semibold">
                 {isBlindLocked ? '••••••••' : formatRp(summary.cashSales)}
               </span>
             </div>
             {summary.cashVoidRefunds > 0 && (
-              <div className="flex justify-between text-rose-400">
+              <div className={`flex justify-between ${isNight ? 'text-rose-400' : 'text-rose-700'}`}>
                 <span>Pengembalian Tunai (Batal Lunas)</span>
                 <span className="tabular-nums font-semibold">
                   {isBlindLocked ? '••••••••' : `-${formatRp(summary.cashVoidRefunds)}`}
@@ -287,7 +317,9 @@ export function K8CloseShift({
               </div>
             )}
             {summary.cashInTotal > 0 && (
-              <div className="flex justify-between text-emerald-400">
+              <div
+                className={`flex justify-between ${isNight ? 'text-emerald-400' : 'text-emerald-800'}`}
+              >
                 <span>Kas Masuk Tengah Shift</span>
                 <span className="tabular-nums font-semibold">
                   {isBlindLocked ? '••••••••' : `+${formatRp(summary.cashInTotal)}`}
@@ -295,7 +327,7 @@ export function K8CloseShift({
               </div>
             )}
             {summary.cashOutTotal > 0 && (
-              <div className="flex justify-between text-rose-400">
+              <div className={`flex justify-between ${isNight ? 'text-rose-400' : 'text-rose-700'}`}>
                 <span>Kas Keluar Tengah Shift</span>
                 <span className="tabular-nums font-semibold">
                   {isBlindLocked ? '••••••••' : `-${formatRp(summary.cashOutTotal)}`}
@@ -303,28 +335,38 @@ export function K8CloseShift({
               </div>
             )}
             <div className="flex justify-between">
-              <span className="opacity-70">QRIS</span>
+              <span className="opacity-75">QRIS</span>
               <span className="tabular-nums">{formatRp(summary.qrisSales)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="opacity-70">Transfer</span>
+              <span className="opacity-75">Transfer</span>
               <span className="tabular-nums">{formatRp(summary.transferSales)}</span>
             </div>
             <div className="flex justify-between">
-              <span className="opacity-70">Kartu Debit</span>
+              <span className="opacity-75">Kartu Debit</span>
               <span className="tabular-nums">{formatRp(summary.debitSales)}</span>
             </div>
           </div>
 
-          <div className="border-t border-white/10 pt-3 flex justify-between items-center text-base font-bold">
+          <div
+            className={`border-t pt-3 flex justify-between items-center text-base font-bold ${
+              isNight ? 'border-white/10' : 'border-[#2A1D15]/12'
+            }`}
+          >
             <span>Kas Seharusnya di Laci</span>
             {isBlindLocked ? (
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D9A66C]">
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                  isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'
+                }`}
+              >
                 <Lock className="h-3.5 w-3.5" />
                 Tampil setelah hitung fisik
               </span>
             ) : (
-              <span className="tabular-nums text-[#D9A66C]">{formatRp(summary.expectedCash)}</span>
+              <span className={`tabular-nums ${isNight ? 'text-[#D9A66C]' : 'text-[#7C4A1D]'}`}>
+                {formatRp(summary.expectedCash)}
+              </span>
             )}
           </div>
         </div>
@@ -372,14 +414,23 @@ export function K8CloseShift({
                 />
               </div>
               {countError && (
-                <p className="mt-1.5 text-xs font-semibold text-rose-400" role="alert">
+                <p
+                  className={`mt-1.5 text-xs font-semibold ${
+                    isNight ? 'text-rose-300' : 'text-rose-700'
+                  }`}
+                  role="alert"
+                >
                   {countError}
                 </p>
               )}
             </div>
 
-            <div className="mt-3 flex items-center justify-between rounded-2xl bg-black/20 px-4 py-2.5 text-xs">
-              <span className="opacity-75">Selisih Kas</span>
+            <div
+              className={`mt-3 flex items-center justify-between rounded-2xl px-4 py-2.5 text-xs ${
+                isNight ? 'bg-black/20' : 'bg-[#2A1D15]/8'
+              }`}
+            >
+              <span className="opacity-80">Selisih Kas</span>
               {isBlindLocked ? (
                 <span className="font-medium opacity-75">Menunggu pemeriksaan</span>
               ) : !hasEnteredCash ? (
@@ -387,7 +438,17 @@ export function K8CloseShift({
               ) : (
                 <span
                   className={`font-bold tabular-nums ${
-                    variance === 0 ? 'text-emerald-400' : variance > 0 ? 'text-sky-400' : 'text-red-400'
+                    variance === 0
+                      ? isNight
+                        ? 'text-emerald-400'
+                        : 'text-emerald-800'
+                      : variance > 0
+                        ? isNight
+                          ? 'text-sky-400'
+                          : 'text-sky-800'
+                        : isNight
+                          ? 'text-red-400'
+                          : 'text-rose-700'
                   }`}
                 >
                   {variance === 0 ? 'Cocok (Rp 0)' : `${variance > 0 ? '+' : ''}${formatRp(variance)}`}

@@ -42,39 +42,29 @@ function PosToastCard({
   onDismiss: (id: string) => void;
 }) {
   const durationMs = toast.durationMs ?? DEFAULT_DURATION_MS[toast.tone];
-  const [progressPct, setProgressPct] = useState(100);
-  const pausedRef = useRef(false);
+  const [paused, setPaused] = useState(false);
   const remainingRef = useRef(durationMs);
+  const startedAtRef = useRef<number>(Date.now());
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
 
   useEffect(() => {
     remainingRef.current = durationMs;
-    setProgressPct(100);
-    let lastTs = performance.now();
-    let rafId = 0;
-    let dismissed = false;
-
-    const tick = (now: number) => {
-      const dt = Math.min(100, Math.max(0, now - lastTs));
-      lastTs = now;
-      if (!pausedRef.current) {
-        remainingRef.current = Math.max(0, remainingRef.current - dt);
-        setProgressPct((remainingRef.current / durationMs) * 100);
-        if (remainingRef.current <= 0 && !dismissed) {
-          dismissed = true;
-          onDismissRef.current(toast.id);
-          return;
-        }
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
+    startedAtRef.current = Date.now();
   }, [toast.id, durationMs]);
+
+  useEffect(() => {
+    if (paused) {
+      const elapsed = Date.now() - startedAtRef.current;
+      remainingRef.current = Math.max(0, remainingRef.current - elapsed);
+      return;
+    }
+    startedAtRef.current = Date.now();
+    const timer = window.setTimeout(() => {
+      onDismissRef.current(toast.id);
+    }, Math.max(50, remainingRef.current));
+    return () => window.clearTimeout(timer);
+  }, [toast.id, paused, durationMs]);
 
   const palette = (() => {
     if (toast.tone === 'success') {
@@ -155,15 +145,15 @@ function PosToastCard({
   return (
     <motion.div
       layout
-      initial={{ opacity: 0, y: 16, scale: 0.96 }}
+      initial={{ opacity: 0, y: -12, scale: 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 10, scale: 0.96 }}
+      exit={{ opacity: 0, y: -8, scale: 0.96 }}
       transition={{ type: 'spring', stiffness: 460, damping: 32 }}
       onPointerEnter={(e) => {
-        if (e.pointerType === 'mouse') pausedRef.current = true;
+        if (e.pointerType === 'mouse') setPaused(true);
       }}
       onPointerLeave={() => {
-        pausedRef.current = false;
+        setPaused(false);
       }}
       role={toast.tone === 'error' ? 'alert' : 'status'}
       aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
@@ -180,7 +170,7 @@ function PosToastCard({
                 toast.action?.onClick();
                 onDismiss(toast.id);
               }}
-              className={`mt-2 inline-flex rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer hover:brightness-105 ${palette.btn}`}
+              className={`mt-2 inline-flex min-h-[36px] items-center rounded-full px-3.5 py-1 text-[11px] font-bold cursor-pointer hover:brightness-105 ${palette.btn}`}
             >
               {toast.action.label}
             </button>
@@ -190,17 +180,20 @@ function PosToastCard({
           type="button"
           onClick={() => onDismiss(toast.id)}
           aria-label="Tutup notifikasi"
-          className="rounded-full p-1 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+          className="rounded-full p-2 -mr-1 -mt-1 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      {/* Hairline 2px smooth moving countdown indicator */}
+      {/* Hairline 2px pure-CSS smooth countdown bar (0 React re-renders per frame) */}
       <div className={`absolute bottom-0 left-0 right-0 h-[2px] ${palette.track}`}>
         <div
-          className={`h-full ${palette.bar}`}
-          style={{ width: `${Math.max(0, Math.min(100, progressPct))}%` }}
+          className={`h-full w-full origin-left ${palette.bar}`}
+          style={{
+            animation: `pos-toast-shrink ${durationMs}ms linear forwards`,
+            animationPlayState: paused ? 'paused' : 'running',
+          }}
         />
       </div>
     </motion.div>
@@ -212,7 +205,7 @@ export function PosToastContainer({ toasts, theme, onDismiss }: PosToastContaine
   return (
     <div
       aria-label="Notifikasi kasir"
-      className="pointer-events-none fixed bottom-5 right-4 sm:right-6 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5"
+      className="pointer-events-none fixed top-20 right-4 sm:right-6 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5"
     >
       <AnimatePresence mode="popLayout">
         {toasts.map((toast) => (

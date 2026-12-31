@@ -19,6 +19,7 @@ import {
   buildCsv,
   escapeLikePattern,
   fetchInChunks,
+  loadOperationalDayOptions,
   operationalDayStart,
   parseDateRange,
   parseKeysetCursor,
@@ -50,7 +51,8 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
       conditions.push(eq(orders.type, type as 'dine_in' | 'takeaway' | 'table_play'));
     }
     if (fromParam || toParam) {
-      const range = parseDateRange(fromParam, toParam, getNow(), 30);
+      const opDay = await loadOperationalDayOptions(db);
+      const range = parseDateRange(fromParam, toParam, getNow(), 30, opDay);
       conditions.push(gte(orders.createdAt, range.startDate));
       conditions.push(lt(orders.createdAt, range.endDate));
     }
@@ -68,25 +70,34 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
       }
     }
     if (search) {
-      const likeNeedle = `%${escapeLikePattern(search)}%`;
-      conditions.push(
-        sql`(
-          LOWER(${orders.id}::text) LIKE ${likeNeedle} ESCAPE '\\'
-          OR LOWER(COALESCE(${orders.dineInTable}, '')) LIKE ${likeNeedle} ESCAPE '\\'
-          OR EXISTS (
-            SELECT 1 FROM ${orderItems} oi
-            WHERE oi.order_id = ${orders.id}
-              AND oi.status = 'active'
-              AND LOWER(oi.name_snapshot) LIKE ${likeNeedle} ESCAPE '\\'
-          )
-          OR EXISTS (
-            SELECT 1 FROM ${shifts} sh
-            INNER JOIN ${users} u ON u.id = sh.user_id
-            WHERE sh.id = ${orders.shiftId}
-              AND LOWER(u.name) LIKE ${likeNeedle} ESCAPE '\\'
-          )
-        )`
-      );
+      const cleanedSearch = search.replace(/^#+/, '').trim();
+      if (cleanedSearch) {
+        const likeNeedle = `%${escapeLikePattern(cleanedSearch)}%`;
+        conditions.push(
+          sql`(
+            LOWER(${orders.id}::text) LIKE ${likeNeedle} ESCAPE '\\'
+            OR LOWER(COALESCE(${orders.dineInTable}, '')) LIKE ${likeNeedle} ESCAPE '\\'
+            OR EXISTS (
+              SELECT 1 FROM ${orderItems} oi
+              WHERE oi.order_id = ${orders.id}
+                AND oi.status = 'active'
+                AND LOWER(oi.name_snapshot) LIKE ${likeNeedle} ESCAPE '\\'
+            )
+            OR EXISTS (
+              SELECT 1 FROM ${tableSessions} ts
+              INNER JOIN ${playTables} pt ON pt.id = ts.table_id
+              WHERE ts.order_id = ${orders.id}
+                AND LOWER(pt.code) LIKE ${likeNeedle} ESCAPE '\\'
+            )
+            OR EXISTS (
+              SELECT 1 FROM ${shifts} sh
+              INNER JOIN ${users} u ON u.id = sh.user_id
+              WHERE sh.id = ${orders.shiftId}
+                AND LOWER(u.name) LIKE ${likeNeedle} ESCAPE '\\'
+            )
+          )`
+        );
+      }
     }
 
     const [fetchedOrders, allUsers, allDevices] = await Promise.all([
@@ -390,7 +401,8 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
     if (userId) conditions.push(eq(activityLogs.userId, userId));
     if (entity) conditions.push(eq(activityLogs.entity, entity));
     if (fromParam || toParam) {
-      const range = parseDateRange(fromParam, toParam, getNow(), 30);
+      const opDay = await loadOperationalDayOptions(db);
+      const range = parseDateRange(fromParam, toParam, getNow(), 30, opDay);
       conditions.push(gte(activityLogs.createdAt, range.startDate));
       conditions.push(lt(activityLogs.createdAt, range.endDate));
     }

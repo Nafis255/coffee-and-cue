@@ -1,15 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Clock,
   CreditCard,
   Play,
   Plus,
-  Radio,
   RefreshCw,
   Square,
-  WifiOff,
 } from 'lucide-react';
 import { calculateSessionCharge, can } from '@coffee-and-cue/shared';
 import { BilliardTableTopDown } from '../components/BilliardTableTopDown.js';
@@ -23,7 +22,6 @@ import type {
   LocalUser,
 } from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
-import { usePosRealtimeConnected } from '../lib/useRealtimeEvents.js';
 
 interface K4TableMapProps {
   tables: LocalPlayTable[];
@@ -84,7 +82,7 @@ export function K4TableMap({
   activeUser,
   users,
   outletSettings,
-  isOffline,
+  isOffline: _isOffline,
   theme,
   onRunningCountChange,
   onStartTable,
@@ -100,10 +98,14 @@ export function K4TableMap({
   const activeTables = useMemo(() => tables.filter((t) => t.active), [tables]);
   const [selectedId, setSelectedId] = useState<string>(activeTables[0]?.id ?? '');
   const [startMode, setStartMode] = useState<'countdown' | 'open'>('countdown');
-  const [plannedMinutesInput, setPlannedMinutesInput] = useState<number>(60);
+  const [plannedMinutesText, setPlannedMinutesText] = useState<string>('60');
+  const plannedMinutesInput = Math.min(
+    1440,
+    Math.max(15, Number.parseInt(plannedMinutesText || '60', 10) || 60)
+  );
   const [moveTargetId, setMoveTargetId] = useState<string>('');
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const sseConnected = usePosRealtimeConnected(!isOffline);
+  const detailPanelRef = useRef<HTMLElement | null>(null);
   const [busyAction, setBusyAction] = useState(false);
   const [confirmEndId, setConfirmEndId] = useState<string | null>(null);
   const [pendingTierMove, setPendingTierMove] = useState<{
@@ -117,10 +119,20 @@ export function K4TableMap({
     }
   }, [activeTables, selectedId]);
 
+  const hasAnyRunningSession = useMemo(
+    () =>
+      orders.some(
+        (ord) => ord.status !== 'void' && (ord.sessions ?? []).some((s) => s.endedAt === null)
+      ),
+    [orders]
+  );
+
   useEffect(() => {
+    if (!hasAnyRunningSession) return;
+    setNowMs(Date.now());
     const tick = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(tick);
-  }, []);
+  }, [hasAnyRunningSession]);
 
   // Map running sessions directly from local offline-first orders (ADR-03 / POS-11)
   const tableViews = useMemo(() => {
@@ -382,8 +394,18 @@ export function K4TableMap({
   const subCls = isDark
     ? 'glass-dark-subtle border border-border-subtle text-ink-primary'
     : 'pos-day-sub text-ink-parchment';
-  const subtleText = isDark ? 'text-ink-muted' : 'text-ink-parchment-muted';
-  const accentText = isDark ? 'text-caramel-400' : 'text-caramel-700';
+  const subtleText = isDark ? 'text-ink-muted' : 'text-[#5C4536]';
+  const accentText = isDark ? 'text-caramel-400' : 'text-[#7C4A1D]';
+  const dividerCls = isDark ? 'border-border-subtle' : 'border-[#2A1D15]/15';
+  const expiredTables = tableViews.filter((t) => t.status === 'occupied' && t.countdown?.isExpired);
+  const handleSelectTable = (tableId: string) => {
+    setSelectedId(tableId);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      window.setTimeout(() => {
+        detailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
 
   return (
     <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4 sm:py-5 space-y-4">
@@ -399,45 +421,41 @@ export function K4TableMap({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold border ${
-              isOffline
-                ? isDark
-                  ? 'bg-amber-500/15 border-amber-400/40 text-amber-300'
-                  : 'bg-amber-100 border-amber-600/40 text-amber-950'
-                : sseConnected
-                  ? isDark
-                    ? 'bg-felt-600/25 border-felt-400/40 text-felt-400'
-                    : 'bg-emerald-100 border-emerald-700/35 text-emerald-900'
-                  : isDark
-                    ? 'bg-white/10 border-white/15 text-ink-muted'
-                    : 'bg-[#1A100A]/8 border-[#1A100A]/15 text-[#4A3528]'
-            }`}
-          >
-            {isOffline ? (
-              <>
-                <WifiOff className="w-3.5 h-3.5" />
-                <span>Offline Lokal</span>
-              </>
-            ) : (
-              <>
-                <Radio className={`w-3.5 h-3.5 ${sseConnected ? 'animate-pulse' : ''}`} />
-                <span>{sseConnected ? 'Realtime Aktif' : 'Siap Sinkron'}</span>
-              </>
-            )}
-          </span>
+        <button
+          type="button"
+          onClick={() => void onRefreshSync()}
+          className={`min-h-[44px] px-4 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${subCls}`}
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Sinkronkan</span>
+        </button>
+      </div>
 
+      {expiredTables.length > 0 && (
+        <div
+          role="alert"
+          className={`rounded-2xl border px-4 py-3 text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
+            isDark
+              ? 'bg-rose-500/15 border-rose-400/45 text-rose-200'
+              : 'bg-rose-100 border-rose-500/40 text-rose-900'
+          }`}
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              Waktu paket habis untuk meja:{' '}
+              {expiredTables.map((t) => t.code).join(', ')}. Segera akhiri atau perpanjang sesi.
+            </span>
+          </span>
           <button
             type="button"
-            onClick={() => void onRefreshSync()}
-            className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${subCls}`}
+            onClick={() => handleSelectTable(expiredTables[0]!.id)}
+            className="min-h-[36px] rounded-full bg-rose-600 text-white px-3.5 text-[11px] font-bold cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Sinkronkan</span>
+            Buka {expiredTables[0]!.code}
           </button>
         </div>
-      </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: 9-Feet Overhead Billiard Table Grid */}
@@ -450,7 +468,7 @@ export function K4TableMap({
                 key={t.id}
                 type="button"
                 whileTap={{ scale: 0.985 }}
-                onClick={() => setSelectedId(t.id)}
+                onClick={() => handleSelectTable(t.id)}
                 className={`min-w-0 overflow-hidden rounded-3xl p-4 text-left transition cursor-pointer ${cardCls} ${
                   isSelected ? 'ring-2 ring-caramel-400' : ''
                 }`}
@@ -461,10 +479,12 @@ export function K4TableMap({
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                         t.type === 'vip'
-                          ? 'bg-[#D9A66C]/25 text-[#D9A66C]'
+                          ? isDark
+                            ? 'bg-[#D9A66C]/25 text-[#D9A66C]'
+                            : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
                           : isDark
                             ? 'bg-white/10 text-ink-muted'
-                            : 'bg-[#1A100A]/10 text-[#594336]'
+                            : 'bg-[#1A100A]/10 text-[#4A372B]'
                       }`}
                     >
                       {t.type === 'vip' ? 'VIP Lounge' : 'Reguler'}
@@ -527,10 +547,16 @@ export function K4TableMap({
                       <span
                         className={`inline-flex items-center gap-1.5 font-semibold ${
                           t.countdown?.isExpired
-                            ? 'text-rose-400'
+                            ? isDark
+                              ? 'text-rose-400'
+                              : 'text-rose-700'
                             : t.countdown?.isWarning
-                              ? 'text-amber-300'
-                              : 'text-felt-400'
+                              ? isDark
+                                ? 'text-amber-300'
+                                : 'text-amber-800'
+                              : isDark
+                                ? 'text-felt-400'
+                                : 'text-emerald-800'
                         }`}
                       >
                         <Clock className="w-3.5 h-3.5" />
@@ -557,16 +583,19 @@ export function K4TableMap({
         </section>
 
         {/* Right: K5 Detail Meja Side Panel */}
-        <aside className={`lg:col-span-4 min-w-0 rounded-3xl p-5 space-y-4 lg:sticky lg:top-20 ${cardCls}`}>
+        <aside
+          ref={detailPanelRef}
+          className={`lg:col-span-4 min-w-0 rounded-3xl p-5 space-y-4 lg:sticky lg:top-20 scroll-mt-20 ${cardCls}`}
+        >
           {!selected ? (
             <div className={`py-10 text-center text-xs ${subtleText}`}>
               Pilih salah satu meja biliar di sebelah kiri.
             </div>
           ) : (
             <>
-              <div className="flex items-start justify-between gap-2 pb-3 border-b border-border-subtle">
+              <div className={`flex items-start justify-between gap-2 pb-3 border-b ${dividerCls}`}>
                 <div>
-                  <div className="text-[11px] uppercase tracking-wider font-semibold text-caramel-400">
+                  <div className={`text-[11px] uppercase tracking-wider font-semibold ${accentText}`}>
                     Detail Meja
                   </div>
                   <h2 className="font-display text-3xl font-semibold mt-0.5">
@@ -579,8 +608,12 @@ export function K4TableMap({
                 <span
                   className={`rounded-full px-3 py-1 text-xs font-bold ${
                     selected.status === 'occupied'
-                      ? 'bg-felt-600/30 text-felt-400'
-                      : 'bg-caramel-400/20 text-caramel-400'
+                      ? isDark
+                        ? 'bg-felt-600/30 text-felt-400'
+                        : 'bg-emerald-100 text-emerald-900'
+                      : isDark
+                        ? 'bg-caramel-400/20 text-caramel-300'
+                        : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
                   }`}
                 >
                   {selected.status === 'occupied' ? 'Aktif' : 'Tersedia'}
@@ -603,7 +636,7 @@ export function K4TableMap({
                           key={m.id}
                           type="button"
                           onClick={() => setStartMode(m.id)}
-                          className={`relative min-h-[38px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                          className={`relative min-h-[44px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
                             active ? 'text-[#1A100A]' : subtleText
                           }`}
                         >
@@ -631,7 +664,7 @@ export function K4TableMap({
                         className="space-y-3"
                       >
                         <div className={`rounded-2xl p-4 space-y-3 ${subCls}`}>
-                          <div className="text-[11px] font-semibold uppercase tracking-wider text-caramel-400">
+                          <div className={`text-[11px] font-semibold uppercase tracking-wider ${accentText}`}>
                             Pilih Durasi Paket
                           </div>
                           <div className="grid grid-cols-4 gap-1.5">
@@ -640,8 +673,8 @@ export function K4TableMap({
                                 key={mins}
                                 type="button"
                                 whileTap={{ scale: 0.95 }}
-                                onClick={() => setPlannedMinutesInput(mins)}
-                                className={`min-h-[38px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                                onClick={() => setPlannedMinutesText(String(mins))}
+                                className={`min-h-[44px] rounded-full text-xs font-bold transition-colors cursor-pointer ${
                                   plannedMinutesInput === mins
                                     ? 'bg-[#D9A66C] text-[#1A100A] shadow'
                                     : isDark
@@ -656,12 +689,15 @@ export function K4TableMap({
                           <div className="flex items-center justify-between gap-2 text-xs pt-1">
                             <span className={subtleText}>Durasi khusus (menit)</span>
                             <input
-                              type="number"
-                              min={15}
-                              step={15}
-                              value={plannedMinutesInput}
+                              type="text"
+                              inputMode="numeric"
+                              aria-label="Durasi paket dalam menit"
+                              value={plannedMinutesText}
                               onChange={(e) =>
-                                setPlannedMinutesInput(Math.max(15, Number(e.target.value) || 60))
+                                setPlannedMinutesText(e.target.value.replace(/\D/g, '').slice(0, 4))
+                              }
+                              onBlur={() =>
+                                setPlannedMinutesText(String(plannedMinutesInput))
                               }
                               className={`w-24 rounded-full px-3 py-1.5 text-right font-semibold tabular-nums outline-none border ${
                                 isDark
@@ -766,10 +802,16 @@ export function K4TableMap({
                         <span
                           className={`text-xl font-bold tabular-nums ${
                             selected.countdown?.isExpired
-                              ? 'text-rose-400'
+                              ? isDark
+                                ? 'text-rose-400'
+                                : 'text-rose-700'
                               : selected.countdown?.isWarning
-                                ? 'text-amber-300'
-                                : 'text-felt-400'
+                                ? isDark
+                                  ? 'text-amber-300'
+                                  : 'text-amber-800'
+                                : isDark
+                                  ? 'text-felt-400'
+                                  : 'text-emerald-800'
                           }`}
                         >
                           {selected.countdown
@@ -779,7 +821,7 @@ export function K4TableMap({
                             : formatDuration(selected.runningSession.startedAt, nowMs)}
                         </span>
                       </div>
-                      <div className="flex justify-between items-center pt-2 border-t border-border-subtle">
+                      <div className={`flex justify-between items-center pt-2 border-t ${dividerCls}`}>
                         <span className={`text-xs ${subtleText}`}>
                           {selected.countdown ? 'Biaya Paket (Terkunci)' : 'Estimasi Sewa Meja'}
                         </span>
@@ -788,7 +830,7 @@ export function K4TableMap({
                         </span>
                       </div>
                       {selected.liveBreakdown.length > 0 && (
-                        <div className="space-y-1 pt-1.5 border-t border-dashed border-border-subtle text-[11px]">
+                        <div className={`space-y-1 pt-1.5 border-t border-dashed ${dividerCls} text-[11px]`}>
                           {selected.liveBreakdown.map((rb, idx) => (
                             <div key={idx} className={`flex justify-between ${subtleText}`}>
                               <span>
@@ -823,7 +865,7 @@ export function K4TableMap({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleExtend(selected, 30)}
-                              className={`min-h-[40px] rounded-full text-xs font-bold cursor-pointer ${subCls}`}
+                              className={`min-h-[44px] rounded-full text-xs font-bold cursor-pointer ${subCls}`}
                             >
                               +30 Menit
                             </button>
@@ -831,7 +873,7 @@ export function K4TableMap({
                               type="button"
                               disabled={busyAction}
                               onClick={() => void handleExtend(selected, 60)}
-                              className={`min-h-[40px] rounded-full text-xs font-bold cursor-pointer ${subCls}`}
+                              className={`min-h-[44px] rounded-full text-xs font-bold cursor-pointer ${subCls}`}
                             >
                               +1 Jam
                             </button>
@@ -839,7 +881,11 @@ export function K4TableMap({
                           <button
                             type="button"
                             onClick={() => onPayOrder(selected.runningOrder!)}
-                            className={`w-full min-h-[40px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border border-[#D9A66C]/45 text-[#D9A66C] hover:bg-[#D9A66C]/15 cursor-pointer ${subCls}`}
+                            className={`w-full min-h-[44px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border cursor-pointer ${subCls} ${
+                              isDark
+                                ? 'border-[#D9A66C]/45 text-[#D9A66C] hover:bg-[#D9A66C]/15'
+                                : 'border-[#7C4A1D]/45 text-[#7C4A1D] hover:bg-[#7C4A1D]/10'
+                            }`}
                           >
                             <CreditCard className="w-3.5 h-3.5" />
                             <span>Bayar di Awal Sekarang</span>
@@ -856,7 +902,11 @@ export function K4TableMap({
                           <button
                             type="button"
                             onClick={() => onAddFnbToOrder(selected.runningOrder!)}
-                            className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C]/20 text-[#D9A66C] px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                            className={`min-h-[44px] inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold cursor-pointer ${
+                              isDark
+                                ? 'bg-[#D9A66C]/20 text-[#D9A66C] hover:bg-[#D9A66C]/30'
+                                : 'bg-[#7C4A1D]/15 text-[#7C4A1D] hover:bg-[#7C4A1D]/25'
+                            }`}
                           >
                             <Plus className="w-3 h-3" />
                             <span>Tambah F&amp;B</span>
@@ -897,13 +947,15 @@ export function K4TableMap({
                           <select
                             value={moveTargetId || availableTargets[0]?.id}
                             onChange={(e) => setMoveTargetId(e.target.value)}
-                            className={`flex-1 min-h-[42px] rounded-full px-3.5 text-xs font-semibold outline-none ${subCls}`}
+                            className={`flex-1 min-h-[44px] rounded-full px-3.5 text-xs font-semibold outline-none ${subCls}`}
                           >
                             {availableTargets.map((at) => (
                               <option
                                 key={at.id}
                                 value={at.id}
-                                className="bg-[#18100C] text-[#F5ECE2]"
+                                className={
+                                  isDark ? 'bg-[#18100C] text-[#F5ECE2]' : 'bg-white text-[#1E130D]'
+                                }
                               >
                                 {at.code} ({at.type === 'vip' ? 'VIP' : 'Reguler'})
                               </option>
@@ -913,9 +965,9 @@ export function K4TableMap({
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleMove(selected)}
-                            className={`min-h-[42px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${subCls}`}
+                            className={`min-h-[44px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${subCls}`}
                           >
-                            <ArrowRightLeft className="w-3.5 h-3.5 text-caramel-400" />
+                            <ArrowRightLeft className={`w-3.5 h-3.5 ${accentText}`} />
                             <span>Pindah</span>
                           </button>
                         </div>

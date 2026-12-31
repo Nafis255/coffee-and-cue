@@ -13,6 +13,7 @@ import { recomputeLocalOrderTotals } from '../lib/order-calc.js';
 import { printCheckerTicket } from '../lib/receipt.js';
 import { enqueueMutation, newUuid } from '../lib/sync.js';
 import type { PosScreen } from '../components/PosTopBar.js';
+import type { PosNotifyInput } from '../components/PosToast.js';
 import type { CartLine } from '../screens/K3PosHome.js';
 
 export interface PosOrderActionsParams {
@@ -22,9 +23,11 @@ export interface PosOrderActionsParams {
   outletSettings: LocalOutletSettings;
   setEditingOrder: (order: LocalOrder | null) => void;
   setPayingOrder: (order: LocalOrder | null) => void;
+  onOpenPayment?: (order: LocalOrder, source: 'K3' | 'K4' | 'K7') => void;
   setScreen: (screen: PosScreen) => void;
   refreshState: () => Promise<void>;
   runSync: () => Promise<void>;
+  notify?: (toast: PosNotifyInput) => void;
 }
 
 export function usePosOrderActions(params: PosOrderActionsParams) {
@@ -35,9 +38,11 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
     outletSettings,
     setEditingOrder,
     setPayingOrder,
+    onOpenPayment,
     setScreen,
     refreshState,
     runSync,
+    notify,
   } = params;
 
   const handleSaveOpenOrder = async (data: {
@@ -116,8 +121,12 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
     const savedOrder: LocalOrder = {
       id: orderId,
       shiftId: editingOrder?.shiftId ?? activeShift.id,
-      type: existingSessions.length > 0 ? 'table_play' : data.orderType,
-      dineInTable: data.dineInTable || null,
+      type: editingOrder
+        ? editingOrder.type
+        : existingSessions.length > 0
+          ? 'table_play'
+          : data.orderType,
+      dineInTable: editingOrder ? editingOrder.dineInTable : data.dineInTable || null,
       status: 'open',
       items: orderItems,
       ...(existingSessions.length > 0 ? { sessions: existingSessions } : {}),
@@ -188,15 +197,26 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
     void runSync();
 
     if (data.proceedToPay) {
-      setPayingOrder(savedOrder);
-      setScreen('K6');
+      if (onOpenPayment) {
+        onOpenPayment(savedOrder, 'K3');
+      } else {
+        setPayingOrder(savedOrder);
+        setScreen('K6');
+      }
     } else {
       const printerCfg = await getPrinterConfig();
       const hasActiveFnb = savedOrder.items.some((it) => it.status === 'active');
       if (printerCfg.autoPrintChecker && hasActiveFnb) {
-        void printCheckerTicket(savedOrder, undefined, { cashier: activeUser }).catch(
-          () => undefined
-        );
+        void printCheckerTicket(savedOrder, undefined, { cashier: activeUser }).catch((err) => {
+          notify?.({
+            tone: 'warning',
+            durationMs: 6000,
+            message:
+              err instanceof Error
+                ? `Pesanan tersimpan, namun tiket dapur gagal dicetak: ${err.message}`
+                : 'Pesanan tersimpan, namun gagal mencetak tiket dapur otomatis. Cetak manual dari menu Terbuka.',
+          });
+        });
       }
       setScreen('K7');
     }

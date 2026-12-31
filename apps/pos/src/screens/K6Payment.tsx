@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -34,7 +34,9 @@ interface K6PaymentProps {
   outletSettings: LocalOutletSettings;
   theme: 'night' | 'day';
   isOffline?: boolean;
+  returnLabel?: string;
   onBack: () => void;
+  onFinishNewOrder?: () => void;
   onCompletePayment: (orderId: string, payments: LocalPayment[]) => Promise<LocalOrder>;
   onNotify?: (toast: PosNotifyInput) => void;
 }
@@ -63,7 +65,9 @@ export function K6Payment({
   outletSettings,
   theme,
   isOffline = false,
+  returnLabel = 'Kembali ke Pesanan',
   onBack,
+  onFinishNewOrder,
   onCompletePayment,
   onNotify,
 }: K6PaymentProps) {
@@ -155,12 +159,24 @@ export function K6Payment({
     }
   };
 
-  const handleNumpad = (key: string) => {
+  const handleSelectMethod = useCallback(
+    (nextMethod: PaymentMethod) => {
+      setSelectedMethod(nextMethod);
+      if (nextMethod !== 'cash' && remainingDue > 0) {
+        setInputDigits(String(remainingDue));
+      } else if (nextMethod === 'cash') {
+        setInputDigits('0');
+      }
+    },
+    [remainingDue]
+  );
+
+  const handleNumpad = useCallback((key: string) => {
     if (key === 'C') setInputDigits('0');
     else if (key === 'BACK') setInputDigits((prev) => (prev.length <= 1 ? '0' : prev.slice(0, -1)));
     else if (key === '000') setInputDigits((prev) => (prev === '' || prev === '0' ? '0' : `${prev}000`));
     else setInputDigits((prev) => (prev === '0' ? key : `${prev}${key}`));
-  };
+  }, []);
 
   const handleAddPartial = () => {
     if (numericInput <= 0 || remainingDue <= 0) return;
@@ -175,12 +191,13 @@ export function K6Payment({
         ...(reference.trim() ? { reference: reference.trim() } : {}),
       },
     ];
+    const nextRemaining = Math.max(0, order.total - next.reduce((s, p) => s + p.amount, 0));
     setSplitPayments(next);
-    setInputDigits('0');
+    setInputDigits(selectedMethod !== 'cash' && nextRemaining > 0 ? String(nextRemaining) : '0');
     setReference('');
   };
 
-  const handleSettle = async () => {
+  const handleSettle = useCallback(async () => {
     let finalPayments = [...splitPayments];
     if (remainingDue > 0 && numericInput >= remainingDue) {
       finalPayments.push({
@@ -205,30 +222,72 @@ export function K6Payment({
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [
+    splitPayments,
+    remainingDue,
+    numericInput,
+    selectedMethod,
+    reference,
+    order.id,
+    order.total,
+    onCompletePayment,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showQrisFullscreen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setShowQrisFullscreen(false);
+        }
+        return;
+      }
+      if (paidOrder) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        handleNumpad(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleNumpad('BACK');
+      } else if (e.key === 'Escape' || e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        handleNumpad('C');
+      } else if (e.key === 'Enter' && !submitting && (remainingDue === 0 || numericInput >= remainingDue)) {
+        e.preventDefault();
+        void handleSettle();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showQrisFullscreen, paidOrder, submitting, remainingDue, numericInput, handleNumpad, handleSettle]);
 
   const cardSurface = isDark ? 'glass-dark text-ink-primary' : 'pos-day-card text-ink-parchment';
   const subSurface = isDark
     ? 'glass-dark-subtle text-ink-primary border border-border-subtle'
     : 'pos-day-sub text-ink-parchment';
-  const subtleText = isDark ? 'text-ink-muted' : 'text-ink-parchment-muted';
-  const accentValue = isDark ? 'text-caramel-300' : 'text-roast-700';
-  const positiveText = isDark ? 'text-felt-400' : 'text-felt-700';
+  const subtleText = isDark ? 'text-ink-muted' : 'text-[#5C4536]';
+  const accentValue = isDark ? 'text-caramel-300' : 'text-[#7C4A1D]';
+  const positiveText = isDark ? 'text-felt-400' : 'text-emerald-800';
   const dividerCls = isDark ? 'border-border-subtle' : 'border-roast-600/15';
-  const dashedDividerCls = isDark ? 'border-caramel-400/35' : 'border-caramel-600/35';
+  const dashedDividerCls = isDark ? 'border-caramel-400/35' : 'border-[#7C4A1D]/30';
+  const servicePctLabel = Number((outletSettings.serviceBps / 100).toFixed(2));
 
   if (paidOrder) {
     const totalChange = paidOrder.payments.reduce(
       (s, p) => s + Math.max(0, (p.tendered ?? p.amount) - p.amount),
       0
     );
+    const primaryWidth: ReceiptPaperWidth = outletSettings.receiptWidthMm === 58 ? '58mm' : '80mm';
+    const receiptUrl = `${resolvePublicWebOrigin()}/r/${encodeURIComponent(paidOrder.receiptToken)}`;
     return (
       <div className="max-w-xl mx-auto p-6">
         <div className={`rounded-3xl p-8 text-center ${cardSurface}`}>
           <CheckCircle2 className={`mx-auto h-14 w-14 ${positiveText}`} />
           <h1 className="mt-4 font-display text-3xl font-semibold">Pembayaran Lunas</h1>
           <p className={`mt-1 text-xs ${subtleText}`}>
-            Transaksi tersimpan permanen di perangkat &amp; masuk antrean sinkronisasi server.
+            Transaksi tersimpan aman di perangkat dan otomatis disinkronkan ke server.
           </p>
 
           <div className={`mt-6 rounded-2xl p-4 text-sm space-y-2 ${subSurface}`}>
@@ -240,72 +299,43 @@ export function K6Payment({
               <span className={subtleText}>Kembalian</span>
               <span className={`font-bold tabular-nums ${positiveText}`}>{formatRp(totalChange)}</span>
             </div>
-            <div className={`flex justify-between items-center text-xs pt-2 border-t ${dividerCls}`}>
-              <span className={subtleText}>Struk Digital (QR)</span>
+            <div className={`pt-3 mt-1 border-t ${dividerCls} flex flex-col items-center gap-2`}>
+              <img
+                src={renderQrDataUri(receiptUrl)}
+                alt="QR Struk Digital"
+                width={116}
+                height={116}
+                className="rounded-xl bg-white p-1.5 border border-black/10"
+              />
               <a
-                href={`${resolvePublicWebOrigin()}/r/${encodeURIComponent(paidOrder.receiptToken)}`}
+                href={receiptUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="font-mono text-caramel-400 underline hover:opacity-80"
+                data-receipt-token={paidOrder.receiptToken}
+                className={`text-xs font-bold underline hover:opacity-80 ${accentValue}`}
               >
-                {paidOrder.receiptToken}
+                Buka Struk Digital
               </a>
             </div>
-            <div className="pt-2 flex justify-center">
-              <img
-                src={renderQrDataUri(
-                  `${resolvePublicWebOrigin()}/r/${encodeURIComponent(paidOrder.receiptToken)}`
-                )}
-                alt={`QR Struk Digital ${paidOrder.receiptToken}`}
-                width={112}
-                height={112}
-                className="rounded-xl bg-white p-1.5 border border-white/20"
-              />
-            </div>
           </div>
 
-          <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-            {(() => {
-              const primaryWidth = outletSettings.receiptWidthMm === 58 ? '58mm' : '80mm';
-              const altWidth = primaryWidth === '80mm' ? '58mm' : '80mm';
-              return (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void handlePrintAction(paidOrder, primaryWidth, false)}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] px-5 py-2.5 text-xs font-bold text-[#1A100A] cursor-pointer"
-                  >
-                    <Printer className="h-4 w-4" />
-                    <span>Cetak Thermal {primaryWidth}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handlePrintAction(paidOrder, altWidth, false)}
-                    className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
-                  >
-                    <Printer className="h-4 w-4" />
-                    <span>{altWidth}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handlePrintAction(paidOrder, primaryWidth, true)}
-                    className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-semibold cursor-pointer ${subSurface}`}
-                  >
-                    <Printer className="h-4 w-4" />
-                    <span>Cetak Ulang</span>
-                  </button>
-                </>
-              );
-            })()}
+          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handlePrintAction(paidOrder, primaryWidth, false)}
+              className={`min-h-[48px] inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-xs font-bold cursor-pointer ${subSurface}`}
+            >
+              <Printer className="h-4 w-4" />
+              <span>Cetak Struk ({primaryWidth})</span>
+            </button>
+            <button
+              type="button"
+              onClick={onFinishNewOrder ?? onBack}
+              className="min-h-[48px] inline-flex items-center justify-center rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] px-5 py-2.5 text-sm font-bold text-[#1A100A] shadow-md cursor-pointer"
+            >
+              Pesanan Baru
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={onBack}
-            className="mt-5 text-xs font-semibold text-caramel-400 hover:underline cursor-pointer"
-          >
-            Kembali ke Menu
-          </button>
         </div>
       </div>
     );
@@ -321,7 +351,7 @@ export function K6Payment({
           className={`min-h-[44px] px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${subSurface}`}
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>Kembali ke Pesanan</span>
+          <span>{returnLabel}</span>
         </motion.button>
         <span className={`text-xs font-bold ${subtleText}`}>Pembayaran Kasir</span>
       </div>
@@ -337,15 +367,15 @@ export function K6Payment({
                 </h1>
                 <p className={`text-xs mt-1 ${subtleText}`}>
                   {order.type === 'dine_in'
-                    ? `Dine-In · Meja ${order.dineInTable ?? '-'}`
+                    ? `Makan di Tempat${order.dineInTable ? ` · Meja ${order.dineInTable}` : ''}`
                     : order.type === 'table_play'
                       ? 'Main Meja Biliar + F&B'
-                      : 'Takeaway'}
+                      : 'Bawa Pulang'}
                 </p>
               </div>
               <span
                 className={`px-3 py-1 rounded-full text-xs font-extrabold ${
-                  isDark ? 'bg-caramel-400/20 text-caramel-300' : 'bg-caramel-500/20 text-roast-700'
+                  isDark ? 'bg-caramel-400/20 text-caramel-300' : 'bg-[#7C4A1D]/15 text-[#7C4A1D]'
                 }`}
               >
                 {order.items.filter((l) => l.status === 'active').length + (order.sessions?.length ?? 0)} Baris
@@ -355,21 +385,23 @@ export function K6Payment({
             <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
               {(order.sessions ?? []).map((ses) => (
                 <div key={ses.id} className="space-y-1 text-xs">
-                  <div className="flex justify-between font-bold text-caramel-400">
+                  <div className={`flex justify-between font-bold ${accentValue}`}>
                     <span>
                       Sesi Meja {ses.tableCode}
                       {ses.billedMinutes ? ` (${ses.billedMinutes} mnt)` : ''}
                     </span>
                     <span className="tabular-nums">{formatRp(ses.amount)}</span>
                   </div>
-                  {ses.rateBreakdown.map((rb, idx) => (
-                    <div key={idx} className={`flex justify-between text-[11px] pl-2.5 ${subtleText}`}>
-                      <span>
-                        • {rb.label} ({rb.minutes} mnt)
-                      </span>
-                      <span className="tabular-nums">{formatRp(rb.amount)}</span>
-                    </div>
-                  ))}
+                  {ses.rateBreakdown
+                    .filter((rb) => rb.note !== 'transferred_prepaid' && (rb.minutes > 0 || rb.amount > 0))
+                    .map((rb, idx) => (
+                      <div key={idx} className={`flex justify-between text-[11px] pl-2.5 ${subtleText}`}>
+                        <span>
+                          • {rb.label || 'Tarif Meja'} ({rb.minutes} mnt)
+                        </span>
+                        <span className="tabular-nums">{formatRp(rb.amount)}</span>
+                      </div>
+                    ))}
                 </div>
               ))}
               {order.items
@@ -396,7 +428,7 @@ export function K6Payment({
                 </div>
               )}
               <div className="flex justify-between">
-                <span className={subtleText}>Service Charge</span>
+                <span className={subtleText}>Biaya Layanan ({servicePctLabel}%)</span>
                 <span>{formatRp(order.service)}</span>
               </div>
               {order.taxBreakdown.length > 0 ? (
@@ -459,10 +491,12 @@ export function K6Payment({
                           setConfirmRemoveSplitId(null);
                           setSplitPayments((prev) => prev.filter((p) => p.id !== sp.id));
                         }}
-                        className={`rounded-xl inline-flex items-center justify-center gap-1 transition cursor-pointer ${
+                        className={`min-h-[44px] min-w-[44px] rounded-xl inline-flex items-center justify-center gap-1 transition cursor-pointer ${
                           confirmRemoveSplitId === sp.id
-                            ? 'bg-rose-600 text-white px-2.5 h-8 text-[11px] font-bold'
-                            : 'w-9 h-9 text-rose-400 hover:bg-rose-500/15'
+                            ? 'bg-rose-600 text-white px-3 text-[11px] font-bold'
+                            : isDark
+                              ? 'text-rose-300 hover:bg-rose-500/15'
+                              : 'text-rose-700 hover:bg-rose-100'
                         }`}
                       >
                         <Trash2 className="w-4 h-4" />
@@ -505,7 +539,7 @@ export function K6Payment({
                   key={m.id}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => setSelectedMethod(m.id)}
+                  onClick={() => handleSelectMethod(m.id)}
                   className={`relative min-h-[64px] rounded-2xl flex flex-col items-center justify-center gap-1 text-xs font-extrabold transition-colors cursor-pointer ${
                     active ? 'text-ink-on-accent' : isDark ? 'text-ink-primary/80' : 'text-roast-700'
                   }`}
@@ -603,7 +637,7 @@ export function K6Payment({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-1.5 text-xs font-bold">
-                    <QrCode className="w-4 h-4 text-[#D9A66C]" />
+                    <QrCode className={`w-4 h-4 ${accentValue}`} />
                     <span>
                       {qrisInfo.activeIsDynamic
                         ? 'QRIS Nominal Otomatis'
@@ -670,7 +704,11 @@ export function K6Payment({
                       <button
                         type="button"
                         onClick={() => setShowQrisFullscreen(true)}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#D9A66C]/20 text-[#D9A66C] hover:bg-[#D9A66C]/30 px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                        className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-bold cursor-pointer ${
+                          isDark
+                            ? 'bg-[#D9A66C]/20 text-[#D9A66C] hover:bg-[#D9A66C]/30'
+                            : 'bg-[#7C4A1D]/15 text-[#7C4A1D] hover:bg-[#7C4A1D]/25'
+                        }`}
                       >
                         <Maximize2 className="w-3.5 h-3.5" />
                         <span>Layar Tamu</span>
@@ -679,7 +717,7 @@ export function K6Payment({
                         <button
                           type="button"
                           onClick={() => setInputDigits(String(qrisTargetAmount))}
-                          className="inline-flex items-center gap-1 rounded-full bg-[#D9A66C] text-[#1A100A] px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                          className="min-h-[44px] inline-flex items-center gap-1 rounded-full bg-[#D9A66C] text-[#1A100A] px-3.5 py-1.5 text-[11px] font-bold cursor-pointer"
                         >
                           <span>Isi Nominal Pas ({formatRp(qrisTargetAmount)})</span>
                         </button>
@@ -779,7 +817,7 @@ export function K6Payment({
               className={`sm:col-span-4 min-h-[52px] rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 cursor-pointer ${subSurface}`}
             >
               <Plus className="w-4 h-4" />
-              <span>Split Bill</span>
+              <span>Bayar Campuran</span>
             </motion.button>
             <motion.button
               type="button"

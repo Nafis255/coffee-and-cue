@@ -7,12 +7,12 @@ import {
   CloudUpload,
   LayoutGrid,
   Lock,
-  LogOut,
   Moon,
   ReceiptText,
   RefreshCw,
   Sun,
   Timer,
+  UserRound,
   Wallet,
   Wifi,
   WifiOff,
@@ -285,7 +285,7 @@ export function PosTopBar({
                     : 'bg-[#1E140F] border-[#D9A66C]/22 text-[#F5ECE2] hover:bg-[#2C1E16]'
               }`}
             >
-              <LogOut
+              <UserRound
                 className={`w-4 h-4 ${
                   activeScreen === 'K8' || activeScreen === 'K9' ? 'text-[#1A100A]' : 'text-[#D9A66C]'
                 }`}

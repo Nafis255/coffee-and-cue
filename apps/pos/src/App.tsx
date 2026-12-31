@@ -31,7 +31,7 @@ import {
 import { PosTopBar, type PosScreen } from './components/PosTopBar.js';
 import { K1PinLogin } from './screens/K1PinLogin.js';
 import { K2OpenShift, type PreviousShiftHandover } from './screens/K2OpenShift.js';
-import { K3PosHome } from './screens/K3PosHome.js';
+import { K3PosHome, type K3DraftState } from './screens/K3PosHome.js';
 import { K4TableMap } from './screens/K4TableMap.js';
 import { K6Payment } from './screens/K6Payment.js';
 import { K7OpenOrders } from './screens/K7OpenOrders.js';
@@ -50,8 +50,36 @@ export function App() {
   const [activeShift, setActiveShift] = useState<LocalShift | null>(null);
   const [lastClosedShift, setLastClosedShift] = useState<PreviousShiftHandover | null>(null);
   const [screen, setScreen] = useState<PosScreen>('K3');
-  const [editingOrder, setEditingOrder] = useState<LocalOrder | null>(null);
-  const [payingOrder, setPayingOrder] = useState<LocalOrder | null>(null);
+  const [editingOrderFallback, setEditingOrderFallback] = useState<LocalOrder | null>(null);
+  const [payingOrderFallback, setPayingOrderFallback] = useState<LocalOrder | null>(null);
+  const [paymentReturnScreen, setPaymentReturnScreen] = useState<'K3' | 'K4' | 'K7'>('K3');
+  const [k3Draft, setK3Draft] = useState<K3DraftState>({
+    orderType: 'dine_in',
+    dineInTable: '',
+    cart: [],
+    discountText: '0',
+    discountReason: '',
+    discountMode: 'rp',
+  });
+  const editingOrder = editingOrderFallback
+    ? (orders.find((o) => o.id === editingOrderFallback.id) ?? editingOrderFallback)
+    : null;
+  const payingOrder = payingOrderFallback
+    ? (orders.find((o) => o.id === payingOrderFallback.id) ?? payingOrderFallback)
+    : null;
+  const setEditingOrder = useCallback((order: LocalOrder | null) => {
+    setEditingOrderFallback(order);
+  }, []);
+  const setPayingOrder = useCallback((order: LocalOrder | null) => {
+    setPayingOrderFallback(order);
+  }, []);
+  const openPaymentFrom = useCallback((order: LocalOrder, source: 'K3' | 'K4' | 'K7') => {
+    setPaymentReturnScreen(source);
+    setPayingOrderFallback(order);
+    setScreen('K6');
+  }, []);
+  const runSyncInFlightRef = useRef<Promise<void> | null>(null);
+  const runSyncPendingRef = useRef(false);
   const [theme, setTheme] = useState<'night' | 'day'>('night');
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(
@@ -138,7 +166,7 @@ export function App() {
     };
   }, [refreshState]);
 
-  const runSync = useCallback(async () => {
+  const executeSyncPass = useCallback(async () => {
     const res = await flushOutbox();
     const pullRes = await pullMasterData();
     await refreshState();
@@ -178,6 +206,25 @@ export function App() {
       setLastSyncMessage('Semua data sudah terbaru dan tersinkron.');
     }
   }, [refreshState, notify]);
+
+  const runSync = useCallback(async () => {
+    if (runSyncInFlightRef.current) {
+      runSyncPendingRef.current = true;
+      return runSyncInFlightRef.current;
+    }
+    const loop = (async () => {
+      try {
+        do {
+          runSyncPendingRef.current = false;
+          await executeSyncPass();
+        } while (runSyncPendingRef.current);
+      } finally {
+        runSyncInFlightRef.current = null;
+      }
+    })();
+    runSyncInFlightRef.current = loop;
+    return loop;
+  }, [executeSyncPass]);
 
   // Monitor browser online/offline transitions + 15-second background auto-sync
   useEffect(() => {
@@ -225,10 +272,20 @@ export function App() {
   };
 
   const handleLogout = useCallback(
-    async (notice?: string) => {
+    async (notice?: string, preserveDraft = false) => {
       const previousUser = activeUser;
       setIdleWarningSec(null);
       setLockNotice(typeof notice === 'string' && notice.trim() ? notice : null);
+      if (!preserveDraft) {
+        setK3Draft({
+          orderType: 'dine_in',
+          dineInTable: '',
+          cart: [],
+          discountText: '0',
+          discountReason: '',
+          discountMode: 'rp',
+        });
+      }
       setActiveUser(null);
       await setMeta('activeUserId', null);
       if (previousUser && (previousUser.role === 'owner' || previousUser.role === 'manager')) {
@@ -278,7 +335,8 @@ export function App() {
       );
       if (evaluation.status === 'locked') {
         void handleLogout(
-          `Layar kasir dikunci otomatis setelah ${outletSettings.posIdleLockMinutes} menit tanpa aktivitas.`
+          `Layar kasir dikunci otomatis setelah ${outletSettings.posIdleLockMinutes} menit tanpa aktivitas.`,
+          true
         );
       } else if (evaluation.status === 'warning') {
         setIdleWarningSec(evaluation.remainingSeconds);
@@ -309,9 +367,11 @@ export function App() {
     outletSettings,
     setEditingOrder,
     setPayingOrder,
+    onOpenPayment: openPaymentFrom,
     setScreen,
     refreshState,
     runSync,
+    notify,
   });
 
   const { handleStartTable, handleExtendTable, handleMoveTable, handleEndTable } =
@@ -480,6 +540,8 @@ export function App() {
             outletSettings={outletSettings}
             theme={theme}
             editingOrder={editingOrder}
+            draft={k3Draft}
+            onDraftChange={setK3Draft}
             onCancelEdit={() => setEditingOrder(null)}
             onSaveOpenOrder={handleSaveOpenOrder}
           />
@@ -504,10 +566,7 @@ export function App() {
               setEditingOrder(order);
               setScreen('K3');
             }}
-            onPayOrder={(order) => {
-              setPayingOrder(order);
-              setScreen('K6');
-            }}
+            onPayOrder={(order) => openPaymentFrom(order, 'K4')}
             onRefreshSync={runSync}
             onNotify={notify}
           />
@@ -520,7 +579,18 @@ export function App() {
             outletSettings={outletSettings}
             theme={theme}
             isOffline={isEffectivelyOffline}
+            returnLabel={
+              paymentReturnScreen === 'K4'
+                ? 'Kembali ke Meja Biliar'
+                : paymentReturnScreen === 'K7'
+                  ? 'Kembali ke Pesanan Terbuka'
+                  : 'Kembali ke Menu'
+            }
             onBack={() => {
+              setPayingOrder(null);
+              setScreen(paymentReturnScreen);
+            }}
+            onFinishNewOrder={() => {
               setPayingOrder(null);
               setScreen('K3');
             }}
@@ -546,10 +616,7 @@ export function App() {
               setEditingOrder(order);
               setScreen('K3');
             }}
-            onPayOrder={(order) => {
-              setPayingOrder(order);
-              setScreen('K6');
-            }}
+            onPayOrder={(order) => openPaymentFrom(order, 'K7')}
             onVoidOrder={handleVoidOrder}
             onVoidOrderItem={handleVoidOrderItem}
             onSplitOrder={handleSplitOrder}

@@ -20,6 +20,7 @@ import {
   getOperatingHoursPerDay,
   getOperationalDayKey,
   getWitaParts,
+  loadOperationalDayOptions,
   operationalDayStart,
   parseDateRange,
   pctDelta,
@@ -34,7 +35,8 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
   // =========================================================================
   app.get('/api/v1/reports/summary', async (c) => {
     await requirePerm(c, 'admin:reports');
-    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 1);
+    const opDay = await loadOperationalDayOptions(db);
+    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 1, opDay);
     // PRD RPT-01: Single operational day compares against same day last week (H-7);
     // multi-day range compares against immediately preceding window of equal length.
     const prevFrom =
@@ -43,11 +45,11 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
         : addDaysToKey(range.from, -range.spanDays);
     const prevTo =
       range.spanDays === 1 ? prevFrom : addDaysToKey(range.from, -1);
-    const prevStart = operationalDayStart(prevFrom);
-    const prevEnd = operationalDayStart(addDaysToKey(prevTo, 1));
+    const prevStart = operationalDayStart(prevFrom, opDay);
+    const prevEnd = operationalDayStart(addDaysToKey(prevTo, 1), opDay);
 
     const aggregateWindow = async (start: Date, end: Date) => {
-      const [orderStatusAgg, itemAgg, sessionAgg, paymentAgg] = await Promise.all([
+      const [orderStatusAgg, itemAgg, sessionAgg, paymentAgg, realVoidAgg] = await Promise.all([
         db
           .select({
             status: orders.status,
@@ -93,10 +95,24 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
           .innerJoin(orders, eq(payments.orderId, orders.id))
           .where(and(eq(orders.status, 'paid'), gte(orders.createdAt, start), lt(orders.createdAt, end)))
           .groupBy(payments.method),
+        db
+          .select({
+            orderCount: sql<number>`COUNT(*)::int`,
+            revenue: sql<string | number>`COALESCE(SUM(${orders.total}), 0)::bigint`,
+          })
+          .from(orders)
+          .where(
+            and(
+              eq(orders.status, 'void'),
+              gte(orders.createdAt, start),
+              lt(orders.createdAt, end),
+              sql`COALESCE(${orders.voidReason}, '') NOT LIKE 'Digabung ke pesanan%'`
+            )
+          ),
       ]);
 
       const paidRow = orderStatusAgg.find((r) => r.status === 'paid');
-      const voidRow = orderStatusAgg.find((r) => r.status === 'void');
+      const voidRow = realVoidAgg[0];
 
       const revenue = Number(paidRow?.revenue ?? 0);
       const subtotal = Number(paidRow?.subtotal ?? 0);
@@ -227,7 +243,8 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
   // =========================================================================
   app.get('/api/v1/reports/sales-trend', async (c) => {
     await requirePerm(c, 'admin:reports');
-    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7);
+    const opDay = await loadOperationalDayOptions(db);
+    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7, opDay);
     const granularityRaw = (c.req.query('granularity') ?? 'day').toLowerCase();
     if (!['day', 'week', 'month'].includes(granularityRaw)) {
       throw new ApiError('VALIDATION_FAILED', 400, 'Granularity harus day, week, atau month');
@@ -303,8 +320,8 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
     >();
 
     for (const o of paidOrders) {
-      const opDay = getOperationalDayKey(o.createdAt);
-      const { dayOfWeek, hour } = getWitaParts(o.createdAt);
+      const opDayKey = getOperationalDayKey(o.createdAt, opDay);
+      const { dayOfWeek, hour } = getWitaParts(o.createdAt, opDay.utcOffsetMinutes);
       const hmKey = `${dayOfWeek}-${hour}`;
       const hmCell = orderHeatmapMap.get(hmKey) ?? { dayOfWeek, hour, orderCount: 0, revenue: 0 };
       hmCell.orderCount += 1;
@@ -313,10 +330,10 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
 
       const bucketKey =
         granularity === 'day'
-          ? opDay
+          ? opDayKey
           : granularity === 'week'
-            ? getIsoWeekKey(opDay)
-            : opDay.slice(0, 7);
+            ? getIsoWeekKey(opDayKey)
+            : opDayKey.slice(0, 7);
 
       const entry = buckets.get(bucketKey) ?? {
         bucket: bucketKey,
@@ -366,7 +383,8 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
   // =========================================================================
   app.get('/api/v1/reports/menu', async (c) => {
     await requirePerm(c, 'admin:reports');
-    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7);
+    const opDay = await loadOperationalDayOptions(db);
+    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7, opDay);
 
     const [paidOrders, allMenus] = await Promise.all([
       db
@@ -459,7 +477,8 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
   // =========================================================================
   app.get('/api/v1/reports/tables', async (c) => {
     await requirePerm(c, 'admin:reports');
-    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7);
+    const opDay = await loadOperationalDayOptions(db);
+    const range = parseDateRange(c.req.query('from'), c.req.query('to'), getNow(), 7, opDay);
     const now = getNow();
 
     const [tables, allSessions, operatingHoursPerDay] = await Promise.all([
@@ -531,7 +550,7 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
       const endMs = clampedEnd.getTime();
       while (cursorMs < endMs) {
         const nextHourMs = Math.min(endMs, Math.floor(cursorMs / 3600000) * 3600000 + 3600000);
-        const { dayOfWeek, hour } = getWitaParts(new Date(cursorMs));
+        const { dayOfWeek, hour } = getWitaParts(new Date(cursorMs), opDay.utcOffsetMinutes);
         const key = `${dayOfWeek}-${hour}`;
         const cell = heatmapMap.get(key) ?? { dayOfWeek, hour, sessionCount: 0, occupiedMinutes: 0 };
         cell.occupiedMinutes += Math.round((nextHourMs - cursorMs) / 60000);

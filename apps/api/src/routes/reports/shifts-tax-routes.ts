@@ -14,9 +14,11 @@ import {
   buildCsv,
   fetchInChunks,
   getOperationalDayKey,
+  loadOperationalDayOptions,
   MONTH_LABELS_ID,
   operationalDayStart,
   pad2,
+  parseDateRange,
   parseTaxBreakdown,
   type ReportsRouteContext,
 } from './helpers.js';
@@ -29,12 +31,29 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
   // =========================================================================
   app.get('/api/v1/reports/shifts', async (c) => {
     await requirePerm(c, 'admin:reports');
-    const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 30) || 30));
+    const fromParam = c.req.query('from');
+    const toParam = c.req.query('to');
+    const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 50) || 50));
+
+    const conditions = [];
+    if (fromParam || toParam) {
+      const opDay = await loadOperationalDayOptions(db);
+      const range = parseDateRange(fromParam, toParam, getNow(), 30, opDay);
+      conditions.push(gte(shifts.openedAt, range.startDate));
+      conditions.push(lt(shifts.openedAt, range.endDate));
+    }
 
     const [shiftRows, allUsers, allDevices] = await Promise.all([
-      db.select().from(shifts).orderBy(desc(shifts.openedAt)).limit(limit),
-      db.select().from(users),
-      db.select().from(devices),
+      conditions.length > 0
+        ? db
+            .select()
+            .from(shifts)
+            .where(and(...conditions))
+            .orderBy(desc(shifts.openedAt))
+            .limit(limit)
+        : db.select().from(shifts).orderBy(desc(shifts.openedAt)).limit(limit),
+      db.select({ id: users.id, name: users.name }).from(users),
+      db.select({ id: devices.id, name: devices.name }).from(devices),
     ]);
 
     const userMap = new Map(allUsers.map((u) => [u.id, u]));
@@ -258,15 +277,16 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
   // =========================================================================
   app.get('/api/v1/reports/monthly-tax', async (c) => {
     await requirePerm(c, 'admin:reports');
-    const defaultYear = Number(getOperationalDayKey(getNow()).slice(0, 4));
+    const opDay = await loadOperationalDayOptions(db);
+    const defaultYear = Number(getOperationalDayKey(getNow(), opDay).slice(0, 4));
     const yearParam = c.req.query('year');
     const year = yearParam ? Number(yearParam) : defaultYear;
     if (!Number.isInteger(year) || year < 2020 || year > 2100) {
       throw new ApiError('VALIDATION_FAILED', 400, 'Parameter year tidak valid');
     }
 
-    const startDate = operationalDayStart(`${year}-01-01`);
-    const endDate = operationalDayStart(`${year + 1}-01-01`);
+    const startDate = operationalDayStart(`${year}-01-01`, opDay);
+    const endDate = operationalDayStart(`${year + 1}-01-01`, opDay);
 
     const paidOrders = await db
       .select()
@@ -301,8 +321,8 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
     }));
 
     for (const o of paidOrders) {
-      const opDay = getOperationalDayKey(o.createdAt);
-      const monthIdx = Number(opDay.slice(5, 7)) - 1;
+      const opDayKey = getOperationalDayKey(o.createdAt, opDay);
+      const monthIdx = Number(opDayKey.slice(5, 7)) - 1;
       const bucket = months[monthIdx];
       if (!bucket) continue;
 

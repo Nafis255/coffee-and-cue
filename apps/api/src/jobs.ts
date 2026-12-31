@@ -5,7 +5,11 @@ import { ingredients, orders, stockMovements } from '@coffee-and-cue/db';
 import { resetDemoDatabase } from '@coffee-and-cue/db';
 import type { AppDb } from './sync-engine.js';
 import type { RealtimeEventBus } from './realtime.js';
-import { getOperationalDayKey } from './routes/reports.js';
+import {
+  getOperationalDayKey,
+  loadOperationalDayOptions,
+  operationalDayStart,
+} from './routes/reports.js';
 import { logger } from './observability.js';
 
 export type JobName =
@@ -86,9 +90,9 @@ export async function executeJobLogic(
 
     case 'report.dailyDigest': {
       const now = getNow();
-      const prevOpDay = getOperationalDayKey(new Date(now.getTime() - 24 * 60 * 60 * 1000));
-      const [y = 2026, m = 1, d = 1] = prevOpDay.split('-').map(Number);
-      const start = new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - 2 * 60 * 60 * 1000);
+      const opDay = await loadOperationalDayOptions(db);
+      const prevOpDay = getOperationalDayKey(new Date(now.getTime() - 24 * 60 * 60 * 1000), opDay);
+      const start = operationalDayStart(prevOpDay, opDay);
       const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
 
       const [agg] = await db

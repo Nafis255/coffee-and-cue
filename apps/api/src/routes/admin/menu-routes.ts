@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
-import { eq, isNull } from 'drizzle-orm';
+import { eq, inArray, isNull } from 'drizzle-orm';
 import { activityLogs, ingredients, menuItems, recipeLines } from '@coffee-and-cue/db';
 import { calculateMarginPercent, calculateRecipeHpp } from '@coffee-and-cue/shared';
 import { ApiError } from '../../errors.js';
@@ -167,6 +167,27 @@ export function registerAdminMenuRoutes(app: Hono, ctx: AdminRouteContext): void
       throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
     }
 
+    const linkedLines = await db
+      .select({
+        lineId: recipeLines.id,
+        ingredientName: ingredients.name,
+        ingredientDeletedAt: ingredients.deletedAt,
+      })
+      .from(recipeLines)
+      .innerJoin(ingredients, eq(recipeLines.ingredientId, ingredients.id))
+      .where(eq(recipeLines.menuItemId, id));
+    const staleLines = linkedLines.filter((l) => l.ingredientDeletedAt !== null);
+    if (staleLines.length > 0) {
+      await db
+        .delete(recipeLines)
+        .where(
+          inArray(
+            recipeLines.id,
+            staleLines.map((l) => l.lineId)
+          )
+        );
+    }
+
     const version = await nextMasterVersion(db);
     const [restored] = await db
       .update(menuItems)
@@ -180,12 +201,20 @@ export function registerAdminMenuRoutes(app: Hono, ctx: AdminRouteContext): void
       action: 'menu.restore',
       entity: 'menu_item',
       entityId: id,
-      payload: { name: existing.name },
+      payload: {
+        name: existing.name,
+        ...(staleLines.length > 0
+          ? { removedDeletedIngredients: staleLines.map((l) => l.ingredientName) }
+          : {}),
+      },
       createdAt: getNow(),
     });
     emitMasterChanged('menu_item', id);
 
-    return c.json({ menuItem: restored });
+    return c.json({
+      menuItem: restored,
+      removedDeletedIngredients: staleLines.map((l) => l.ingredientName),
+    });
   });
 
   app.get('/api/v1/menu-items/:id/recipe', async (c) => {

@@ -8,7 +8,7 @@ import {
 } from '@coffee-and-cue/shared';
 import { ApiError } from '../../errors.js';
 import type { AppDb } from '../../sync-engine.js';
-import { loadBusinessHoursSpanHours } from '../../settings-helpers.js';
+import { loadBusinessHoursSpanHours, loadRateConfig } from '../../settings-helpers.js';
 import type { RealtimeEventBus } from '../../realtime.js';
 
 export interface ReportsDeps {
@@ -45,6 +45,27 @@ export const WITA_OFFSET_MS = 8 * 60 * 60 * 1000;
 export const OP_DAY_START_HOUR = 6; // 06:00 WITA
 export const OP_DAY_SHIFT_MS = (8 - OP_DAY_START_HOUR) * 60 * 60 * 1000; // +2h from UTC
 export const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface OperationalDayOptions {
+  dayStartHour?: number;
+  utcOffsetMinutes?: number;
+}
+
+function getOpDayShiftMs(opts?: OperationalDayOptions): number {
+  const utcOffsetMin = opts?.utcOffsetMinutes ?? 480;
+  const dayStartHr = opts?.dayStartHour ?? OP_DAY_START_HOUR;
+  return (utcOffsetMin - dayStartHr * 60) * 60 * 1000;
+}
+
+export async function loadOperationalDayOptions(
+  db: AppDb
+): Promise<{ dayStartHour: number; utcOffsetMinutes: number }> {
+  const cfg = await loadRateConfig(db);
+  return {
+    dayStartHour: cfg.operationalDayStartHour,
+    utcOffsetMinutes: cfg.utcOffsetMinutes,
+  };
+}
 export const MAX_REPORT_SPAN_DAYS = 366;
 export const IN_ARRAY_CHUNK_SIZE = 2000;
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -103,17 +124,16 @@ export function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/** Converts a Date to its WITA operational day key (YYYY-MM-DD, boundary 06:00 WITA). */
-export function getOperationalDayKey(date: Date): string {
-  const shifted = new Date(date.getTime() + OP_DAY_SHIFT_MS);
+/** Converts a Date to its operational day key (YYYY-MM-DD, honoring day_start_hour & utc_offset_minutes). */
+export function getOperationalDayKey(date: Date, opts?: OperationalDayOptions): string {
+  const shifted = new Date(date.getTime() + getOpDayShiftMs(opts));
   return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
 }
 
-/** Returns inclusive UTC Date for start of operational day YYYY-MM-DD (06:00 WITA). */
-export function operationalDayStart(dateKey: string): Date {
+/** Returns inclusive UTC Date for start of operational day YYYY-MM-DD. */
+export function operationalDayStart(dateKey: string, opts?: OperationalDayOptions): Date {
   const [y = 1970, m = 1, d = 1] = dateKey.split('-').map(Number);
-  // YYYY-MM-DD 06:00+08:00 == YYYY-MM-DD 00:00Z - 2h
-  return new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - OP_DAY_SHIFT_MS);
+  return new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - getOpDayShiftMs(opts));
 }
 
 /** Adds whole days to a YYYY-MM-DD key. */
@@ -133,9 +153,10 @@ export function parseDateRange(
   fromParam: string | undefined,
   toParam: string | undefined,
   now: Date,
-  defaultSpanDays: number
+  defaultSpanDays: number,
+  opts?: OperationalDayOptions
 ): { from: string; to: string; startDate: Date; endDate: Date; spanDays: number } {
-  const todayKey = getOperationalDayKey(now);
+  const todayKey = getOperationalDayKey(now, opts);
   const to = toParam && toParam.trim() ? toParam.trim() : todayKey;
   const from =
     fromParam && fromParam.trim()
@@ -149,8 +170,8 @@ export function parseDateRange(
     throw new ApiError('VALIDATION_FAILED', 400, 'Tanggal mulai tidak boleh setelah tanggal akhir');
   }
 
-  const startDate = operationalDayStart(from);
-  const endDate = operationalDayStart(addDaysToKey(to, 1));
+  const startDate = operationalDayStart(from, opts);
+  const endDate = operationalDayStart(addDaysToKey(to, 1), opts);
   const spanDays = diffDaysInclusive(from, to);
   if (spanDays > MAX_REPORT_SPAN_DAYS) {
     throw new ApiError(
@@ -162,11 +183,14 @@ export function parseDateRange(
   return { from, to, startDate, endDate, spanDays };
 }
 
-export function getWitaParts(date: Date): { hour: number; dayOfWeek: number } {
-  const wita = new Date(date.getTime() + WITA_OFFSET_MS);
+export function getWitaParts(
+  date: Date,
+  utcOffsetMinutes = 480
+): { hour: number; dayOfWeek: number } {
+  const local = new Date(date.getTime() + utcOffsetMinutes * 60 * 1000);
   return {
-    hour: wita.getUTCHours(),
-    dayOfWeek: wita.getUTCDay(), // 0 = Sun ... 6 = Sat
+    hour: local.getUTCHours(),
+    dayOfWeek: local.getUTCDay(), // 0 = Sun ... 6 = Sat
   };
 }
 
