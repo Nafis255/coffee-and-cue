@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
   ReceiptText,
   RefreshCw,
   Search,
@@ -13,7 +12,13 @@ import {
   type ApiOrderDetail,
   type ApiOrderSummary,
 } from '../lib/api.js';
+import { FeedbackBanner } from '../components/FeedbackBanner.js';
 import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
+
+interface A10OrderHistoryProps {
+  initialSearch?: string;
+  onConsumeInitialSearch?: () => void;
+}
 
 const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
   paid: { label: 'Lunas', cls: 'bg-[#163B28]/12 text-[#163B28]' },
@@ -22,12 +27,22 @@ const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
 };
 
 const TYPE_LABELS: Record<string, string> = {
-  dine_in: 'Dine-in',
-  takeaway: 'Takeaway',
+  dine_in: 'Makan di Tempat',
+  takeaway: 'Bawa Pulang',
   table_play: 'Meja Biliar',
 };
 
-export const A10OrderHistory: React.FC = () => {
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  cash: 'Tunai',
+  qris: 'QRIS',
+  debit: 'Kartu Debit',
+  transfer: 'Transfer Bank',
+};
+
+export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
+  initialSearch,
+  onConsumeInitialSearch,
+}) => {
   const [orders, setOrders] = useState<ApiOrderSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -36,11 +51,27 @@ export const A10OrderHistory: React.FC = () => {
 
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<string>('');
-  const [search, setSearch] = useState<string>('');
+  const [search, setSearch] = useState<string>(initialSearch ?? '');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>(initialSearch ?? '');
   const [loading, setLoading] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const detailPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearch(initialSearch);
+      setDebouncedSearch(initialSearch);
+      onConsumeInitialSearch?.();
+    }
+  }, [initialSearch, onConsumeInitialSearch]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(search), 250);
+    return () => window.clearTimeout(t);
+  }, [search]);
 
   // 2-step void confirmation state with 4s auto-reset
   const [voidReason, setVoidReason] = useState('');
@@ -51,6 +82,11 @@ export const A10OrderHistory: React.FC = () => {
 
   const loadOrders = useCallback(
     async (appendCursor?: string) => {
+      if (!appendCursor) {
+        abortRef.current?.abort();
+        abortRef.current = new AbortController();
+      }
+      const signal = !appendCursor ? abortRef.current?.signal : undefined;
       if (appendCursor) {
         setLoadingMore(true);
       } else {
@@ -58,15 +94,18 @@ export const A10OrderHistory: React.FC = () => {
       }
       setError(null);
       try {
-        const res = await api.getOrders({
-          status: statusFilter || undefined,
-          type: typeFilter || undefined,
-          search: search.trim() || undefined,
-          from: fromDate || undefined,
-          to: toDate || undefined,
-          limit: 40,
-          cursor: appendCursor,
-        });
+        const res = await api.getOrders(
+          {
+            status: statusFilter || undefined,
+            type: typeFilter || undefined,
+            search: debouncedSearch.trim() || undefined,
+            from: fromDate || undefined,
+            to: toDate || undefined,
+            limit: 40,
+            cursor: appendCursor,
+          },
+          signal
+        );
         if (appendCursor) {
           setOrders((prev) => {
             const seen = new Set(prev.map((o) => o.id));
@@ -74,10 +113,13 @@ export const A10OrderHistory: React.FC = () => {
           });
         } else {
           setOrders(res.orders);
-          setSelectedId((prev) => (prev && res.orders.some((o) => o.id === prev) ? prev : (res.orders[0]?.id ?? null)));
+          setSelectedId((prev) =>
+            prev && res.orders.some((o) => o.id === prev) ? prev : (res.orders[0]?.id ?? null)
+          );
         }
         setNextCursor(res.nextCursor ?? null);
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err instanceof Error ? err.message : 'Gagal memuat riwayat pesanan');
       } finally {
         if (appendCursor) {
@@ -87,11 +129,12 @@ export const A10OrderHistory: React.FC = () => {
         }
       }
     },
-    [statusFilter, typeFilter, search, fromDate, toDate]
+    [statusFilter, typeFilter, debouncedSearch, fromDate, toDate]
   );
 
   useEffect(() => {
     void loadOrders();
+    return () => abortRef.current?.abort();
   }, [loadOrders]);
 
   const loadDetail = useCallback(async (id: string, silent = false) => {
@@ -125,7 +168,10 @@ export const A10OrderHistory: React.FC = () => {
   useRealtimeRefresh(
     ['order.updated', 'table.updated'],
     () => {
-      void loadOrders();
+      // Preserve loaded pagination when user already loaded older pages
+      if (orders.length <= 40) {
+        void loadOrders();
+      }
       if (selectedId) {
         void loadDetail(selectedId, true);
       }
@@ -190,18 +236,9 @@ export const A10OrderHistory: React.FC = () => {
         </button>
       </div>
 
-      {toast && (
-        <div className="rounded-2xl bg-[#163B28] text-[#F5ECE2] px-4 py-3 text-xs font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#5EB585] shrink-0" aria-hidden="true" />
-          <span>{toast}</span>
-        </div>
-      )}
+      {toast && <FeedbackBanner tone="success" message={toast} onDismiss={() => setToast(null)} />}
 
-      {error && (
-        <div className="rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800">
-          {error}
-        </div>
-      )}
+      {error && <FeedbackBanner tone="error" message={error} onDismiss={() => setError(null)} />}
 
       {/* Search & Filter Bar */}
       <div className="admin-card p-3.5 flex flex-wrap items-center gap-2.5">
@@ -234,8 +271,8 @@ export const A10OrderHistory: React.FC = () => {
           className="rounded-full bg-white border border-[#2a1d15]/12 px-3.5 py-2 text-xs font-semibold text-[#2a1d15]"
         >
           <option value="">Semua Tipe</option>
-          <option value="dine_in">Dine-in</option>
-          <option value="takeaway">Takeaway</option>
+          <option value="dine_in">Makan di Tempat</option>
+          <option value="takeaway">Bawa Pulang</option>
           <option value="table_play">Meja Biliar</option>
         </select>
         <div className="flex items-center gap-1.5 text-xs">
@@ -279,7 +316,14 @@ export const A10OrderHistory: React.FC = () => {
                   <button
                     key={o.id}
                     type="button"
-                    onClick={() => setSelectedId(o.id)}
+                    onClick={() => {
+                      setSelectedId(o.id);
+                      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                        window.requestAnimationFrame(() => {
+                          detailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        });
+                      }
+                    }}
                     className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                       active ? 'bg-[#f3e2cc]/65' : 'hover:bg-white/60'
                     }`}
@@ -303,8 +347,10 @@ export const A10OrderHistory: React.FC = () => {
                     </div>
                     <div className="text-right shrink-0 tabular-nums">
                       <div className="text-sm font-semibold text-[#2a1d15]">{formatRp(o.total)}</div>
-                      <div className="text-[10.5px] text-[#8a786b] uppercase">
-                        {o.paymentMethods.join(', ') || '-'}
+                      <div className="text-[10.5px] text-[#5e4d41]">
+                        {o.paymentMethods
+                          .map((m) => PAYMENT_METHOD_LABELS[m] ?? m)
+                          .join(', ') || '-'}
                       </div>
                     </div>
                   </button>
@@ -332,7 +378,10 @@ export const A10OrderHistory: React.FC = () => {
         </div>
 
         {/* Detail Card */}
-        <div className="admin-card p-5 space-y-4 md:col-span-5 md:sticky md:top-4 min-w-0">
+        <div
+          ref={detailPanelRef}
+          className="admin-card p-5 space-y-4 md:col-span-5 md:sticky md:top-4 min-w-0 scroll-mt-4"
+        >
           {loadingDetail ? (
             <div className="py-10 text-center text-xs text-[#8a786b]">Memuat detail pesanan...</div>
           ) : !detail ? (
@@ -439,8 +488,8 @@ export const A10OrderHistory: React.FC = () => {
                     <span>-{formatRp(detail.discount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-[#8a786b]">
-                  <span>Service Charge</span>
+                <div className="flex justify-between text-[#5e4d41]">
+                  <span>Biaya Layanan</span>
                   <span>{formatRp(detail.service)}</span>
                 </div>
                 {Array.isArray(detail.taxBreakdown) && detail.taxBreakdown.length > 0 ? (
@@ -473,7 +522,9 @@ export const A10OrderHistory: React.FC = () => {
                   </div>
                   {detail.payments.map((pm) => (
                     <div key={pm.id} className="flex justify-between">
-                      <span className="uppercase font-semibold text-[#6a5546]">{pm.method}</span>
+                      <span className="font-semibold text-[#5e4d41]">
+                        {PAYMENT_METHOD_LABELS[pm.method] ?? pm.method}
+                      </span>
                       <span className="font-semibold">{formatRp(pm.amount)}</span>
                     </div>
                   ))}
@@ -495,6 +546,15 @@ export const A10OrderHistory: React.FC = () => {
                 </div>
               ) : (
                 <div className="pt-3 border-t border-[#2a1d15]/10 space-y-2.5">
+                  {detail.sessions.some((s) => !s.endedAt) && (
+                    <div className="rounded-xl bg-amber-500/15 border border-amber-600/30 px-3 py-2 text-[11px] font-semibold text-amber-950 flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-800" />
+                      <span>
+                        Perhatian: Meja biliar pada pesanan ini masih aktif berjalan. Membatalkan
+                        pesanan akan langsung menghentikan sesi meja sekarang juga.
+                      </span>
+                    </div>
+                  )}
                   <label className="block text-xs font-semibold text-[#2a1d15]">
                     Batalkan Pesanan
                     <input
@@ -509,7 +569,7 @@ export const A10OrderHistory: React.FC = () => {
                     type="button"
                     disabled={voiding}
                     onClick={() => void handleVoidAction()}
-                    className={`w-full min-h-[40px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    className={`w-full min-h-[42px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       confirmVoidArmed
                         ? 'bg-rose-700 text-white hover:bg-rose-800'
                         : 'bg-rose-600/12 text-rose-800 hover:bg-rose-600/20'
@@ -521,7 +581,11 @@ export const A10OrderHistory: React.FC = () => {
                         ? 'Memproses Pembatalan...'
                         : confirmVoidArmed
                           ? 'Klik Sekali Lagi untuk Konfirmasi Batal'
-                          : 'Batalkan Pesanan & Kembalikan Stok'}
+                          : detail.sessions.some((s) => !s.endedAt)
+                            ? 'Batalkan Pesanan & Hentikan Meja Aktif'
+                            : detail.status === 'paid' && detail.items.some((i) => i.status === 'active')
+                              ? 'Batalkan Pesanan & Kembalikan Stok'
+                              : 'Batalkan Pesanan'}
                     </span>
                   </button>
                 </div>

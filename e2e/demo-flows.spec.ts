@@ -156,11 +156,12 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
   }) => {
     await ensureAdminLoggedIn(page);
 
-    await page.getByRole('button', { name: 'Editor Resep & HPP' }).click();
+    await page.getByRole('button', { name: 'Menu & Resep', exact: true }).click();
+    await page.getByRole('tab', { name: 'Editor Resep & HPP', exact: true }).click();
     await expect(page.getByText(/Editor Resep/i).first()).toBeVisible();
     await expect(page.getByText(/Margin/i).first()).toBeVisible();
 
-    await page.getByRole('button', { name: 'Meja & Tarif' }).click();
+    await page.getByRole('button', { name: 'Meja & Tarif', exact: true }).click();
     await expect(page.getByText(/Meja & Tarif/i).first()).toBeVisible();
     await expect(page.getByText(/10:00/i).first()).toBeVisible();
   });
@@ -171,18 +172,18 @@ test.describe('Coffee & Cue Makassar — Full E2E Suite & 5 Momen "Wow" Demo (PR
     await ensureAdminLoggedIn(page);
 
     // A9 Heatmap Jam Ramai (RPT-06) + Monthly Tax (RPT-08)
-    await page.getByRole('button', { name: 'Laporan & Ekspor' }).click();
+    await page.getByRole('button', { name: 'Laporan', exact: true }).click();
     await expect(page.getByText(/Jam Ramai Pesanan/i).first()).toBeVisible();
-    await page.getByRole('button', { name: 'Pajak PBJT Bulanan' }).click();
+    await page.getByRole('button', { name: 'Pajak PBJT Bulanan', exact: true }).click();
     await expect(page.getByText(/Rekap Pajak Bulanan PBJT/i).first()).toBeVisible();
 
     // A10 Order History + Live Receipt link
-    await page.getByRole('button', { name: 'Riwayat Pesanan' }).click();
+    await page.getByRole('button', { name: 'Riwayat Pesanan', exact: true }).click();
     await expect(page.getByText(/Riwayat Pesanan/i).first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Struk QR' }).first()).toBeVisible();
 
     // A11 Activity Logs
-    await page.getByRole('button', { name: 'Riwayat Aktivitas' }).click();
+    await page.getByRole('button', { name: 'Log Aktivitas', exact: true }).click();
     await expect(page.getByText(/Log Aktivitas Sistem/i).first()).toBeVisible();
   });
 });

@@ -46,16 +46,22 @@ export interface PublicOutletInfo {
   sessionMinimumMinutes: number;
   openTime: string;
   closeTime: string;
+  serviceBps: number;
+  taxBpsFnb: number;
+  taxBpsHiburan: number;
 }
 
-export const OUTLET_SETTINGS = {
+export const OUTLET_SETTINGS: PublicOutletInfo = {
   outletName: 'Coffee & Cue Makassar',
   outletAddress: 'Jl. Penghibur No. 48, Losari, Kota Makassar',
-  outletPhone: '0411-892-4410',
+  outletPhone: '0811-4402-880',
   sessionRoundUpMinutes: 15,
   sessionMinimumMinutes: 60,
   openTime: '10:00',
   closeTime: '02:00',
+  serviceBps: 500,
+  taxBpsFnb: 1000,
+  taxBpsHiburan: 1000,
 };
 
 export const DEMO_MENU_ITEMS: PublicMenuItem[] = [
@@ -399,10 +405,14 @@ export async function fetchPublicCatalog(): Promise<LivePublicCatalogPayload | n
       outlet?: {
         name?: string;
         address?: string;
+        phone?: string | null;
         openTime?: string;
         closeTime?: string;
         sessionMinimumMinutes?: number;
         sessionRoundUpMinutes?: number;
+        serviceBps?: number;
+        taxBpsFnb?: number;
+        taxBpsHiburan?: number;
       };
       menuItems?: Array<{
         id: string;
@@ -436,13 +446,25 @@ export async function fetchPublicCatalog(): Promise<LivePublicCatalogPayload | n
       outlet: {
         outletName: raw.outlet?.name || OUTLET_SETTINGS.outletName,
         outletAddress: raw.outlet?.address || OUTLET_SETTINGS.outletAddress,
-        outletPhone: OUTLET_SETTINGS.outletPhone,
+        outletPhone: raw.outlet?.phone?.trim() || OUTLET_SETTINGS.outletPhone,
         openTime: raw.outlet?.openTime || OUTLET_SETTINGS.openTime,
         closeTime: raw.outlet?.closeTime || OUTLET_SETTINGS.closeTime,
         sessionMinimumMinutes:
           raw.outlet?.sessionMinimumMinutes ?? OUTLET_SETTINGS.sessionMinimumMinutes,
         sessionRoundUpMinutes:
           raw.outlet?.sessionRoundUpMinutes ?? OUTLET_SETTINGS.sessionRoundUpMinutes,
+        serviceBps:
+          typeof raw.outlet?.serviceBps === 'number'
+            ? raw.outlet.serviceBps
+            : OUTLET_SETTINGS.serviceBps,
+        taxBpsFnb:
+          typeof raw.outlet?.taxBpsFnb === 'number'
+            ? raw.outlet.taxBpsFnb
+            : OUTLET_SETTINGS.taxBpsFnb,
+        taxBpsHiburan:
+          typeof raw.outlet?.taxBpsHiburan === 'number'
+            ? raw.outlet.taxBpsHiburan
+            : OUTLET_SETTINGS.taxBpsHiburan,
       },
       menuItems: mappedItems,
       ratePlans: raw.ratePlans ?? [],

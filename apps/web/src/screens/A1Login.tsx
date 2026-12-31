@@ -1,6 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, KeyRound, Mail, ShieldCheck, UserCog } from 'lucide-react';
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  KeyRound,
+  Loader2,
+  Mail,
+  ShieldCheck,
+  UserCog,
+} from 'lucide-react';
 import { api, saveSession, type AuthUser } from '../lib/api.js';
 
 interface A1LoginProps {
@@ -14,6 +24,8 @@ const IS_DEMO_MODE =
 export function A1Login({ onLoginSuccess }: A1LoginProps) {
   const [email, setEmail] = useState(IS_DEMO_MODE ? 'andi@coffeecue.id' : '');
   const [password, setPassword] = useState(IS_DEMO_MODE ? 'CoffeeCue2026!' : '');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [submittingForm, setSubmittingForm] = useState(false);
   const [loadingRole, setLoadingRole] = useState<'owner' | 'manager' | null>(null);
   const [transitioningToIntro, setTransitioningToIntro] = useState(false);
@@ -115,18 +127,18 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
             <h1 className="mt-2 text-3xl font-medium leading-tight text-[#fbf1e6]">
               Kendali penuh{' '}
               <em className="font-display italic font-normal text-[#f0cfa6] text-[1.18em]">
-                stok &amp; HPP
+                operasional &amp; laporan
               </em>{' '}
               outlet Anda
             </h1>
-            <p className="mt-3 text-xs text-[#faecdc]/70 leading-relaxed">
+            <p className="mt-3 text-xs text-[#faecdc]/75 leading-relaxed">
               {IS_DEMO_MODE
                 ? 'Masuk menggunakan email dan kata sandi (sesi aman selama 12 jam) atau gunakan pintasan peran demo di bawah.'
                 : 'Masuk menggunakan email dan kata sandi akun pengelola Anda (sesi aman selama 12 jam).'}
             </p>
           </div>
 
-          <div className="relative z-10 mt-6 flex items-center gap-2 text-[11px] text-[#e3bd8f]/80">
+          <div className="relative z-10 mt-6 flex items-center gap-2 text-[11px] text-[#e3bd8f]/85">
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>Kunci otomatis 5 menit setelah 5x salah kata sandi</span>
           </div>
@@ -137,7 +149,7 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
           <div>
             <h2 className="font-display text-3xl font-semibold text-[#2a1d15]">Masuk Pengelola</h2>
             {IS_DEMO_MODE && (
-              <p className="text-xs text-[#8a786b] mt-1">
+              <p className="text-xs text-[#5e4d41] mt-1">
                 Akun demo: <span className="font-mono text-[#2a1d15]">andi@coffeecue.id</span> atau{' '}
                 <span className="font-mono text-[#2a1d15]">rina@coffeecue.id</span>
               </p>
@@ -145,55 +157,89 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
           </div>
 
           {error && (
-            <div className="rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800">
+            <div
+              role="alert"
+              className="rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800"
+            >
               {error}
             </div>
           )}
 
-          <form onSubmit={handlePasswordSubmit} className="admin-card p-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <form onSubmit={handlePasswordSubmit} className="admin-card p-4 sm:p-5 space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-semibold text-[#2a1d15]">
                 Email
                 <div className="relative mt-1">
-                  <Mail className="w-3.5 h-3.5 text-[#8a786b] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Mail className="w-3.5 h-3.5 text-[#5e4d41] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="email"
                     required
+                    autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="andi@coffeecue.id"
-                    className="w-full rounded-xl bg-white border border-[#2a1d15]/15 pl-8 pr-3 py-2 text-xs font-normal text-[#2a1d15]"
+                    placeholder={IS_DEMO_MODE ? 'andi@coffeecue.id' : 'nama@outletanda.id'}
+                    className="w-full min-h-[42px] rounded-xl bg-white border border-[#2a1d15]/15 pl-9 pr-3 py-2 text-xs font-normal text-[#2a1d15]"
                   />
                 </div>
               </label>
+
               <label className="block text-xs font-semibold text-[#2a1d15]">
                 Kata Sandi
                 <div className="relative mt-1">
-                  <KeyRound className="w-3.5 h-3.5 text-[#8a786b] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <KeyRound className="w-3.5 h-3.5 text-[#5e4d41] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
+                    autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full rounded-xl bg-white border border-[#2a1d15]/15 pl-8 pr-3 py-2 text-xs font-normal text-[#2a1d15]"
+                    placeholder="Masukkan kata sandi"
+                    className="w-full min-h-[42px] rounded-xl bg-white border border-[#2a1d15]/15 pl-9 pr-11 py-2 text-xs font-normal text-[#2a1d15]"
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg text-[#5e4d41] hover:text-[#2a1d15] hover:bg-[#2a1d15]/8 grid place-items-center cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </label>
             </div>
+
             <button
               type="submit"
               disabled={isBusy}
-              className="w-full min-h-[40px] rounded-full text-xs font-semibold text-[#fbf1e6] bg-[#2e1f17] hover:bg-[#432d21] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] rounded-full text-xs font-semibold text-[#fbf1e6] bg-[#2e1f17] hover:bg-[#432d21] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
+              {submittingForm && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#e3bd8f]" />}
               <span>{submittingForm ? 'Memverifikasi...' : 'Masuk dengan Email & Kata Sandi'}</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#e3bd8f]" />
+              {!submittingForm && <ArrowRight className="w-3.5 h-3.5 text-[#e3bd8f]" />}
             </button>
+
+            <div className="pt-0.5">
+              <button
+                type="button"
+                onClick={() => setShowForgotHelp((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#5e4d41] hover:text-[#2a1d15] cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Lupa kata sandi?</span>
+              </button>
+              {showForgotHelp && (
+                <p className="mt-2 rounded-xl bg-[#efe7de]/80 border border-[#2a1d15]/10 px-3 py-2 text-[11px] text-[#4a3a2f] leading-relaxed">
+                  Untuk keamanan outlet, pengaturan ulang kata sandi dilakukan oleh Pemilik melalui
+                  menu <strong>Pengaturan &gt; Staf &amp; Akses</strong>. Jika Pemilik lupa kata
+                  sandi utama, hubungi administrator sistem server outlet.
+                </p>
+              )}
+            </div>
           </form>
 
           {IS_DEMO_MODE && (
             <>
-              <div className="text-[11px] uppercase tracking-[0.12em] text-[#8a786b] font-semibold pt-1">
+              <div className="text-[11px] uppercase tracking-[0.12em] text-[#5e4d41] font-semibold pt-1">
                 Pintasan Demo Satu Klik
               </div>
 
@@ -202,38 +248,48 @@ export function A1Login({ onLoginSuccess }: A1LoginProps) {
                   type="button"
                   disabled={isBusy}
                   onClick={() => void handleDemoLogin('owner')}
-                  className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
+                  className="admin-card admin-card-hov p-3.5 min-h-[60px] text-left flex items-center justify-between gap-3 disabled:opacity-60 cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-[#3a2619] text-[#f0cfa6] grid place-items-center shrink-0">
-                      <ShieldCheck className="w-4 h-4" />
+                      {loadingRole === 'owner' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="w-4 h-4" />
+                      )}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-semibold text-xs text-[#2a1d15] truncate">Pemilik</div>
-                      <div className="text-[11px] text-[#8a786b] truncate">Andi Pratama</div>
+                      <div className="font-semibold text-xs text-[#2a1d15] truncate">
+                        {loadingRole === 'owner' ? 'Memverifikasi...' : 'Pemilik'}
+                      </div>
+                      <div className="text-[11px] text-[#5e4d41] truncate">Andi Pratama</div>
                     </div>
                   </div>
-                  <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-[#8a532c] shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={() => void handleDemoLogin('manager')}
-                  className="admin-card admin-card-hov p-3.5 text-left flex items-center justify-between gap-3 disabled:opacity-50 cursor-pointer"
+                  className="admin-card admin-card-hov p-3.5 min-h-[60px] text-left flex items-center justify-between gap-3 disabled:opacity-60 cursor-pointer"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-xl bg-[#D9A66C]/25 text-[#7a4a2b] grid place-items-center shrink-0">
-                      <UserCog className="w-4 h-4" />
+                      {loadingRole === 'manager' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <UserCog className="w-4 h-4" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <div className="font-semibold text-xs text-[#2a1d15] truncate">
-                        Manajer Outlet
+                        {loadingRole === 'manager' ? 'Memverifikasi...' : 'Manajer Outlet'}
                       </div>
-                      <div className="text-[11px] text-[#8a786b] truncate">Rina Kusuma</div>
+                      <div className="text-[11px] text-[#5e4d41] truncate">Rina Kusuma</div>
                     </div>
                   </div>
-                  <ArrowRight className="w-3.5 h-3.5 text-[#a0673f] shrink-0" />
+                  <ArrowRight className="w-3.5 h-3.5 text-[#8a532c] shrink-0" />
                 </button>
               </div>
             </>

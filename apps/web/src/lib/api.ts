@@ -21,6 +21,7 @@ export interface ApiMenuItem {
   taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
   imageUrl?: string | null;
   active: boolean;
+  deletedAt?: string | null;
   version: number;
   hpp: number;
   marginPercent: number;
@@ -409,7 +410,10 @@ export const api = {
     }),
   logout: () => apiFetch<void>('/api/v1/auth/logout', { method: 'POST' }),
 
-  getMenuItems: () => apiFetch<{ menuItems: ApiMenuItem[] }>('/api/v1/menu-items'),
+  getMenuItems: (includeDeleted = false) =>
+    apiFetch<{ menuItems: ApiMenuItem[] }>(
+      `/api/v1/menu-items${includeDeleted ? '?includeDeleted=true' : ''}`
+    ),
   createMenuItem: (body: {
     category: string;
     name: string;
@@ -440,7 +444,10 @@ export const api = {
   deleteMenuItem: (id: string) =>
     apiFetch<{ id: string }>(`/api/v1/menu-items/${id}`, { method: 'DELETE' }),
   restoreMenuItem: (id: string) =>
-    apiFetch<{ menuItem: ApiMenuItem }>(`/api/v1/menu-items/${id}/restore`, { method: 'POST' }),
+    apiFetch<{ menuItem: ApiMenuItem; removedDeletedIngredients?: string[] }>(
+      `/api/v1/menu-items/${id}/restore`,
+      { method: 'POST', body: '{}' }
+    ),
 
   putMenuRecipe: (id: string, lines: Array<{ ingredientId: string; qty: number }>) =>
     apiFetch<{ menuItemId: string; hpp: number; marginPercent: number }>(
@@ -475,10 +482,16 @@ export const api = {
       method: 'DELETE',
     }),
 
-  getStockMovements: (ingredientId?: string, limit = 50, cursor?: string) => {
+  getStockMovements: (
+    ingredientId?: string,
+    limit = 50,
+    cursor?: string,
+    type?: 'purchase' | 'sale' | 'void_return' | 'waste' | 'adjustment'
+  ) => {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (ingredientId) qs.set('ingredientId', ingredientId);
     if (cursor) qs.set('cursor', cursor);
+    if (type) qs.set('type', type);
     return apiFetch<{
       movements: ApiStockMovement[];
       nextCursor?: string | null;
@@ -706,8 +719,17 @@ export const api = {
       heatmap: ApiTableHeatmapCell[];
     }>(`/api/v1/reports/tables${qs.toString() ? `?${qs}` : ''}`);
   },
-  getReportShifts: (limit = 30) =>
-    apiFetch<{ shifts: ApiShiftSummary[] }>(`/api/v1/reports/shifts?limit=${limit}`),
+  getReportShifts: (params?: number | { limit?: number; from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (typeof params === 'number') {
+      qs.set('limit', String(params));
+    } else {
+      qs.set('limit', String(params?.limit ?? 50));
+      if (params?.from) qs.set('from', params.from);
+      if (params?.to) qs.set('to', params.to);
+    }
+    return apiFetch<{ shifts: ApiShiftSummary[] }>(`/api/v1/reports/shifts?${qs.toString()}`);
+  },
   getReportShiftDetail: (id: string) =>
     apiFetch<ApiShiftReportDetail>(`/api/v1/reports/shifts/${id}`),
   getReportMonthlyTax: (year: number) =>
@@ -717,15 +739,18 @@ export const api = {
       annualTotals: Omit<ApiMonthlyTaxRow, 'month' | 'label'>;
     }>(`/api/v1/reports/monthly-tax?year=${year}`),
 
-  getOrders: (params?: {
-    status?: string;
-    type?: string;
-    search?: string;
-    from?: string;
-    to?: string;
-    limit?: number;
-    cursor?: string;
-  }) => {
+  getOrders: (
+    params?: {
+      status?: string;
+      type?: string;
+      search?: string;
+      from?: string;
+      to?: string;
+      limit?: number;
+      cursor?: string;
+    },
+    signal?: AbortSignal
+  ) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set('status', params.status);
     if (params?.type) qs.set('type', params.type);
@@ -738,7 +763,7 @@ export const api = {
       orders: ApiOrderSummary[];
       nextCursor?: string | null;
       hasMore?: boolean;
-    }>(`/api/v1/orders${qs.toString() ? `?${qs}` : ''}`);
+    }>(`/api/v1/orders${qs.toString() ? `?${qs}` : ''}`, signal ? { signal } : undefined);
   },
   getOrderDetail: (id: string) => apiFetch<{ order: ApiOrderDetail }>(`/api/v1/orders/${id}`),
   voidOrder: (id: string, reason: string) =>

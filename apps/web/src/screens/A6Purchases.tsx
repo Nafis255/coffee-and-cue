@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Plus, ReceiptText, Trash2, Truck } from 'lucide-react';
-import { calculateWeightedAvgCost } from '@coffee-and-cue/shared';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { History, Plus, ReceiptText, Trash2, TrendingDown, Truck } from 'lucide-react';
+import {
+  calculateMarginPercent,
+  calculateRecipeHpp,
+  calculateWeightedAvgCost,
+} from '@coffee-and-cue/shared';
 import {
   api,
   formatNumber,
@@ -8,11 +12,14 @@ import {
   toDisplayUnitCost,
   unitCostDisplayLabel,
   type ApiIngredient,
+  type ApiMenuItem,
+  type ApiStockMovement,
 } from '../lib/api.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
 
 interface A6PurchasesProps {
   ingredients: ApiIngredient[];
+  menus?: ApiMenuItem[];
   initialIngredientId?: string;
   onRefresh: () => Promise<void>;
 }
@@ -72,12 +79,31 @@ function formatInputNumber(digits: string): string {
 
 export function A6Purchases({
   ingredients,
+  menus = [],
   initialIngredientId,
   onRefresh,
 }: A6PurchasesProps) {
   const [ingredientId, setIngredientId] = useState(
     initialIngredientId ?? ingredients[0]?.id ?? ''
   );
+  const [recentPurchases, setRecentPurchases] = useState<ApiStockMovement[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const loadPurchaseHistory = useCallback(async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await api.getStockMovements(undefined, 20, undefined, 'purchase');
+      setRecentPurchases(res.movements);
+    } catch {
+      // Keep previous list if offline
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPurchaseHistory();
+  }, [loadPurchaseHistory]);
 
   useEffect(() => {
     if (initialIngredientId && ingredients.some((i) => i.id === initialIngredientId)) {
@@ -134,6 +160,33 @@ export function A6Purchases({
     () => draftItems.reduce((sum, item) => sum + item.totalCost, 0),
     [draftItems]
   );
+
+  const impactedMenus = useMemo(() => {
+    if (!selected || menus.length === 0) return [];
+    return menus
+      .filter((m) => m.recipeLines.some((rl) => rl.ingredientId === selected.id))
+      .map((m) => {
+        const oldHpp = m.hpp;
+        const newHpp = calculateRecipeHpp(
+          m.recipeLines.map((rl) => ({
+            qty: rl.qty,
+            avgCostPer1000:
+              rl.ingredientId === selected.id ? previewNewAvg : rl.avgCostPer1000,
+          }))
+        );
+        const oldMargin = calculateMarginPercent(m.price, oldHpp);
+        const newMargin = calculateMarginPercent(m.price, newHpp);
+        return {
+          id: m.id,
+          name: m.name,
+          oldHpp,
+          newHpp,
+          oldMargin,
+          newMargin,
+          deltaMargin: newMargin - oldMargin,
+        };
+      });
+  }, [menus, selected, previewNewAvg]);
 
   const buildCurrentItem = (): DraftInvoiceItem | null => {
     if (!selected || qty <= 0 || totalCost <= 0) return null;
@@ -211,6 +264,7 @@ export function A6Purchases({
         }),
       });
       await onRefresh();
+      void loadPurchaseHistory();
       setDraftItems([]);
       setTotalCostText('');
       setQtyText('1');
@@ -562,11 +616,111 @@ export function A6Purchases({
                     {formatRp(projectedAvgDisplay)}
                   </div>
                 </div>
+
+                {impactedMenus.length > 0 && (
+                  <div className="rounded-2xl bg-amber-500/10 border border-amber-600/25 p-3.5 space-y-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-950">
+                      <TrendingDown className="w-3.5 h-3.5 text-amber-800" />
+                      <span>Dampak Margin pada {impactedMenus.length} Menu</span>
+                    </div>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                      {impactedMenus.map((im) => (
+                        <div
+                          key={im.id}
+                          className="flex items-center justify-between gap-2 text-[11px] bg-white/80 rounded-xl px-2.5 py-1.5"
+                        >
+                          <span className="font-semibold text-[#2a1d15] truncate">{im.name}</span>
+                          <span className="tabular-nums shrink-0 font-semibold">
+                            <span className="text-[#5e4d41]">{im.oldMargin.toFixed(1)}%</span>
+                            {' -> '}
+                            <span
+                              className={
+                                im.deltaMargin < -0.5
+                                  ? 'text-rose-700'
+                                  : im.deltaMargin > 0.5
+                                    ? 'text-[#163B28]'
+                                    : 'text-[#2a1d15]'
+                              }
+                            >
+                              {im.newMargin.toFixed(1)}%
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {/* Recent Purchase History */}
+      <section className="admin-card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-[#a0673f]" />
+            <h2 className="font-display text-xl font-semibold text-[#2a1d15]">
+              Riwayat Pembelian Terbaru
+            </h2>
+          </div>
+          <span className="text-[11px] text-[#5e4d41]">
+            {loadingHistory ? 'Memuat...' : `${recentPurchases.length} catatan terakhir`}
+          </span>
+        </div>
+
+        {recentPurchases.length === 0 ? (
+          <div className="py-6 text-center text-xs text-[#5e4d41]">
+            Belum ada catatan pembelian bahan baku.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-[#2a1d15]/10 text-[#5e4d41]">
+                <tr>
+                  <th className="py-2.5 pr-3">Waktu</th>
+                  <th className="py-2.5 px-3">Bahan Baku</th>
+                  <th className="py-2.5 px-3 text-right">Jumlah Masuk</th>
+                  <th className="py-2.5 px-3 text-right">Nilai Pembelian</th>
+                  <th className="py-2.5 pl-3">Catatan / Faktur</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#2a1d15]/8">
+                {recentPurchases.map((mv) => {
+                  const estCost =
+                    mv.unitCostPer1000 != null
+                      ? Math.round((mv.qty * mv.unitCostPer1000) / 1000)
+                      : 0;
+                  return (
+                    <tr key={mv.id} className="hover:bg-white/50">
+                      <td className="py-2.5 pr-3 text-[#5e4d41] whitespace-nowrap tabular-nums">
+                        {new Date(mv.createdAt).toLocaleString('id-ID', {
+                          dateStyle: 'short',
+                          timeStyle: 'short',
+                        })}
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-[#2a1d15]">
+                        {mv.ingredientName}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-semibold text-[#163B28] tabular-nums whitespace-nowrap">
+                        +{formatNumber(mv.qty)} {mv.baseUnit}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-bold text-[#2a1d15] tabular-nums whitespace-nowrap">
+                        {estCost > 0 ? formatRp(estCost) : '-'}
+                      </td>
+                      <td className="py-2.5 pl-3 text-[#5e4d41]">
+                        {mv.note || '-'}
+                        {mv.userName ? ` · ${mv.userName}` : ''}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

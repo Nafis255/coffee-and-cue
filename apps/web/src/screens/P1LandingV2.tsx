@@ -115,44 +115,67 @@ const HERO_DRINKS: HeroDrinkItem[] = [
   },
 ];
 
-const STORY_CHAPTERS = [
-  {
-    id: 'roast',
-    bannerTitle: 'Sangrai Harian Toraja',
-    bannerSub: 'Batch kecil tiap pekan untuk crema pekat',
-    bannerImage: '/images/v2/story-roast-beans.webp',
-    heading: 'Tentang Suasana',
-    subtitle: 'Kopi Sangrai Gelap, Permainan Presisi',
-    body: 'Di tepi Pantai Losari, Coffee & Cue menyatukan bar espresso single-origin Toraja Sapan dengan delapan meja biliar 9-feet dalam satu ruang hangat. Pencahayaan terarah di atas meja slate, aroma sangrai gelap dari bar, dan pencatatan kasir offline berjalan tenang tanpa mengganggu obrolan maupun permainan.',
-    photo: '/images/v2/story-espresso-pull.webp',
-    photoAlt: 'Ekstraksi double espresso berwarna keemasan mengalir dari portafilter ke cangkir keramik',
-    photoTag: 'Bar Espresso · Toraja Sapan 18g',
-  },
-  {
-    id: 'biliar',
-    bannerTitle: 'Delapan Meja 9-Feet',
-    bannerSub: 'Enam meja reguler & dua ruang VIP privat',
-    bannerImage: '/images/v2/story-billiard-lounge.webp',
-    heading: 'Lantai Biliar',
-    subtitle: 'Felt Hijau Zamrud & Lampu Kuningan',
-    body: 'Enam meja reguler berlapis felt hijau dan dua ruang VIP berlapis felt burgundy siap menemani sesi santai hingga larut malam. Setiap sesi terhubung ke peta kasir K4 dengan pembulatan 15 menit dan peralihan tarif siang ke malam yang otomatis akurat.',
-    photo: '/images/v2/story-billiard-lounge.webp',
-    photoAlt: 'Meja biliar 9-feet berlapis felt hijau zamrud dengan lampu gantung kuningan dan secangkir espresso',
-    photoTag: 'Lantai Biliar · 8 Meja Slate',
-  },
-  {
-    id: 'kasir',
-    bannerTitle: 'Kasir Tetap Jalan Offline',
-    bannerSub: 'Stok gram & tagihan meja tersinkron otomatis',
-    bannerImage: '/images/v2/story-espresso-pull.webp',
-    heading: 'Presisi di Balik Bar',
-    subtitle: 'Setiap Rupiah & Gram Tercatat Rapi',
-    body: 'Di balik suasana santai, setiap cangkir yang dipesan langsung memotong resep biji kopi, susu, dan sirup di buku stok per gram. Saat WiFi outlet terputus di jam ramai malam minggu, kasir tetap mencatat pesanan dan sesi meja secara lokal lalu menyinkronkannya kembali otomatis.',
-    photo: '/images/v2/story-roast-beans.webp',
-    photoAlt: 'Biji kopi sangrai Toraja Sapan di dalam karung goni di atas meja kayu walnut',
-    photoTag: 'Sistem POS · Offline-First',
-  },
-];
+function buildWhatsAppHref(phone: string, text?: string): string {
+  const digits = phone.replace(/\D/g, '');
+  const normalized = digits.startsWith('0')
+    ? `62${digits.slice(1)}`
+    : digits.startsWith('62')
+      ? digits
+      : digits.length > 0
+        ? `62${digits}`
+        : '628114402880';
+  return text
+    ? `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/${normalized}`;
+}
+
+function formatBpsPct(bps: number): string {
+  const pct = bps / 100;
+  return Number.isInteger(pct) ? String(pct) : pct.toFixed(1).replace('.', ',');
+}
+
+function buildStoryChapters(outlet: PublicOutletInfo, tables: PublicTablesSummary) {
+  return [
+    {
+      id: 'roast',
+      bannerTitle: 'Sangrai Harian Toraja',
+      bannerSub: 'Batch kecil tiap pekan untuk crema pekat',
+      bannerImage: '/images/v2/story-roast-beans.webp',
+      heading: 'Tentang Suasana',
+      subtitle: 'Kopi Sangrai Gelap, Permainan Presisi',
+      body: `Di ${outlet.outletAddress}, ${outlet.outletName} menyatukan bar espresso single-origin Toraja Sapan dengan ${tables.totalCount} meja biliar 9-feet dalam satu ruang hangat. Pencahayaan terarah di atas meja slate, aroma sangrai gelap dari bar, dan sajian segar berjalan harmonis menemani obrolan maupun permainan.`,
+      photo: '/images/v2/story-espresso-pull.webp',
+      photoAlt:
+        'Ekstraksi double espresso berwarna keemasan mengalir dari portafilter ke cangkir keramik',
+      photoTag: 'Bar Espresso · Toraja Sapan 18g',
+    },
+    {
+      id: 'biliar',
+      bannerTitle: `${tables.totalCount} Meja Slate 9-Feet`,
+      bannerSub: `${tables.regularCount} meja reguler & ${tables.vipCount} ruang VIP privat`,
+      bannerImage: '/images/v2/story-billiard-lounge.webp',
+      heading: 'Lantai Biliar',
+      subtitle: 'Felt Hijau Zamrud & Lampu Kuningan',
+      body: `${tables.regularCount} meja reguler berlapis felt hijau dan ${tables.vipCount} ruang VIP berlapis felt burgundy siap menemani sesi santai hingga pukul ${outlet.closeTime} WITA. Tarif dihitung transparan dengan minimum ${outlet.sessionMinimumMinutes} menit dan pembulatan ${outlet.sessionRoundUpMinutes} menit tanpa biaya tersembunyi.`,
+      photo: '/images/v2/story-billiard-lounge.webp',
+      photoAlt:
+        'Meja biliar 9-feet berlapis felt hijau zamrud dengan lampu gantung kuningan dan secangkir espresso',
+      photoTag: `Lantai Biliar · ${tables.totalCount} Meja Slate`,
+    },
+    {
+      id: 'ruang-vip',
+      bannerTitle: 'Ruang VIP & Acara Privat',
+      bannerSub: 'Nyaman untuk turnamen mini, komunitas & kumpul tim',
+      bannerImage: '/images/v2/story-espresso-pull.webp',
+      heading: 'Lounge Privat & Sajian Meja',
+      subtitle: 'Pesan Kopi & Hidangan Langsung ke Meja Main',
+      body: `Nikmati kenyamanan ruang VIP privat, Wi-Fi cepat, serta layanan antar kopi signature dan hidangan hangat langsung ke sisi meja biliar Anda. Cocok untuk pertandingan persahabatan, kumpul komunitas, hingga acara privat kantor sampai larut malam.`,
+      photo: '/images/v2/story-roast-beans.webp',
+      photoAlt: 'Biji kopi sangrai Toraja Sapan di dalam karung goni di atas meja kayu walnut',
+      photoTag: `Buka Setiap Hari · ${outlet.openTime}-${outlet.closeTime} WITA`,
+    },
+  ];
+}
 
 const NAV_LINKS = [
   { href: '#racikan', label: 'Racikan' },
@@ -269,9 +292,24 @@ export const P1Landing: React.FC<P1LandingProps> = ({
   const [catalogLoading, setCatalogLoading] = useState<boolean>(() => !IS_DEMO_MODE);
   const [catalogError, setCatalogError] = useState<boolean>(false);
   const pageRef = useRef<HTMLDivElement | null>(null);
+  const reviewScrollerRef = useRef<HTMLDivElement | null>(null);
   const reviewMarqueeRef = useRef<HTMLDivElement | null>(null);
   const marqueeTweenRef = useRef<gsap.core.Tween | null>(null);
   const isMarqueePausedRef = useRef<boolean>(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
+    setPrefersReducedMotion(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const { contextSafe } = useGSAP(
     () => {
@@ -345,9 +383,8 @@ export const P1Landing: React.FC<P1LandingProps> = ({
           ScrollTrigger.create({
             trigger,
             start: 'top 92%',
-            end: 'bottom 8%',
+            once: true,
             onEnter: play,
-            onEnterBack: play,
           });
         };
 
@@ -445,7 +482,13 @@ export const P1Landing: React.FC<P1LandingProps> = ({
 
   const scrollReviews = contextSafe((dir: -1 | 1) => {
     const tween = marqueeTweenRef.current;
-    if (!tween) return;
+    if (!tween) {
+      reviewScrollerRef.current?.scrollBy({
+        left: dir * 340,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
+      return;
+    }
     const dur = tween.duration();
     const stepSeconds = dur / CUSTOMER_REVIEWS.length;
     const targetTime = gsap.utils.wrap(0, dur, tween.time() + dir * stepSeconds);
@@ -462,7 +505,22 @@ export const P1Landing: React.FC<P1LandingProps> = ({
     });
   });
 
-  const activeStory = STORY_CHAPTERS[activeStoryIdx] ?? STORY_CHAPTERS[0]!;
+  const storyChapters = useMemo(
+    () => buildStoryChapters(outletInfo, tableSummary),
+    [outletInfo, tableSummary]
+  );
+  const activeStory = storyChapters[activeStoryIdx] ?? storyChapters[0]!;
+  const servicePctLabel = formatBpsPct(outletInfo.serviceBps);
+  const taxFnbPctLabel = formatBpsPct(outletInfo.taxBpsFnb);
+  const taxHiburanPctLabel = formatBpsPct(outletInfo.taxBpsHiburan);
+  const whatsAppReserveUrl = buildWhatsAppHref(
+    outletInfo.outletPhone,
+    `Halo ${outletInfo.outletName}, saya ingin reservasi meja biliar.`
+  );
+  const whatsAppDirectUrl = buildWhatsAppHref(outletInfo.outletPhone);
+  const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `${outletInfo.outletName} ${outletInfo.outletAddress}`
+  )}`;
 
   const activeDrink = HERO_DRINKS[selectedDrinkIdx] ?? HERO_DRINKS[0]!;
 
@@ -656,36 +714,48 @@ export const P1Landing: React.FC<P1LandingProps> = ({
 
         <AnimatePresence>
           {mobileMenuOpen && (
-            <motion.div
-              id="mobile-nav-drawer"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.22, ease: EASE_EDITORIAL }}
-              className="md:hidden overflow-hidden bg-[#18100C] border-b border-[#D9A66C]/20"
-            >
-              <div className="px-4 py-4 flex flex-col gap-1">
-                {NAV_LINKS.map((link) => (
-                  <a
-                    key={link.href}
-                    href={link.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="min-h-[44px] px-3 rounded-lg flex items-center text-base font-medium text-[#F5ECE2] hover:bg-[#2C1E16]"
-                  >
-                    {link.label}
-                  </a>
-                ))}
-                <div className="pt-3 mt-2 border-t border-[#D9A66C]/15">
-                  <a
-                    href="#reservasi"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="min-h-[44px] w-full rounded-full bg-[#D9A66C] text-sm font-semibold text-[#1A100A] inline-flex items-center justify-center"
-                  >
-                    Reservasi Meja
-                  </a>
+            <>
+              <motion.button
+                type="button"
+                aria-label="Tutup menu navigasi"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setMobileMenuOpen(false)}
+                className="fixed inset-0 top-[76px] z-30 md:hidden bg-black/55 backdrop-blur-[2px] cursor-pointer"
+              />
+              <motion.div
+                id="mobile-nav-drawer"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.22, ease: EASE_EDITORIAL }}
+                className="relative z-40 md:hidden overflow-hidden bg-[#18100C] border-b border-[#D9A66C]/20 shadow-2xl"
+              >
+                <div className="px-4 py-4 flex flex-col gap-1">
+                  {NAV_LINKS.map((link) => (
+                    <a
+                      key={link.href}
+                      href={link.href}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="min-h-[44px] px-3 rounded-lg flex items-center text-base font-medium text-[#F5ECE2] hover:bg-[#2C1E16]"
+                    >
+                      {link.label}
+                    </a>
+                  ))}
+                  <div className="pt-3 mt-2 border-t border-[#D9A66C]/15">
+                    <a
+                      href="#reservasi"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="min-h-[44px] w-full rounded-full bg-[#D9A66C] text-sm font-semibold text-[#1A100A] inline-flex items-center justify-center"
+                    >
+                      Reservasi Meja
+                    </a>
+                  </div>
                 </div>
-              </div>
-            </motion.div>
+              </motion.div>
+            </>
           )}
         </AnimatePresence>
       </header>
@@ -737,10 +807,17 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                   </span>
                 </h1>
 
-                <p className="gsap-hero-left text-sm leading-relaxed text-[#C4B2A2] max-w-[300px]">
-                  Single-origin Toraja Sapan dan delapan meja slate 9-feet di Pantai Losari,
-                  Makassar.
+                <p className="gsap-hero-left text-sm leading-relaxed text-[#C4B2A2] max-w-[320px]">
+                  Single-origin Toraja Sapan dan {tableSummary.totalCount} meja slate 9-feet di{' '}
+                  {outletInfo.outletName}.
                 </p>
+
+                <div className="gsap-hero-left text-xs text-[#E8C79F]/85 space-y-0.5 leading-relaxed">
+                  <div className="font-semibold text-[#F5ECE2]">
+                    Buka Setiap Hari · {outletInfo.openTime} - {outletInfo.closeTime} WITA
+                  </div>
+                  <div className="text-[#C4B2A2]">{outletInfo.outletAddress}</div>
+                </div>
 
                 <div className="gsap-hero-left pt-1">
                   <a
@@ -921,7 +998,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               aria-label="Sorotan suasana Coffee & Cue"
               className="rounded-2xl bg-[#E4D5C1] border border-[#1E130D]/10 p-2 sm:p-2.5 grid grid-cols-1 md:grid-cols-3 gap-2.5 shadow-[0_12px_28px_-22px_rgba(30,19,13,0.45)]"
             >
-              {STORY_CHAPTERS.map((chapter, idx) => {
+              {storyChapters.map((chapter, idx) => {
                 const isSelected = idx === activeStoryIdx;
                 return (
                   <button
@@ -1174,6 +1251,11 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               </div>
             ) : null}
 
+            <p className="text-xs text-[#C4B2A2]/85">
+              Harga menu belum termasuk Biaya Layanan {servicePctLabel}% dan PBJT F&amp;B{' '}
+              {taxFnbPctLabel}%.
+            </p>
+
             {visibleMenu.length > 0 && (
               <div id="menu-grid" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {visibleMenu.map((item, idx) => {
@@ -1269,9 +1351,10 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                     Selamat Datang di Lantai Permainan Presisi.
                   </h2>
                   <p className="gsap-biliar-copy-1 text-sm sm:text-base text-[#4B392C] leading-relaxed max-w-xl">
-                    Enam meja reguler berlapis felt emerald dan dua ruang VIP privat berlapis felt
-                    burgundy berdiri sejajar di atas batu slate 9-feet. Pencahayaan gantung
-                    kuningan terarah menjaga fokus permainan dari sore hingga pukul 02:00 WITA.
+                    {tableSummary.regularCount} meja reguler berlapis felt emerald dan{' '}
+                    {tableSummary.vipCount} ruang VIP privat berlapis felt burgundy berdiri sejajar
+                    di atas batu slate 9-feet. Pencahayaan gantung kuningan terarah menjaga fokus
+                    permainan dari pukul {outletInfo.openTime} hingga {outletInfo.closeTime} WITA.
                   </p>
                   <div className="gsap-biliar-copy-1 pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-semibold text-[#1E130D] border-t border-[#1E130D]/12">
                     <span className="tabular-nums">{tableSummary.totalCount} Meja Slate 9-Feet</span>
@@ -1299,8 +1382,8 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                     </h3>
                     <p className="text-sm text-[#4B392C] leading-relaxed max-w-lg">
                       Minimum bermain {outletInfo.sessionMinimumMinutes} menit dengan
-                      pembulatan per {outletInfo.sessionRoundUpMinutes} menit. Sesi lintas
-                      tengah malam tetap tercatat pada hari operasional yang sama.
+                      pembulatan per {outletInfo.sessionRoundUpMinutes} menit. Harga belum termasuk
+                      Biaya Layanan {servicePctLabel}% dan PBJT Hiburan {taxHiburanPctLabel}%.
                     </p>
                   </div>
 
@@ -1453,29 +1536,39 @@ export const P1Landing: React.FC<P1LandingProps> = ({
             </div>
 
             <div
+              ref={reviewScrollerRef}
               role="region"
               aria-label="Carousel ulasan pelanggan"
               onMouseEnter={pauseMarquee}
               onMouseLeave={resumeMarquee}
               onFocus={pauseMarquee}
               onBlur={resumeMarquee}
-              className="gsap-ulasan-track overflow-hidden py-2 -mx-4 px-4 sm:mx-0 sm:px-0"
-              style={{
-                maskImage:
-                  'linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)',
-                WebkitMaskImage:
-                  'linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)',
-              }}
+              className={`gsap-ulasan-track py-2 -mx-4 px-4 sm:mx-0 sm:px-0 ${
+                prefersReducedMotion ? 'overflow-x-auto' : 'overflow-hidden'
+              }`}
+              style={
+                prefersReducedMotion
+                  ? undefined
+                  : {
+                      maskImage:
+                        'linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)',
+                      WebkitMaskImage:
+                        'linear-gradient(to right, transparent 0%, black 4%, black 96%, transparent 100%)',
+                    }
+              }
             >
               <div
                 ref={reviewMarqueeRef}
                 className="flex w-max gap-5 pr-5 will-change-transform"
               >
-                {[...CUSTOMER_REVIEWS, ...CUSTOMER_REVIEWS].map((review, dupIdx) => (
+                {(prefersReducedMotion
+                  ? CUSTOMER_REVIEWS
+                  : [...CUSTOMER_REVIEWS, ...CUSTOMER_REVIEWS]
+                ).map((review, dupIdx) => (
                   <article
                     key={`${review.id}-${dupIdx}`}
-                    aria-hidden={dupIdx >= CUSTOMER_REVIEWS.length}
-                    className="w-[300px] sm:w-[355px] lg:w-[385px] shrink-0 rounded-2xl p-6 flex flex-col justify-between gap-5 bg-[#F5ECE2]/[0.055] backdrop-blur-xl border border-[#F5ECE2]/[0.14] hover:border-[#D9A66C]/45 hover:-translate-y-1 transition-all duration-300 shadow-[inset_0_1px_0_rgba(245,236,226,0.16),0_22px_44px_-26px_rgba(0,0,0,0.85)]"
+                    aria-hidden={!prefersReducedMotion && dupIdx >= CUSTOMER_REVIEWS.length}
+                    className="w-[300px] sm:w-[355px] lg:w-[385px] shrink-0 rounded-2xl p-6 flex flex-col justify-between gap-5 bg-[#1B120D]/92 border border-[#F5ECE2]/[0.14] hover:border-[#D9A66C]/45 hover:-translate-y-1 transition-all duration-300 shadow-[inset_0_1px_0_rgba(245,236,226,0.12),0_18px_36px_-24px_rgba(0,0,0,0.85)]"
                   >
                     <div className="space-y-4">
                       <div className="flex items-center justify-between gap-3">
@@ -1539,19 +1632,19 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                 </h2>
                 <p className="text-sm sm:text-base text-[#C4B2A2] leading-relaxed max-w-xl">
                   Rencanakan kumpul santai bersama teman, komunitas, atau rekan kantor tanpa perlu
-                  antre di jam malam. Pesan meja reguler 9-feet maupun dua ruang VIP privat lebih
-                  awal, lengkap dengan sajian kopi sangrai gelap langsung ke meja.
+                  antre di jam malam. Pesan meja reguler 9-feet maupun {tableSummary.vipCount} ruang
+                  VIP privat lebih awal, lengkap dengan sajian kopi sangrai gelap langsung ke meja.
                 </p>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#E8C79F]/90 pt-1">
-                  <span>6 Meja Reguler Emerald</span>
+                  <span>{tableSummary.regularCount} Meja Reguler Emerald</span>
                   <span className="text-[#D9A66C]/50" aria-hidden="true">·</span>
-                  <span>2 Ruang VIP Burgundy</span>
+                  <span>{tableSummary.vipCount} Ruang VIP Burgundy</span>
                   <span className="text-[#D9A66C]/50" aria-hidden="true">·</span>
                   <span>Konfirmasi cepat via WhatsApp</span>
                 </div>
                 <div className="flex flex-wrap gap-3 pt-2">
                   <a
-                    href="https://wa.me/628114402880?text=Halo%20Coffee%20%26%20Cue%20Makassar%2C%20saya%20ingin%20reservasi%20meja%20biliar."
+                    href={whatsAppReserveUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="min-h-[48px] px-7 rounded-full bg-[#D9A66C] text-[#1A100A] hover:bg-[#E8C79F] transition-colors font-semibold text-sm inline-flex items-center justify-center"
@@ -1568,8 +1661,8 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               </div>
               <div className="lg:col-span-5 h-full overflow-hidden">
                 <img
-                  src="/images/v2/hero-hot-rosetta-latte.webp"
-                  alt="Secangkir latte hangat dengan latte art rosetta di atas meja kayu gelap"
+                  src="/images/v2/story-billiard-lounge.webp"
+                  alt="Suasana ruang biliar 9-feet Coffee & Cue dengan lampu gantung kuningan"
                   width={680}
                   height={520}
                   loading="lazy"
@@ -1645,17 +1738,17 @@ export const P1Landing: React.FC<P1LandingProps> = ({
             <ul className="space-y-1 text-sm">
               <li>
                 <a
-                  href="https://wa.me/628114402880"
+                  href={whatsAppDirectUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-[#F5ECE2] transition-colors min-h-[44px] inline-flex items-center"
                 >
-                  WhatsApp: +62 811-4402-880
+                  WhatsApp: {outletInfo.outletPhone}
                 </a>
               </li>
               <li>
                 <a
-                  href="https://instagram.com"
+                  href="https://instagram.com/coffeeandcue.mks"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-[#F5ECE2] transition-colors min-h-[44px] inline-flex items-center"
@@ -1665,12 +1758,12 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               </li>
               <li>
                 <a
-                  href="https://maps.google.com/?q=Pantai+Losari+Makassar"
+                  href={googleMapsUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hover:text-[#F5ECE2] transition-colors min-h-[44px] inline-flex items-center"
                 >
-                  Google Maps: Pantai Losari, Makassar
+                  Google Maps: {outletInfo.outletAddress}
                 </a>
               </li>
             </ul>
@@ -1678,7 +1771,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
         </div>
 
         <div className="max-w-[1280px] mx-auto mt-10 pt-6 border-t border-[#D9A66C]/12 flex flex-wrap items-center justify-between gap-3 text-xs text-[#C4B2A2]/75">
-          <span>© 2026 Coffee &amp; Cue Makassar</span>
+          <span>© 2026 {outletInfo.outletName}</span>
           {IS_DEMO_MODE && (
             <div className="flex flex-wrap items-center gap-4">
               <button

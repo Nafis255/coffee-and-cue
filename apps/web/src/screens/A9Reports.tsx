@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BarChart3,
-  Download,
   FileSpreadsheet,
   Printer,
   RefreshCw,
@@ -20,11 +19,18 @@ import {
   type ApiTableReportRow,
 } from '../lib/api.js';
 import { A9PrintReport } from '../components/A9PrintReport.js';
+import { FeedbackBanner } from '../components/FeedbackBanner.js';
 
 type ReportTab = 'sales' | 'menu' | 'tables' | 'shifts' | 'tax';
 
 const DAY_LABELS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const HEATMAP_HOURS = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 0, 1];
+const PAYMENT_LABELS: Record<string, string> = {
+  cash: 'Tunai',
+  qris: 'QRIS',
+  debit: 'Kartu Debit',
+  transfer: 'Transfer Bank',
+};
 
 function todayOpDay(): string {
   const shifted = new Date(Date.now() + 2 * 60 * 60 * 1000);
@@ -155,16 +161,13 @@ export const A9Reports: React.FC = () => {
         setTableRows(tbRes.tables);
         setHeatmap(tbRes.heatmap);
       } else if (tab === 'shifts') {
-        const listRes = await api.getReportShifts(30);
+        const listRes = await api.getReportShifts({ from, to, limit: 100 });
         setShiftsList(listRes.shifts);
-        const targetId = selectedShiftId || listRes.shifts[0]?.id || '';
-        if (targetId) {
-          setSelectedShiftId(targetId);
-          const detRes = await api.getReportShiftDetail(targetId);
-          setShiftDetail(detRes);
-        } else {
-          setShiftDetail(null);
-        }
+        setSelectedShiftId((prev) =>
+          prev && listRes.shifts.some((s) => s.id === prev)
+            ? prev
+            : (listRes.shifts[0]?.id ?? '')
+        );
       } else if (tab === 'tax') {
         const taxRes = await api.getReportMonthlyTax(taxYear);
         setTaxMonths(taxRes.months);
@@ -175,11 +178,57 @@ export const A9Reports: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [tab, from, to, granularity, selectedShiftId, taxYear]);
+  }, [tab, from, to, granularity, taxYear, didAutoSnap]);
 
   useEffect(() => {
     void loadActiveTab();
   }, [loadActiveTab]);
+
+  // Separate effect for shift detail so selecting a shift never re-fetches the whole shift list
+  useEffect(() => {
+    if (tab !== 'shifts') return;
+    if (!selectedShiftId) {
+      setShiftDetail(null);
+      return;
+    }
+    let active = true;
+    void api
+      .getReportShiftDetail(selectedShiftId)
+      .then((det) => {
+        if (active) setShiftDetail(det);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Gagal memuat rincian shift');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, selectedShiftId]);
+
+  const applyDatePreset = (preset: 'today' | '7d' | '30d' | 'month') => {
+    const today = todayOpDay();
+    setDidAutoSnap(true);
+    if (preset === 'today') {
+      setFrom(today);
+      setTo(today);
+    } else if (preset === '7d') {
+      setFrom(addDays(today, -6));
+      setTo(today);
+    } else if (preset === '30d') {
+      setFrom(addDays(today, -29));
+      setTo(today);
+    } else {
+      setFrom(`${today.slice(0, 7)}-01`);
+      setTo(today);
+    }
+  };
+
+  const taxYearOptions = useMemo(() => {
+    const currentYear = Number(defaultTo.slice(0, 4)) || 2026;
+    return [currentYear - 2, currentYear - 1, currentYear, currentYear + 1];
+  }, [defaultTo]);
 
   const handleExportCsv = async () => {
     try {
@@ -262,7 +311,7 @@ export const A9Reports: React.FC = () => {
         <div className="admin-hero p-5 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            Laporan &amp; Ekspor (Hari Operasional 06.00 WITA)
+            Laporan &amp; Ekspor (Hari Operasional {String(outletMeta.dayStartHour).padStart(2, '0')}.00 WITA)
           </div>
           <h1 className="font-display text-3xl font-semibold text-[#fbf1e6] mt-0.5">
             Analitik Penjualan, Meja &amp; Pajak PBJT
@@ -326,39 +375,52 @@ export const A9Reports: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {tab === 'tax' ? (
-            <label className="flex items-center gap-2 font-medium text-[#6a5546]">
-              <span>Tahun</span>
-              <input
-                type="number"
+            <label className="flex items-center gap-2 font-medium text-[#5e4d41]">
+              <span>Tahun Pajak</span>
+              <select
                 value={taxYear}
-                onChange={(e) => setTaxYear(Number(e.target.value) || 2026)}
-                className="w-24 rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
-              />
+                onChange={(e) => setTaxYear(Number(e.target.value))}
+                className="rounded-full bg-white border border-[#2a1d15]/12 px-3.5 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
+              >
+                {taxYearOptions.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
             </label>
-          ) : tab === 'shifts' ? (
-            <select
-              value={selectedShiftId}
-              onChange={(e) => setSelectedShiftId(e.target.value)}
-              className="rounded-full bg-white border border-[#2a1d15]/12 px-3.5 py-1.5 text-xs font-semibold text-[#2a1d15]"
-            >
-              {shiftsList.map((sh) => (
-                <option key={sh.id} value={sh.id}>
-                  {new Date(sh.openedAt).toLocaleDateString('id-ID')} · {sh.cashierName} (
-                  {sh.deviceName})
-                </option>
-              ))}
-            </select>
           ) : (
             <>
+              <div className="inline-flex flex-wrap gap-1">
+                {(
+                  [
+                    ['today', 'Hari Ini'],
+                    ['7d', '7 Hari'],
+                    ['30d', '30 Hari'],
+                    ['month', 'Bulan Ini'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => applyDatePreset(key)}
+                    className="rounded-full bg-[#2a1d15]/[0.06] hover:bg-[#2a1d15]/12 px-2.5 py-1 text-[11px] font-semibold text-[#4a3a2f] cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
               <input
                 type="date"
+                aria-label="Tanggal mulai laporan"
                 value={from}
                 onChange={(e) => setFrom(e.target.value)}
                 className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
               />
-              <span className="text-[#8a786b]">s/d</span>
+              <span className="text-[#5e4d41]">s/d</span>
               <input
                 type="date"
+                aria-label="Tanggal akhir laporan"
                 value={to}
                 onChange={(e) => setTo(e.target.value)}
                 className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
@@ -374,16 +436,37 @@ export const A9Reports: React.FC = () => {
                   <option value="month">Bulanan</option>
                 </select>
               )}
+              {tab === 'shifts' && shiftsList.length > 0 && (
+                <select
+                  value={selectedShiftId}
+                  onChange={(e) => setSelectedShiftId(e.target.value)}
+                  className="rounded-full bg-white border border-[#2a1d15]/12 px-3.5 py-1.5 text-xs font-semibold text-[#2a1d15] max-w-[320px]"
+                >
+                  {shiftsList.map((sh) => {
+                    const opened = new Date(sh.openedAt);
+                    const datePart = opened.toLocaleDateString('id-ID', {
+                      day: '2-digit',
+                      month: 'short',
+                    });
+                    const timePart = opened.toLocaleTimeString('id-ID', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    const statusLabel = sh.closedAt ? 'Tutup' : 'Aktif';
+                    return (
+                      <option key={sh.id} value={sh.id}>
+                        {datePart} {timePart} · {sh.cashierName} ({statusLabel})
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
             </>
           )}
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800">
-          {error}
-        </div>
-      )}
+      {error && <FeedbackBanner tone="error" message={error} onDismiss={() => setError(null)} />}
 
       {/* TAB 1: SALES */}
       {tab === 'sales' && (
@@ -416,64 +499,118 @@ export const A9Reports: React.FC = () => {
             ))}
           </div>
 
+          {summary?.paymentBreakdown && summary.paymentBreakdown.length > 0 && (
+            <div className="admin-card p-4 space-y-2.5">
+              <div className="text-xs font-semibold text-[#2a1d15]">
+                Rincian Metode Pembayaran ({from} s/d {to})
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
+                {summary.paymentBreakdown.map((pm) => (
+                  <div
+                    key={pm.method}
+                    className="rounded-2xl bg-white/80 border border-[#2a1d15]/10 px-3.5 py-2.5"
+                  >
+                    <div className="text-[11px] font-semibold text-[#5e4d41]">
+                      {PAYMENT_LABELS[pm.method] ?? pm.method}
+                    </div>
+                    <div className="text-sm font-bold text-[#2a1d15] mt-0.5">
+                      {formatRp(pm.amount)}
+                    </div>
+                    <div className="text-[10.5px] text-[#7a4a2b]">{pm.count} transaksi</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="admin-card p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-[#2a1d15] inline-flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-[#a0673f]" aria-hidden="true" />
                 <span>Tren Omzet ({from} s/d {to})</span>
               </h2>
-              <span className="text-xs text-[#8a786b] tabular-nums">{trend.length} periode</span>
+              <span className="text-xs text-[#5e4d41] tabular-nums">{trend.length} periode</span>
             </div>
-            <div
-              className="h-44 flex items-end gap-1.5 pt-4"
-              onMouseLeave={() => setHoveredTip(null)}
-            >
-              {trend.map((pt) => {
-                const pct = Math.max(6, Math.round((pt.revenue / maxTrendVal) * 100));
-                return (
-                  <div
-                    key={pt.bucket}
-                    tabIndex={0}
-                    onMouseEnter={(e) =>
-                      showTip(
-                        e.currentTarget,
-                        pt.bucket,
-                        formatRp(pt.revenue),
-                        `${pt.orderCount} pesanan · F&B ${formatRp(pt.fnbRevenue)} · Meja ${formatRp(pt.tableRevenue)}`
-                      )
-                    }
-                    onFocus={(e) =>
-                      showTip(
-                        e.currentTarget,
-                        pt.bucket,
-                        formatRp(pt.revenue),
-                        `${pt.orderCount} pesanan · F&B ${formatRp(pt.fnbRevenue)} · Meja ${formatRp(pt.tableRevenue)}`
-                      )
-                    }
-                    onBlur={() => setHoveredTip(null)}
-                    className="group flex-1 h-full flex flex-col justify-end items-center gap-1 min-w-0 cursor-pointer outline-none"
-                  >
+            <div className="flex gap-2.5 items-stretch">
+              <div className="h-44 flex flex-col justify-between text-[10px] text-[#5e4d41] tabular-nums py-1 text-right shrink-0 w-20">
+                <span>{formatRp(maxTrendVal)}</span>
+                <span>{formatRp(Math.round(maxTrendVal / 2))}</span>
+                <span>Rp 0</span>
+              </div>
+              <div
+                className="flex-1 h-44 flex items-end gap-1.5 pt-4 border-l border-b border-[#2a1d15]/10 pl-2"
+                onMouseLeave={() => setHoveredTip(null)}
+              >
+                {trend.map((pt) => {
+                  const pct = Math.max(6, Math.round((pt.revenue / maxTrendVal) * 100));
+                  return (
                     <div
-                      className="w-full max-w-[38px] rounded-t-lg transition-all duration-150 group-hover:brightness-110 group-hover:ring-2 group-hover:ring-[#7a4a2b]/60 group-focus-visible:ring-2 group-focus-visible:ring-[#7a4a2b]"
-                      style={{
-                        height: `${pct}%`,
-                        background: 'linear-gradient(180deg, #d9a66c, #7a4a2b)',
-                      }}
-                    />
-                    <span className="text-[10px] text-[#8a786b] group-hover:text-[#2a1d15] group-hover:font-semibold truncate w-full text-center tabular-nums transition-colors">
-                      {pt.bucket.slice(5)}
-                    </span>
-                  </div>
-                );
-              })}
+                      key={pt.bucket}
+                      tabIndex={0}
+                      onClick={(e) =>
+                        showTip(
+                          e.currentTarget,
+                          pt.bucket,
+                          formatRp(pt.revenue),
+                          `${pt.orderCount} pesanan · F&B ${formatRp(pt.fnbRevenue)} · Meja ${formatRp(pt.tableRevenue)}`
+                        )
+                      }
+                      onMouseEnter={(e) =>
+                        showTip(
+                          e.currentTarget,
+                          pt.bucket,
+                          formatRp(pt.revenue),
+                          `${pt.orderCount} pesanan · F&B ${formatRp(pt.fnbRevenue)} · Meja ${formatRp(pt.tableRevenue)}`
+                        )
+                      }
+                      onFocus={(e) =>
+                        showTip(
+                          e.currentTarget,
+                          pt.bucket,
+                          formatRp(pt.revenue),
+                          `${pt.orderCount} pesanan · F&B ${formatRp(pt.fnbRevenue)} · Meja ${formatRp(pt.tableRevenue)}`
+                        )
+                      }
+                      onBlur={() => setHoveredTip(null)}
+                      className="group flex-1 h-full flex flex-col justify-end items-center gap-1 min-w-0 cursor-pointer"
+                    >
+                      <div
+                        className="w-full max-w-[38px] rounded-t-lg transition-all duration-150 group-hover:brightness-110 group-hover:ring-2 group-hover:ring-[#7a4a2b]/60"
+                        style={{
+                          height: `${pct}%`,
+                          background: 'linear-gradient(180deg, #d9a66c, #7a4a2b)',
+                        }}
+                      />
+                      <span className="text-[10px] text-[#5e4d41] group-hover:text-[#2a1d15] group-hover:font-semibold truncate w-full text-center tabular-nums transition-colors">
+                        {pt.bucket.slice(5)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* RPT-06: Busy Hours Order Heatmap */}
+          {/* Busy Hours Order Heatmap */}
           <div className="admin-card p-5 space-y-3">
-            <h2 className="text-base font-semibold text-[#2a1d15]">
-              Jam Ramai Pesanan — Heatmap Jam × Hari (WITA)
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#2a1d15]">
+                Jam Ramai Pesanan - Heatmap Jam × Hari (WITA)
+              </h2>
+              <div className="flex items-center gap-1.5 text-[10.5px] text-[#5e4d41]">
+                <span>Sepi</span>
+                {[0.08, 0.3, 0.55, 0.85].map((op) => (
+                  <span
+                    key={op}
+                    className="w-3.5 h-3.5 rounded"
+                    style={{
+                      backgroundColor: op < 0.1 ? 'rgba(42,29,21,0.06)' : `rgba(22, 59, 40, ${op})`,
+                    }}
+                  />
+                ))}
+                <span>Ramai (ketuk sel untuk rincian)</span>
+              </div>
+            </div>
             <div className="overflow-x-auto overflow-y-hidden">
               <div
                 className="min-w-[640px] space-y-1.5 p-0.5"
@@ -507,6 +644,14 @@ export const A9Reports: React.FC = () => {
                         <div
                           key={h}
                           tabIndex={0}
+                          onClick={(e) =>
+                            showTip(
+                              e.currentTarget,
+                              `${dayLabel} · ${hourRange}`,
+                              `${cnt} pesanan`,
+                              rev > 0 ? `Omzet ${formatRp(rev)}` : 'Belum ada transaksi'
+                            )
+                          }
                           onMouseEnter={(e) =>
                             showTip(
                               e.currentTarget,
@@ -603,8 +748,8 @@ export const A9Reports: React.FC = () => {
               <div key={t.tableId} className="admin-card p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-display text-2xl font-semibold text-[#2a1d15]">{t.code}</span>
-                  <span className="text-[10.5px] uppercase px-2 py-0.5 rounded-full bg-[#2a1d15]/8 text-[#6a5546] font-semibold">
-                    {t.type}
+                  <span className="text-[10.5px] uppercase px-2 py-0.5 rounded-full bg-[#2a1d15]/8 text-[#5e4d41] font-semibold">
+                    {t.type === 'vip' ? 'VIP' : 'Reguler'}
                   </span>
                 </div>
                 <div className="text-sm font-semibold text-[#7a4a2b] tabular-nums">
@@ -625,9 +770,24 @@ export const A9Reports: React.FC = () => {
           </div>
 
           <div className="admin-card p-5 space-y-3">
-            <h2 className="text-base font-semibold text-[#2a1d15]">
-              Heatmap Okupansi Jam × Hari (WITA)
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#2a1d15]">
+                Heatmap Okupansi Jam × Hari (WITA)
+              </h2>
+              <div className="flex items-center gap-1.5 text-[10.5px] text-[#5e4d41]">
+                <span>Kosong</span>
+                {[0.08, 0.3, 0.55, 0.85].map((op) => (
+                  <span
+                    key={op}
+                    className="w-3.5 h-3.5 rounded"
+                    style={{
+                      backgroundColor: op < 0.1 ? 'rgba(42,29,21,0.06)' : `rgba(160, 103, 63, ${op})`,
+                    }}
+                  />
+                ))}
+                <span>Padat (ketuk sel untuk rincian)</span>
+              </div>
+            </div>
             <div className="overflow-x-auto overflow-y-hidden">
               <div
                 className="min-w-[640px] space-y-1.5 p-0.5"
@@ -659,6 +819,14 @@ export const A9Reports: React.FC = () => {
                         <div
                           key={h}
                           tabIndex={0}
+                          onClick={(e) =>
+                            showTip(
+                              e.currentTarget,
+                              `${dayLabel} · ${hourRange}`,
+                              `${mins} menit terpakai`,
+                              mins > 0 ? `Setara ${(mins / 60).toFixed(1)} jam bermain` : 'Meja kosong'
+                            )
+                          }
                           onMouseEnter={(e) =>
                             showTip(
                               e.currentTarget,
@@ -795,7 +963,9 @@ export const A9Reports: React.FC = () => {
                     key={pm.method}
                     className="flex items-center justify-between rounded-2xl bg-white/80 px-3.5 py-2.5 border border-[#2a1d15]/8"
                   >
-                    <span className="font-semibold uppercase text-[#2a1d15]">{pm.method}</span>
+                    <span className="font-semibold text-[#2a1d15]">
+                      {PAYMENT_LABELS[pm.method] ?? pm.method}
+                    </span>
                     <span className="text-[#8a786b]">{pm.count} transaksi</span>
                     <span className="font-semibold text-[#7a4a2b]">{formatRp(pm.amount)}</span>
                   </div>
@@ -844,28 +1014,18 @@ export const A9Reports: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: MONTHLY PBJT TAX (RPT-08) */}
+      {/* TAB 5: MONTHLY PBJT TAX */}
       {tab === 'tax' && (
         <div className="admin-card overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#2a1d15]/8 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-[#2a1d15]">
-                Rekap Pajak Bulanan PBJT Tahun {taxYear}
-              </h2>
-              <p className="text-[11px] text-[#8a786b]">
-                Dipisah per kategori PBJT F&amp;B, Hiburan Biliar, dan Hiburan Khusus. Data omzet
-                bruto ini merupakan bahan rekap internal pemilik untuk pelaporan PBJT &amp; acuan
-                PPh Final UMKM (bukan pelaporan/konsultasi pajak resmi).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleExportCsv()}
-              className="text-xs font-semibold text-[#a0673f] inline-flex items-center gap-1 hover:underline cursor-pointer print-hide"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Unduh CSV Pajak</span>
-            </button>
+          <div className="px-5 py-3.5 border-b border-[#2a1d15]/8">
+            <h2 className="text-base font-semibold text-[#2a1d15]">
+              Rekap Pajak Bulanan PBJT Tahun {taxYear}
+            </h2>
+            <p className="text-[11px] text-[#5e4d41] mt-0.5">
+              Dipisah per kategori PBJT F&amp;B, Hiburan Biliar, dan Hiburan Khusus. Data omzet
+              bruto ini merupakan bahan rekap internal pemilik untuk pelaporan PBJT &amp; acuan PPh
+              Final UMKM (bukan pelaporan/konsultasi pajak resmi).
+            </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs tabular-nums">

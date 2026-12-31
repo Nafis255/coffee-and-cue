@@ -45,7 +45,13 @@ interface A2DashboardProps {
 
 const EASE_RISE = [0.2, 0.8, 0.2, 1] as const;
 const SPRING_SNAPPY = { type: 'spring' as const, visualDuration: 0.24, bounce: 0.08 };
-const DAILY_TARGET = 15_000_000;
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  cash: 'Tunai',
+  qris: 'QRIS',
+  debit: 'Kartu Debit',
+  transfer: 'Transfer Bank',
+};
 
 const SHIFT_AVATAR_STYLES = [
   { bg: '#e3bd8f', fg: '#2e1f17' },
@@ -412,33 +418,44 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
 
   const pillMax =
     impactMode === 'omzet'
-      ? Math.max(1, prevTotal, todayTotal, DAILY_TARGET)
-      : Math.max(1, prevOrders, todayOrders, 60);
+      ? Math.max(1, prevTotal, todayTotal)
+      : Math.max(1, prevOrders, todayOrders);
 
   const pillBars =
     impactMode === 'omzet'
       ? [
-          { label: 'Minggu Lalu', h: Math.max(18, Math.round((prevTotal / pillMax) * 100)), highlight: false },
           {
-            label: 'Hari Ini',
-            h: Math.max(24, Math.round((todayTotal / pillMax) * 100)),
+            label: 'Minggu Lalu',
+            valueText: formatRp(prevTotal),
+            h: prevTotal > 0 ? Math.max(20, Math.round((prevTotal / pillMax) * 100)) : 8,
+            highlight: false,
+          },
+          {
+            label: isViewingToday ? 'Hari Ini' : 'Tanggal Ini',
+            valueText: formatRp(todayTotal),
+            h: todayTotal > 0 ? Math.max(24, Math.round((todayTotal / pillMax) * 100)) : 8,
             highlight: true,
             tag: `${growthPct >= 0 ? '+' : ''}${growthPct}%`,
+            isNegative: growthPct < 0,
           },
-          { label: 'Target', h: Math.max(20, Math.round((DAILY_TARGET / pillMax) * 100)), highlight: false },
         ]
       : [
-          { label: 'Minggu Lalu', h: Math.max(18, Math.round((prevOrders / pillMax) * 100)), highlight: false },
           {
-            label: 'Hari Ini',
-            h: Math.max(24, Math.round((todayOrders / pillMax) * 100)),
+            label: 'Minggu Lalu',
+            valueText: `${formatNumber(prevOrders)} ord`,
+            h: prevOrders > 0 ? Math.max(20, Math.round((prevOrders / pillMax) * 100)) : 8,
+            highlight: false,
+          },
+          {
+            label: isViewingToday ? 'Hari Ini' : 'Tanggal Ini',
+            valueText: `${formatNumber(todayOrders)} ord`,
+            h: todayOrders > 0 ? Math.max(24, Math.round((todayOrders / pillMax) * 100)) : 8,
             highlight: true,
             tag: `${orderGrowthPct >= 0 ? '+' : ''}${orderGrowthPct}%`,
+            isNegative: orderGrowthPct < 0,
           },
-          { label: 'Target', h: Math.max(20, Math.round((60 / pillMax) * 100)), highlight: false },
         ];
 
-  const targetProgressTicks = Math.min(44, Math.round((todayTotal / DAILY_TARGET) * 44));
   const activeMonthHeader =
     calendarDays[calendarDays.length - 1]?.monthLabel ?? 'Desember, 2026';
 
@@ -742,34 +759,48 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 flex items-end justify-center gap-3 pt-7 pb-1">
+            <div className="flex-1 flex items-end justify-center gap-5 pt-7 pb-1">
               {pillBars.map((bar) => (
-                <div key={bar.label} className="relative h-[118px] flex items-end">
-                  <motion.div
-                    initial={{ height: 0 }}
-                    animate={{ height: `${bar.h}%` }}
-                    transition={{ duration: 0.85, ease: EASE_RISE }}
-                    className={`relative w-8 rounded-full ${
-                      bar.highlight
-                        ? 'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3),0_10px_20px_-10px_rgba(160,103,63,0.8)]'
-                        : ''
-                    }`}
-                    style={{
-                      background: bar.highlight
-                        ? 'linear-gradient(180deg, #e3bd8f, #a0673f 70%, #7a4a2b)'
-                        : 'linear-gradient(180deg, #f2e3d2, #e6cdb2)',
-                    }}
-                  >
-                    {bar.tag && (
-                      <span className="absolute left-1/2 -translate-x-1/2 -top-6 bg-[#2e1f17] text-[#fbf1e6] text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap tabular-nums">
-                        {bar.tag}
-                      </span>
-                    )}
-                  </motion.div>
+                <div key={bar.label} className="flex flex-col items-center gap-1.5 min-w-0">
+                  <div className="relative h-[96px] flex items-end">
+                    <motion.div
+                      initial={{ height: 0 }}
+                      animate={{ height: `${bar.h}%` }}
+                      transition={{ duration: 0.75, ease: EASE_RISE }}
+                      className={`relative w-10 rounded-full ${
+                        bar.highlight
+                          ? 'shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3),0_10px_20px_-10px_rgba(160,103,63,0.8)]'
+                          : ''
+                      }`}
+                      style={{
+                        background: bar.highlight
+                          ? 'linear-gradient(180deg, #e3bd8f, #a0673f 70%, #7a4a2b)'
+                          : 'linear-gradient(180deg, #f2e3d2, #e6cdb2)',
+                      }}
+                    >
+                      {bar.tag && (
+                        <span
+                          className={`absolute left-1/2 -translate-x-1/2 -top-6 text-[10.5px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap tabular-nums ${
+                            bar.isNegative
+                              ? 'bg-rose-700 text-white'
+                              : 'bg-[#163B28] text-[#fbf1e6]'
+                          }`}
+                        >
+                          {bar.tag}
+                        </span>
+                      )}
+                    </motion.div>
+                  </div>
+                  <div className="text-center leading-tight">
+                    <div className="text-[10px] font-semibold text-[#2a1d15] tabular-nums truncate max-w-[92px]">
+                      {bar.valueText}
+                    </div>
+                    <div className="text-[10px] text-[#5e4d41]">{bar.label}</div>
+                  </div>
                 </div>
               ))}
             </div>
-            <div className="text-[10.5px] text-center text-[#8a786b]">vs hari sama minggu lalu</div>
+            <div className="text-[10.5px] text-center text-[#5e4d41]">vs hari sama minggu lalu</div>
           </motion.section>
 
           {/* Statistik Pendapatan + 44 Ticks */}
@@ -830,27 +861,50 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
               <span className="text-xs text-[#8a786b]">transaksi selesai</span>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex gap-[3px] h-4" aria-label="Progres target harian">
-                {Array.from({ length: 44 }, (_, i) => {
-                  const active = i < targetProgressTicks;
-                  return (
-                    <span
-                      key={i}
-                      className="flex-1 rounded-[3px] transition-colors duration-300"
-                      style={{
-                        transitionDelay: `${i * 16}ms`,
-                        background: active
-                          ? 'linear-gradient(180deg, #b97c4f, #7a4a2b)'
-                          : 'rgba(42, 29, 21, 0.08)',
-                      }}
-                    />
-                  );
-                })}
+            {/* Real Operational KPIs from /reports/summary (Laba Kotor, Margin, Void, Metode Bayar) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-2xl bg-[#163B28]/[0.07] border border-[#163B28]/15 px-3.5 py-2.5">
+                <div className="text-[11px] font-medium text-[#5e4d41]">
+                  Laba Kotor ({selectedDateKey})
+                </div>
+                <div className="mt-0.5 flex items-baseline justify-between gap-2 tabular-nums">
+                  <span className="text-base font-bold text-[#163B28]">
+                    {formatRp(summary?.grossProfit ?? 0)}
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#163B28]">
+                    Margin {(summary?.grossMarginPct ?? 0).toFixed(1)}%
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between text-[11px] text-[#8a786b] tabular-nums">
-                <span>Capaian target harian: {Math.round((todayTotal / DAILY_TARGET) * 100)}%</span>
-                <span>Target {formatRp(DAILY_TARGET)}</span>
+
+              <div className="rounded-2xl bg-rose-600/[0.06] border border-rose-600/15 px-3.5 py-2.5">
+                <div className="text-[11px] font-medium text-[#5e4d41]">Pembatalan (Void)</div>
+                <div className="mt-0.5 flex items-baseline justify-between gap-2 tabular-nums">
+                  <span className="text-base font-bold text-rose-800">
+                    {summary?.voidCount ?? 0} pesanan
+                  </span>
+                  <span className="text-[11px] font-semibold text-rose-700">
+                    {formatRp(summary?.voidAmount ?? 0)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[#2a1d15]/[0.04] border border-[#2a1d15]/10 px-3.5 py-2.5">
+                <div className="text-[11px] font-medium text-[#5e4d41]">Metode Bayar Utama</div>
+                {summary?.paymentBreakdown && summary.paymentBreakdown.length > 0 ? (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {summary.paymentBreakdown.slice(0, 3).map((pm) => (
+                      <span
+                        key={pm.method}
+                        className="rounded-full bg-white/90 border border-[#2a1d15]/10 px-2 py-0.5 text-[10px] font-semibold text-[#2a1d15] tabular-nums"
+                      >
+                        {PAYMENT_METHOD_LABELS[pm.method] ?? pm.method}: {formatRp(pm.amount)}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-0.5 text-xs text-[#5e4d41]">Belum ada pembayaran</div>
+                )}
               </div>
             </div>
 
@@ -897,26 +951,31 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                     {formatRp(rangeTotals.table)}
                   </span>
                 </div>
-                <div className="pt-1.5 border-t border-[#2a1d15]/8 flex items-center justify-between gap-2 text-[11px] text-[#8a786b]">
-                  <span>Stok di bawah min</span>
-                  <div className="flex items-center gap-2">
+                <div className="pt-1.5 border-t border-[#2a1d15]/8 space-y-1.5 text-[11px] text-[#5e4d41]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Stok di bawah min</span>
                     <button
                       type="button"
                       onClick={() => onNavigate('A5')}
-                      className="font-semibold text-[#a0673f] hover:underline tabular-nums cursor-pointer"
+                      className="font-semibold text-[#8a532c] hover:underline tabular-nums cursor-pointer"
                     >
                       {lowStockIngredients.length} bahan kritis
                     </button>
-                    {lowStockIngredients[0] && onQuickPurchase && (
-                      <button
-                        type="button"
-                        onClick={() => onQuickPurchase(lowStockIngredients[0]!.id)}
-                        className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-2.5 py-0.5 text-[10px] font-semibold hover:bg-[#4a3122] transition-colors cursor-pointer"
-                      >
-                        + Beli Stok
-                      </button>
-                    )}
                   </div>
+                  {lowStockIngredients.length > 0 && onQuickPurchase && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {lowStockIngredients.slice(0, 3).map((ing) => (
+                        <button
+                          key={ing.id}
+                          type="button"
+                          onClick={() => onQuickPurchase(ing.id)}
+                          className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-2.5 py-0.5 text-[10px] font-semibold hover:bg-[#4a3122] transition-colors cursor-pointer"
+                        >
+                          + Beli {ing.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

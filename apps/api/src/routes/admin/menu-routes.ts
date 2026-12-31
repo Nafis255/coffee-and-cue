@@ -19,8 +19,11 @@ export function registerAdminMenuRoutes(app: Hono, ctx: AdminRouteContext): void
 
   app.get('/api/v1/menu-items', async (c) => {
     await requirePermission(c, 'admin:menu_recipe');
+    const includeDeleted = c.req.query('includeDeleted') === 'true';
     const [menus, allRecipes, allIngs] = await Promise.all([
-      db.select().from(menuItems).where(isNull(menuItems.deletedAt)),
+      includeDeleted
+        ? db.select().from(menuItems)
+        : db.select().from(menuItems).where(isNull(menuItems.deletedAt)),
       db.select().from(recipeLines),
       db.select().from(ingredients),
     ]);

@@ -383,7 +383,9 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45 }}
             className={`receipt-print-card mx-auto bg-[#FBF7F1] text-[#1E130D] rounded-3xl shadow-[0_28px_70px_-24px_rgba(0,0,0,0.85)] border border-[#E2D2BE] overflow-hidden transition-all ${
-              paperWidth === '58mm' ? 'max-w-[300px] p-5 text-[11px]' : 'max-w-[400px] p-7 text-xs'
+              paperWidth === '58mm'
+                ? 'receipt-width-58 max-w-[300px] p-5 text-[11px]'
+                : 'receipt-width-80 max-w-[400px] p-7 text-xs'
             }`}
           >
             {/* Header */}

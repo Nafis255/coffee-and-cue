@@ -8,7 +8,11 @@ import {
   type ApiMenuItem,
   type AuthUser,
 } from './lib/api.js';
-import type { AdminScreenId } from './components/AdminShell.js';
+import {
+  ADMIN_SCREEN_PATHS,
+  screenFromAdminPath,
+  type AdminScreenId,
+} from './components/AdminShell.js';
 import { useRealtimeRefresh } from './lib/useRealtimeEvents.js';
 import { A1Login } from './screens/A1Login.js';
 
@@ -80,11 +84,12 @@ export function App() {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
   const [authChecked, setAuthChecked] = useState(false);
   const [playAdminIntro, setPlayAdminIntro] = useState(false);
-  const [screen, setScreen] = useState<AdminScreenId>('A2');
+  const [outletName, setOutletName] = useState('Coffee & Cue Makassar');
   const [selectedRecipeMenuId, setSelectedRecipeMenuId] = useState<string | undefined>(undefined);
   const [selectedPurchaseIngredientId, setSelectedPurchaseIngredientId] = useState<
     string | undefined
   >(undefined);
+  const [selectedOrderSearch, setSelectedOrderSearch] = useState<string | undefined>(undefined);
   const [menus, setMenus] = useState<ApiMenuItem[]>([]);
   const [ingredients, setIngredients] = useState<ApiIngredient[]>([]);
   const [loadingData, setLoadingData] = useState(false);
@@ -105,8 +110,31 @@ export function App() {
   }, []);
 
   const isAdminRoute = pathname.startsWith('/admin');
+  const screen: AdminScreenId = isAdminRoute ? screenFromAdminPath(pathname) : 'A2';
   const receiptMatch = pathname.match(/^\/r\/([^/]+)\/?$/);
   const receiptToken = receiptMatch ? decodeURIComponent(receiptMatch[1] ?? '') : null;
+
+  const loadOutletMeta = useCallback(async () => {
+    try {
+      const res = await fetch('/api/v1/public/catalog');
+      if (!res.ok) return;
+      const body = (await res.json()) as { outlet?: { name?: string } };
+      if (body.outlet?.name?.trim()) {
+        setOutletName(body.outlet.name.trim());
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }, []);
+
+  const refreshIngredientsOnly = useCallback(async () => {
+    try {
+      const iRes = await api.getIngredients();
+      setIngredients(iRes.ingredients);
+    } catch {
+      // Silent background refresh
+    }
+  }, []);
 
   const refreshData = useCallback(async () => {
     setLoadingData(true);
@@ -115,6 +143,7 @@ export function App() {
       const [mRes, iRes] = await Promise.all([api.getMenuItems(), api.getIngredients()]);
       setMenus(mRes.menuItems);
       setIngredients(iRes.ingredients);
+      void loadOutletMeta();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memuat data dari server API';
       setLoadError(msg);
@@ -125,7 +154,7 @@ export function App() {
     } finally {
       setLoadingData(false);
     }
-  }, []);
+  }, [loadOutletMeta]);
 
   useEffect(() => {
     if (!isAdminRoute) return;
@@ -155,16 +184,25 @@ export function App() {
     }
   }, [user, authChecked, isAdminRoute, refreshData]);
 
+  // Decouple SSE: order.updated refreshes only lightweight ingredients (avoids re-downloading 2MB Base64 menu images)
   useRealtimeRefresh(
-    ['order.updated', 'master.changed'],
+    ['master.changed'],
     refreshData,
     Boolean(user && authChecked && isAdminRoute)
   );
+  useRealtimeRefresh(
+    ['order.updated'],
+    refreshIngredientsOnly,
+    Boolean(user && authChecked && isAdminRoute)
+  );
 
-  const handleNavigate = useCallback((next: AdminScreenId) => {
-    setScreen(next);
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, []);
+  const handleNavigate = useCallback(
+    (next: AdminScreenId) => {
+      const targetPath = ADMIN_SCREEN_PATHS[next] ?? '/admin';
+      navigatePath(targetPath);
+    },
+    [navigatePath]
+  );
 
   const handleLogout = () => {
     void api.logout().catch(() => {});
@@ -173,17 +211,18 @@ export function App() {
     setUser(null);
     setMenus([]);
     setIngredients([]);
+    navigatePath('/admin');
   };
 
   useEffect(() => {
     if (receiptToken) {
-      document.title = 'Struk Digital - Coffee & Cue Makassar';
+      document.title = `Struk Digital - ${outletName}`;
     } else if (isAdminRoute) {
-      document.title = 'Panel Pengelola - Coffee & Cue Makassar';
+      document.title = `Panel Pengelola - ${outletName}`;
     } else {
-      document.title = 'Coffee & Cue Makassar - Coffee & Billiard Lounge';
+      document.title = `${outletName} - Coffee & Billiard Lounge`;
     }
-  }, [receiptToken, isAdminRoute]);
+  }, [receiptToken, isAdminRoute, outletName]);
 
   if (receiptToken) {
     return (
@@ -212,7 +251,6 @@ export function App() {
           setPlayAdminIntro(true);
           setUser(loggedInUser);
           setAuthChecked(true);
-          setScreen('A2');
         }}
       />
     );
@@ -228,6 +266,7 @@ export function App() {
         activeScreen={screen}
         onNavigate={handleNavigate}
         user={user}
+        outletName={outletName}
         onLogout={handleLogout}
         playIntroOnMount={playAdminIntro}
         onIntroComplete={() => setPlayAdminIntro(false)}
@@ -279,7 +318,7 @@ export function App() {
                 onRefresh={refreshData}
                 onOpenRecipe={(menuId) => {
                   setSelectedRecipeMenuId(menuId);
-                  setScreen('A4');
+                  handleNavigate('A4');
                 }}
               />
             )}
@@ -301,12 +340,17 @@ export function App() {
                   setSelectedPurchaseIngredientId(ingredientId);
                   handleNavigate('A6');
                 }}
+                onOpenOrder={(orderCode) => {
+                  setSelectedOrderSearch(orderCode);
+                  handleNavigate('A10');
+                }}
               />
             )}
 
             {screen === 'A6' && (
               <A6Purchases
                 ingredients={ingredients}
+                menus={menus}
                 initialIngredientId={selectedPurchaseIngredientId}
                 onRefresh={refreshData}
               />
@@ -316,17 +360,24 @@ export function App() {
               <A7OpnameWaste ingredients={ingredients} onRefresh={refreshData} />
             )}
 
-            {screen === 'A8' && <A8TablesRates />}
+            {screen === 'A8' && <A8TablesRates currentUser={user} />}
 
             {screen === 'A9' && <A9Reports />}
 
-            {screen === 'A10' && <A10OrderHistory />}
+            {screen === 'A10' && (
+              <A10OrderHistory
+                initialSearch={selectedOrderSearch}
+                onConsumeInitialSearch={() => setSelectedOrderSearch(undefined)}
+              />
+            )}
 
             {screen === 'A11' && <A11ActivityLogs />}
 
-            {screen === 'A12' && <A12UsersSettings currentUser={user} />}
+            {screen === 'A12' && (
+              <A12UsersSettings currentUser={user} onSettingsSaved={() => void loadOutletMeta()} />
+            )}
 
-            {screen === 'A13' && <A13Devices />}
+            {screen === 'A13' && <A13Devices onOpenActivityLogs={() => handleNavigate('A11')} />}
           </Suspense>
         )}
       </AdminShell>

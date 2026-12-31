@@ -1,7 +1,35 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ClipboardCheck, Flame } from 'lucide-react';
+import { ClipboardCheck, Flame, Search } from 'lucide-react';
 import { api, formatNumber, formatRp, type ApiIngredient } from '../lib/api.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
+
+interface WasteUnitPreset {
+  id: string;
+  label: string;
+  factor: number;
+}
+
+function getWasteUnitPresets(baseUnit: string): WasteUnitPreset[] {
+  if (baseUnit === 'g') {
+    return [
+      { id: 'g', label: 'gram (1 g)', factor: 1 },
+      { id: 'kg', label: 'kg (1.000 g)', factor: 1000 },
+      { id: 'pack500', label: 'Pack 500 g', factor: 500 },
+    ];
+  }
+  if (baseUnit === 'ml') {
+    return [
+      { id: 'ml', label: 'ml (1 ml)', factor: 1 },
+      { id: 'liter', label: 'Liter (1.000 ml)', factor: 1000 },
+      { id: 'botol750', label: 'Botol 750 ml', factor: 750 },
+    ];
+  }
+  return [
+    { id: 'pcs', label: `${baseUnit} (x1)`, factor: 1 },
+    { id: 'lusin', label: `Lusin (12 ${baseUnit})`, factor: 12 },
+    { id: 'dus24', label: `Dus (24 ${baseUnit})`, factor: 24 },
+  ];
+}
 
 interface A7OpnameWasteProps {
   ingredients: ApiIngredient[];
@@ -14,11 +42,13 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
   // Store ONLY rows explicitly edited by the user so live cashier SSE stock sales never
   // create false positive variances on untouched ingredients.
   const [editedPhysicalMap, setEditedPhysicalMap] = useState<Record<string, string>>({});
+  const [opnameSearch, setOpnameSearch] = useState('');
   const [opnameNote, setOpnameNote] = useState('');
   const [confirmOpnameOpen, setConfirmOpnameOpen] = useState(false);
 
   // Waste state
   const [ingredientId, setIngredientId] = useState(ingredients[0]?.id ?? '');
+  const [wastePresetId, setWastePresetId] = useState('g');
   const [wasteQtyText, setWasteQtyText] = useState('');
   const [wasteNote, setWasteNote] = useState('');
 
@@ -31,7 +61,36 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
     }
   }, [ingredients, ingredientId]);
 
+  useEffect(() => {
+    if (!confirmOpnameOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) setConfirmOpnameOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmOpnameOpen, saving]);
+
   const selectedWasteIng = ingredients.find((i) => i.id === ingredientId) ?? ingredients[0];
+  const wastePresets = useMemo(
+    () => getWasteUnitPresets(selectedWasteIng?.baseUnit ?? 'g'),
+    [selectedWasteIng?.baseUnit]
+  );
+
+  useEffect(() => {
+    const first = wastePresets[0];
+    if (first) setWastePresetId(first.id);
+  }, [selectedWasteIng?.id, wastePresets]);
+
+  const activeWastePreset =
+    wastePresets.find((p) => p.id === wastePresetId) ?? wastePresets[0] ?? { id: 'base', label: '1', factor: 1 };
+  const wasteRawQty = Math.max(0, Number.parseFloat(wasteQtyText) || 0);
+  const wasteBaseQty = Math.round(wasteRawQty * activeWastePreset.factor * 1000) / 1000;
+
+  const filteredOpnameIngredients = useMemo(() => {
+    const q = opnameSearch.trim().toLowerCase();
+    if (!q) return ingredients;
+    return ingredients.filter((ing) => ing.name.toLowerCase().includes(q));
+  }, [ingredients, opnameSearch]);
 
   const changedCounts = useMemo(() => {
     return ingredients.flatMap((ing) => {
@@ -97,14 +156,13 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
 
   const handleWasteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedWasteIng) return;
-    const numericQty = Math.max(0, Number.parseFloat(wasteQtyText) || 0);
-    if (numericQty <= 0) {
-      setToast({ type: 'err', text: 'Jumlah waste harus lebih dari 0.' });
+    if (!selectedWasteIng || saving) return;
+    if (wasteBaseQty <= 0) {
+      setToast({ type: 'err', text: 'Jumlah bahan rusak harus lebih dari 0.' });
       return;
     }
     if (!wasteNote.trim()) {
-      setToast({ type: 'err', text: 'Alasan waste wajib diisi.' });
+      setToast({ type: 'err', text: 'Alasan bahan rusak wajib diisi.' });
       return;
     }
     setSaving(true);
@@ -112,20 +170,20 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
     try {
       const res = await api.createWaste({
         ingredientId: selectedWasteIng.id,
-        qty: numericQty,
+        qty: wasteBaseQty,
         note: wasteNote.trim(),
       });
       setWasteQtyText('');
       setWasteNote('');
       setToast({
         type: 'ok',
-        text: `Waste ${selectedWasteIng.name} (-${formatNumber(numericQty)} ${selectedWasteIng.baseUnit}) tercatat. Saldo baru: ${formatNumber(res.newBalance)} ${selectedWasteIng.baseUnit}.`,
+        text: `Bahan rusak ${selectedWasteIng.name} (-${formatNumber(wasteBaseQty)} ${selectedWasteIng.baseUnit}) tercatat. Saldo baru: ${formatNumber(res.newBalance)} ${selectedWasteIng.baseUnit}.`,
       });
       await onRefresh();
     } catch (err) {
       setToast({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Gagal mencatat waste bahan',
+        text: err instanceof Error ? err.message : 'Gagal mencatat bahan rusak',
       });
     } finally {
       setSaving(false);
@@ -173,7 +231,7 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
             }`}
           >
             <Flame className="w-3.5 h-3.5" />
-            <span>Catat Waste</span>
+            <span>Catat Bahan Rusak</span>
           </button>
         </div>
       </section>
@@ -198,17 +256,27 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
                 tidak akan diubah sehingga aman meski kasir sedang bertransaksi.
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#5e4d41] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={opnameSearch}
+                  onChange={(e) => setOpnameSearch(e.target.value)}
+                  placeholder="Cari nama bahan..."
+                  className="w-48 rounded-full bg-white border border-[#2a1d15]/15 pl-8 pr-3 py-1.5 text-xs"
+                />
+              </div>
               {Object.keys(editedPhysicalMap).length > 0 && (
                 <button
                   type="button"
                   onClick={() => setEditedPhysicalMap({})}
-                  className="rounded-full border border-[#2a1d15]/15 bg-white px-3 py-1 text-xs font-semibold text-[#594336] hover:bg-[#fbf5ec] cursor-pointer"
+                  className="rounded-full border border-[#2a1d15]/15 bg-white px-3 py-1.5 text-xs font-semibold text-[#594336] hover:bg-[#fbf5ec] cursor-pointer"
                 >
                   Reset Input
                 </button>
               )}
-              <span className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-3 py-1 text-xs font-semibold tabular-nums">
+              <span className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-3 py-1.5 text-xs font-semibold tabular-nums">
                 {changedCounts.length} bahan berubah
               </span>
             </div>
@@ -225,7 +293,14 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#2a1d15]/8">
-                {ingredients.map((ing) => {
+                {filteredOpnameIngredients.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-8 text-center text-xs text-[#5e4d41]">
+                      Tidak ada bahan baku yang cocok dengan pencarian &ldquo;{opnameSearch}&rdquo;.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredOpnameIngredients.map((ing) => {
                   const raw = editedPhysicalMap[ing.id] ?? '';
                   const hasInput = raw.trim() !== '';
                   const parsed = hasInput ? Number.parseFloat(raw) : Number.NaN;
@@ -276,12 +351,12 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
                             </div>
                           </div>
                         ) : (
-                          <span className="text-[#8a786b] font-normal">Tidak berubah</span>
+                          <span className="text-[#5e4d41] font-normal">Tidak berubah</span>
                         )}
                       </td>
                     </tr>
                   );
-                })}
+                }))}
               </tbody>
             </table>
           </div>
@@ -390,17 +465,17 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
       ) : (
         <form onSubmit={handleWasteSubmit} className="admin-card max-w-2xl p-6 space-y-4">
           <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
-            Catat Bahan Rusak / Tumpah (Waste)
+            Catat Bahan Rusak / Tumpah
           </h2>
 
           <div>
-            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
+            <label className="block text-[11px] font-semibold uppercase text-[#5e4d41] mb-1">
               Bahan Baku
             </label>
             <select
               value={selectedWasteIng?.id ?? ''}
               onChange={(e) => setIngredientId(e.target.value)}
-              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs font-semibold outline-none"
+              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs font-semibold"
             >
               {ingredients.map((ing) => (
                 <option key={ing.id} value={ing.id}>
@@ -410,25 +485,53 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
             </select>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
-              Jumlah Waste ({selectedWasteIng?.baseUnit ?? ''})
-            </label>
-            <input
-              type="number"
-              min={0.01}
-              step="any"
-              required
-              value={wasteQtyText}
-              onChange={(e) => setWasteQtyText(e.target.value)}
-              placeholder="Contoh: 250"
-              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm font-bold tabular-nums outline-none"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold uppercase text-[#5e4d41] mb-1">
+                Satuan Kemasan
+              </label>
+              <select
+                value={wastePresetId}
+                onChange={(e) => setWastePresetId(e.target.value)}
+                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs font-semibold"
+              >
+                {wastePresets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold uppercase text-[#5e4d41] mb-1">
+                Jumlah Bahan Rusak
+              </label>
+              <input
+                type="number"
+                min={0.01}
+                step="any"
+                required
+                value={wasteQtyText}
+                onChange={(e) => setWasteQtyText(e.target.value)}
+                placeholder="Contoh: 1 atau 250"
+                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm font-bold tabular-nums"
+              />
+            </div>
           </div>
 
+          {selectedWasteIng && wasteBaseQty > 0 && (
+            <div className="rounded-xl bg-amber-500/12 border border-amber-600/25 px-3.5 py-2 text-xs text-amber-950 font-medium tabular-nums">
+              Stok akan dikurangi:{' '}
+              <strong>
+                -{formatNumber(wasteBaseQty)} {selectedWasteIng.baseUnit}
+              </strong>{' '}
+              (Est. nilai {formatRp(Math.round((wasteBaseQty * selectedWasteIng.avgCostPer1000) / 1000))})
+            </div>
+          )}
+
           <div>
-            <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
-              Alasan Waste (Wajib)
+            <label className="block text-[11px] font-semibold uppercase text-[#5e4d41] mb-1">
+              Alasan Bahan Rusak (Wajib)
             </label>
             <input
               type="text"
@@ -436,7 +539,7 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
               value={wasteNote}
               onChange={(e) => setWasteNote(e.target.value)}
               placeholder="Contoh: Susu kedaluwarsa / tumpah saat steaming"
-              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs outline-none"
+              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs"
             />
           </div>
 
@@ -446,7 +549,7 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
             className="w-full min-h-[46px] rounded-full text-xs font-bold text-[#3b1a08] shadow-md disabled:opacity-50 cursor-pointer"
             style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
           >
-            {saving ? 'Menyimpan...' : 'Catat Waste'}
+            {saving ? 'Menyimpan...' : 'Simpan Catatan Bahan Rusak'}
           </button>
         </form>
       )}

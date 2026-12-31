@@ -188,6 +188,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
   app.get('/api/v1/stock/movements', async (c) => {
     await requirePermission(c, 'admin:stock');
     const ingredientId = c.req.query('ingredientId');
+    const typeFilter = c.req.query('type');
     const cursor = c.req.query('cursor');
     const rawLimit = Number(c.req.query('limit') ?? '50');
     const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 200) : 50;
@@ -195,6 +196,17 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
     const conditions = [];
     if (ingredientId) {
       conditions.push(eq(stockMovements.ingredientId, ingredientId));
+    }
+    if (
+      typeFilter &&
+      ['purchase', 'sale', 'void_return', 'waste', 'adjustment'].includes(typeFilter)
+    ) {
+      conditions.push(
+        eq(
+          stockMovements.type,
+          typeFilter as 'purchase' | 'sale' | 'void_return' | 'waste' | 'adjustment'
+        )
+      );
     }
     if (cursor) {
       const sepIdx = cursor.indexOf('|');

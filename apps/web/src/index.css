@@ -210,6 +210,20 @@
     margin: 0 auto !important;
   }
 
+  .receipt-print-card.receipt-width-58 {
+    width: 58mm !important;
+    max-width: 58mm !important;
+    padding: 3mm !important;
+    font-size: 9.5px !important;
+  }
+
+  .receipt-print-card.receipt-width-80 {
+    width: 80mm !important;
+    max-width: 80mm !important;
+    padding: 4mm !important;
+    font-size: 11px !important;
+  }
+
   .admin-hero {
     background: #f8f3ed !important;
     color: #1e130d !important;

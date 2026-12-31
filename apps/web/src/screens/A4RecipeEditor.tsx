@@ -42,7 +42,9 @@ export function A4RecipeEditor({
   );
   const [sortByMargin, setSortByMargin] = useState(false);
   const [draftLines, setDraftLines] = useState<Array<{ ingredientId: string; qty: number }>>([]);
+  const [qtyTexts, setQtyTexts] = useState<Record<string, string>>({});
   const [draftPrice, setDraftPrice] = useState<number>(0);
+  const [pendingSwitchMenuId, setPendingSwitchMenuId] = useState<string | null>(null);
   const [newIngredientId, setNewIngredientId] = useState('');
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
@@ -78,14 +80,34 @@ export function A4RecipeEditor({
   useEffect(() => {
     if (!currentMenu) return;
     setSelectedMenuId(currentMenu.id);
-    setDraftLines(
-      currentMenu.recipeLines.map((rl) => ({
-        ingredientId: rl.ingredientId,
-        qty: rl.qty,
-      }))
-    );
+    const nextLines = currentMenu.recipeLines.map((rl) => ({
+      ingredientId: rl.ingredientId,
+      qty: rl.qty,
+    }));
+    setDraftLines(nextLines);
+    setQtyTexts(Object.fromEntries(nextLines.map((l) => [l.ingredientId, String(l.qty)])));
     setDraftPrice(currentMenu.price);
+    setPendingSwitchMenuId(null);
   }, [currentMenu?.id]);
+
+  const isDirty = useMemo(() => {
+    if (!currentMenu) return false;
+    if (draftPrice !== currentMenu.price) return true;
+    if (draftLines.length !== currentMenu.recipeLines.length) return true;
+    return draftLines.some((dl, idx) => {
+      const orig = currentMenu.recipeLines[idx];
+      return !orig || orig.ingredientId !== dl.ingredientId || Math.abs(orig.qty - dl.qty) > 0.0001;
+    });
+  }, [currentMenu, draftPrice, draftLines]);
+
+  const requestSelectMenu = (nextId: string) => {
+    if (nextId === currentMenu?.id) return;
+    if (isDirty) {
+      setPendingSwitchMenuId(nextId);
+      return;
+    }
+    setSelectedMenuId(nextId);
+  };
 
   const liveHpp = useMemo(
     () =>
@@ -110,8 +132,8 @@ export function A4RecipeEditor({
 
   if (!currentMenu) {
     return (
-      <div className="admin-card p-10 text-center text-sm text-[#8a786b]">
-        Belum ada menu tersedia. Tambahkan menu di layar A3 terlebih dahulu.
+      <div className="admin-card p-10 text-center text-sm text-[#5e4d41]">
+        Belum ada menu tersedia. Tambahkan menu di tab Daftar Menu terlebih dahulu.
       </div>
     );
   }
@@ -142,10 +164,11 @@ export function A4RecipeEditor({
     const ing = ingredientMap.get(targetId);
     const defaultQty = ing?.baseUnit === 'pcs' ? 1 : 20;
     setDraftLines((prev) => [...prev, { ingredientId: targetId, qty: defaultQty }]);
+    setQtyTexts((prev) => ({ ...prev, [targetId]: String(defaultQty) }));
     setNewIngredientId('');
   };
 
-  const handleSave = async () => {
+  const handleSave = async (switchAfterToId?: string) => {
     setSaving(true);
     try {
       if (draftPrice !== currentMenu.price) {
@@ -158,6 +181,10 @@ export function A4RecipeEditor({
         text: `Resep & harga jual ${currentMenu.name} berhasil disimpan.`,
       });
       window.setTimeout(() => setToast(null), 3200);
+      if (switchAfterToId) {
+        setPendingSwitchMenuId(null);
+        setSelectedMenuId(switchAfterToId);
+      }
     } catch (err) {
       setToast({
         tone: 'error',
@@ -204,12 +231,12 @@ export function A4RecipeEditor({
           <button
             type="button"
             disabled={saving}
-            onClick={handleSave}
+            onClick={() => void handleSave()}
             className="min-h-[42px] px-5 rounded-full text-xs font-semibold text-[#3b1a08] inline-flex items-center gap-1.5 shadow-[0_8px_20px_-8px_rgba(201,134,74,0.85)] hover:-translate-y-0.5 active:scale-95 transition-transform disabled:opacity-50 cursor-pointer"
             style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{saving ? 'Menyimpan...' : 'Simpan Resep'}</span>
+            <span>{saving ? 'Menyimpan...' : isDirty ? 'Simpan Perubahan' : 'Simpan Resep'}</span>
           </button>
         </div>
       </motion.section>
@@ -228,6 +255,48 @@ export function A4RecipeEditor({
             />
           </motion.div>
         )}
+        {pendingSwitchMenuId && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            role="alert"
+            className="px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-600/35 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2.5"
+          >
+            <span className="font-semibold">
+              Ada perubahan resep atau harga pada <strong>{currentMenu.name}</strong> yang belum
+              disimpan.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleSave(pendingSwitchMenuId)}
+                className="rounded-full bg-[#3a2619] text-[#fbf1e6] px-3.5 py-1.5 font-semibold cursor-pointer disabled:opacity-50"
+              >
+                Simpan &amp; Pindah
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingSwitchMenuId;
+                  setPendingSwitchMenuId(null);
+                  setSelectedMenuId(target);
+                }}
+                className="rounded-full bg-rose-600/15 text-rose-800 px-3.5 py-1.5 font-semibold cursor-pointer"
+              >
+                Buang Perubahan
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingSwitchMenuId(null)}
+                className="rounded-full bg-white/80 text-[#5e4d41] px-3 py-1.5 font-semibold cursor-pointer"
+              >
+                Batal
+              </button>
+            </div>
+          </motion.div>
+        )}
         {undoRemovedLine && (
           <motion.div
             initial={{ opacity: 0, y: -6 }}
@@ -236,7 +305,7 @@ export function A4RecipeEditor({
             className="px-4 py-2.5 rounded-2xl bg-[#3a2619] text-[#fbf1e6] text-xs font-semibold flex items-center justify-between gap-3"
           >
             <span>
-              <strong>{undoRemovedLine.name}</strong> dihapus dari draf resep (belum disimpan ke server).
+              <strong>{undoRemovedLine.name}</strong> dihapus dari draf resep (belum disimpan).
             </span>
             <button
               type="button"
@@ -286,7 +355,7 @@ export function A4RecipeEditor({
               <button
                 type="button"
                 aria-label="Kurangi harga Rp1.000"
-                onClick={() => setDraftPrice((p) => Math.max(5000, p - 1000))}
+                onClick={() => setDraftPrice((p) => Math.max(0, p - 1000))}
                 className="w-8 h-8 rounded-full bg-[#2a1d15]/6 hover:bg-[#2a1d15]/12 grid place-items-center text-[#2a1d15] cursor-pointer"
               >
                 <Minus className="w-3.5 h-3.5" />
@@ -366,7 +435,7 @@ export function A4RecipeEditor({
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => setSelectedMenuId(m.id)}
+                  onClick={() => requestSelectMenu(m.id)}
                   className={`w-full rounded-2xl p-3 text-left transition cursor-pointer ${
                     active
                       ? 'bg-[#3a2619] text-[#fbf1e6] shadow-md'
@@ -375,13 +444,25 @@ export function A4RecipeEditor({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-sm truncate">{m.name}</span>
-                    <span
-                      className={`text-xs font-bold tabular-nums ${
-                        active ? 'text-[#f0cfa6]' : 'text-[#163B28]'
-                      }`}
-                    >
-                      {m.marginPercent.toFixed(0)}%
-                    </span>
+                    {m.recipeLines.length === 0 ? (
+                      <span
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                          active
+                            ? 'bg-amber-400/20 text-[#f0cfa6]'
+                            : 'bg-amber-500/18 text-amber-900'
+                        }`}
+                      >
+                        Belum diatur
+                      </span>
+                    ) : (
+                      <span
+                        className={`text-xs font-bold tabular-nums ${
+                          active ? 'text-[#f0cfa6]' : 'text-[#163B28]'
+                        }`}
+                      >
+                        {m.marginPercent.toFixed(0)}%
+                      </span>
+                    )}
                   </div>
                   <div
                     className={`mt-1 flex justify-between text-[11px] tabular-nums ${
@@ -436,44 +517,71 @@ export function A4RecipeEditor({
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            const nextVal = Math.max(0.5, Math.round((line.qty - 1) * 10) / 10);
                             setDraftLines((prev) =>
                               prev.map((l) =>
-                                l.ingredientId === line.ingredientId
-                                  ? { ...l, qty: Math.max(1, l.qty - 1) }
-                                  : l
+                                l.ingredientId === line.ingredientId ? { ...l, qty: nextVal } : l
                               )
-                            )
-                          }
+                            );
+                            setQtyTexts((prev) => ({
+                              ...prev,
+                              [line.ingredientId]: String(nextVal),
+                            }));
+                          }}
                           className="w-8 h-8 rounded-full bg-[#2a1d15]/8 hover:bg-[#2a1d15]/14 grid place-items-center cursor-pointer"
                         >
                           <Minus className="w-3.5 h-3.5" />
                         </button>
                         <input
-                          type="number"
-                          min={0.5}
-                          step={1}
-                          value={line.qty}
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`Takaran ${ing?.name ?? 'bahan'}`}
+                          value={qtyTexts[line.ingredientId] ?? String(line.qty)}
                           onChange={(e) => {
-                            const v = Math.max(0.5, Number(e.target.value) || 0.5);
+                            const raw = e.target.value.replace(',', '.');
+                            if (!/^\d*\.?\d*$/.test(raw)) return;
+                            setQtyTexts((prev) => ({ ...prev, [line.ingredientId]: raw }));
+                            const parsed = Number.parseFloat(raw);
+                            if (Number.isFinite(parsed) && parsed > 0) {
+                              setDraftLines((prev) =>
+                                prev.map((l) =>
+                                  l.ingredientId === line.ingredientId ? { ...l, qty: parsed } : l
+                                )
+                              );
+                            }
+                          }}
+                          onBlur={() => {
+                            const raw = qtyTexts[line.ingredientId] ?? '';
+                            const parsed = Number.parseFloat(raw);
+                            const safe = Number.isFinite(parsed) && parsed >= 0.1 ? parsed : 0.5;
                             setDraftLines((prev) =>
                               prev.map((l) =>
-                                l.ingredientId === line.ingredientId ? { ...l, qty: v } : l
+                                l.ingredientId === line.ingredientId ? { ...l, qty: safe } : l
                               )
                             );
+                            setQtyTexts((prev) => ({
+                              ...prev,
+                              [line.ingredientId]: String(safe),
+                            }));
                           }}
                           className="w-16 rounded-xl bg-white border border-[#2a1d15]/15 py-1 text-center text-xs font-bold tabular-nums"
                         />
-                        <span className="text-xs text-[#8a786b] w-7">{ing?.baseUnit}</span>
+                        <span className="text-xs text-[#5e4d41] w-7">{ing?.baseUnit}</span>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            const nextVal = Math.round((line.qty + 1) * 10) / 10;
                             setDraftLines((prev) =>
                               prev.map((l) =>
-                                l.ingredientId === line.ingredientId ? { ...l, qty: l.qty + 1 } : l
+                                l.ingredientId === line.ingredientId ? { ...l, qty: nextVal } : l
                               )
-                            )
-                          }
+                            );
+                            setQtyTexts((prev) => ({
+                              ...prev,
+                              [line.ingredientId]: String(nextVal),
+                            }));
+                          }}
                           className="w-8 h-8 rounded-full bg-[#D9A66C] text-[#1A100A] grid place-items-center cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />

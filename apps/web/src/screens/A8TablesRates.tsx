@@ -1,25 +1,43 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Clock, Pencil, Plus, Radio, Trash2 } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Clock, Pencil, Plus, Radio, Save, Trash2 } from 'lucide-react';
 import { findRateCoverageGaps, parseTimeToOpMinutes } from '@coffee-and-cue/shared';
 import {
   api,
   formatRp,
   type ApiPlayTable,
   type ApiRatePlan,
+  type AuthUser,
 } from '../lib/api.js';
+import { FeedbackBanner } from '../components/FeedbackBanner.js';
 import { useRealtimeConnected, useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
+
+interface A8TablesRatesProps {
+  currentUser?: AuthUser;
+}
+
+const DAY_TYPE_LABELS: Record<'weekday' | 'weekend' | 'all', string> = {
+  weekday: 'Hari Kerja',
+  weekend: 'Akhir Pekan',
+  all: 'Semua Hari',
+};
 
 function formatTickMinute(opMin: number): string {
   const wrapped = ((opMin % 1440) + 1440) % 1440;
   return `${String(Math.floor(wrapped / 60)).padStart(2, '0')}:${String(wrapped % 60).padStart(2, '0')}`;
 }
 
-export function A8TablesRates() {
+export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
+  const isOwner = currentUser?.role === 'owner';
   const [tables, setTables] = useState<ApiPlayTable[]>([]);
   const [ratePlans, setRatePlans] = useState<ApiRatePlan[]>([]);
   const [openTime, setOpenTime] = useState('10:00');
   const [closeTime, setCloseTime] = useState('02:00');
   const [dayStartHour, setDayStartHour] = useState(6);
+  const [sessionMinMinutes, setSessionMinMinutes] = useState('60');
+  const [sessionRoundUpMinutes, setSessionRoundUpMinutes] = useState('15');
+  const [holidaysText, setHolidaysText] = useState('');
+  const [showRulesPanel, setShowRulesPanel] = useState(false);
+  const [savingRules, setSavingRules] = useState(false);
   const [previewTableType, setPreviewTableType] = useState<'regular' | 'vip'>('regular');
   const [previewDayType, setPreviewDayType] = useState<'weekday' | 'weekend'>('weekday');
   const sseConnected = useRealtimeConnected(true);
@@ -28,14 +46,12 @@ export function A8TablesRates() {
   const [newCode, setNewCode] = useState('');
   const [newType, setNewType] = useState<'regular' | 'vip'>('regular');
   const [newTaxCategory, setNewTaxCategory] = useState<'hiburan' | 'hiburan_khusus'>('hiburan');
-  const [newRelayId, setNewRelayId] = useState('');
 
   // Edit Table state
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
   const [editTableCode, setEditTableCode] = useState('');
   const [editTableType, setEditTableType] = useState<'regular' | 'vip'>('regular');
   const [editTableTax, setEditTableTax] = useState<'hiburan' | 'hiburan_khusus'>('hiburan');
-  const [editTableRelay, setEditTableRelay] = useState('');
   const [editTableActive, setEditTableActive] = useState(true);
 
   // Add Rate Plan state
@@ -55,6 +71,7 @@ export function A8TablesRates() {
   const [editRpEnd, setEditRpEnd] = useState('18:00');
   const [editRpPriceText, setEditRpPriceText] = useState('45000');
 
+  const [busyAction, setBusyAction] = useState(false);
   const [confirmDelTableId, setConfirmDelTableId] = useState<string | null>(null);
   const [confirmDelPlanId, setConfirmDelPlanId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +91,15 @@ export function A8TablesRates() {
       if (typeof s.close_time === 'string' && s.close_time.trim()) setCloseTime(s.close_time.trim());
       if (typeof s.day_start_hour === 'number' && Number.isInteger(s.day_start_hour)) {
         setDayStartHour(s.day_start_hour);
+      }
+      if (typeof s.session_minimum_minutes === 'number') {
+        setSessionMinMinutes(String(s.session_minimum_minutes));
+      }
+      if (typeof s.session_round_up_minutes === 'number') {
+        setSessionRoundUpMinutes(String(s.session_round_up_minutes));
+      }
+      if (Array.isArray(s.holidays)) {
+        setHolidaysText(s.holidays.filter((v): v is string => typeof v === 'string').join(', '));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data meja dan tarif.');
@@ -96,19 +122,20 @@ export function A8TablesRates() {
   }, [openTime, closeTime, dayStartHour]);
 
   const timelineBlocks = useMemo(() => {
-    return ratePlans
-      .filter(
-        (p) =>
-          p.tableType === previewTableType &&
-          (p.dayType === previewDayType || p.dayType === 'all')
-      )
-      .map((p) => {
-        const s = parseTimeToOpMinutes(p.startTime, dayStartHour);
-        const e = parseTimeToOpMinutes(p.endTime, dayStartHour);
-        const leftPct = Math.max(0, ((s - opWindow.startMin) / opWindow.span) * 100);
-        const widthPct = Math.min(100 - leftPct, Math.max(0, ((e - s) / opWindow.span) * 100));
-        return { plan: p, leftPct, widthPct };
-      });
+    const specificPlans = ratePlans.filter(
+      (p) => p.tableType === previewTableType && p.dayType === previewDayType
+    );
+    const fallbackAllPlans = ratePlans.filter(
+      (p) => p.tableType === previewTableType && p.dayType === 'all'
+    );
+    const activePlans = specificPlans.length > 0 ? specificPlans : fallbackAllPlans;
+    return activePlans.map((p) => {
+      const s = parseTimeToOpMinutes(p.startTime, dayStartHour);
+      const e = parseTimeToOpMinutes(p.endTime, dayStartHour);
+      const leftPct = Math.max(0, ((s - opWindow.startMin) / opWindow.span) * 100);
+      const widthPct = Math.min(100 - leftPct, Math.max(0, ((e - s) / opWindow.span) * 100));
+      return { plan: p, leftPct, widthPct };
+    });
   }, [ratePlans, previewTableType, previewDayType, dayStartHour, opWindow]);
 
   const allCoverageGaps = useMemo(
@@ -136,9 +163,47 @@ export function A8TablesRates() {
     [allCoverageGaps, previewTableType, previewDayType, opWindow]
   );
 
+  const handleSaveBilliardRules = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isOwner || savingRules) return;
+    const minM = Number.parseInt(sessionMinMinutes, 10);
+    const roundM = Number.parseInt(sessionRoundUpMinutes, 10);
+    if (!Number.isInteger(minM) || minM < 1 || minM > 480) {
+      setError('Minimum durasi sesi harus antara 1 sampai 480 menit.');
+      return;
+    }
+    if (!Number.isInteger(roundM) || roundM < 1 || roundM > 120) {
+      setError('Pembulatan sesi harus antara 1 sampai 120 menit.');
+      return;
+    }
+    const holidays = holidaysText
+      .split(/[\n,]+/)
+      .map((v) => v.trim())
+      .filter((v) => /^\d{4}-\d{2}-\d{2}$/.test(v));
+    setSavingRules(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.putSettingsBulk([
+        { key: 'open_time', value: openTime },
+        { key: 'close_time', value: closeTime },
+        { key: 'session_minimum_minutes', value: minM },
+        { key: 'session_round_up_minutes', value: roundM },
+        { key: 'holidays', value: holidays },
+      ]);
+      setNotice('Aturan jam buka biliar, pembulatan durasi, dan daftar hari libur tersimpan.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan aturan biliar.');
+    } finally {
+      setSavingRules(false);
+    }
+  };
+
   const handleAddTable = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCode.trim()) return;
+    if (!newCode.trim() || busyAction) return;
+    setBusyAction(true);
     setError(null);
     setNotice(null);
     try {
@@ -146,15 +211,15 @@ export function A8TablesRates() {
         code: newCode.trim().toUpperCase(),
         type: newType,
         taxCategory: newTaxCategory,
-        relayId: newRelayId.trim() || null,
         active: true,
       });
       setNewCode('');
-      setNewRelayId('');
-      setNotice('Meja baru ditambahkan dan disiarkan ke POS.');
+      setNotice('Meja baru ditambahkan dan disiarkan ke kasir.');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menambah meja');
+    } finally {
+      setBusyAction(false);
     }
   };
 
@@ -163,14 +228,14 @@ export function A8TablesRates() {
     setEditTableCode(t.code);
     setEditTableType(t.type);
     setEditTableTax(t.taxCategory ?? 'hiburan');
-    setEditTableRelay(t.relayId ?? '');
     setEditTableActive(t.active);
     setError(null);
   };
 
   const handleSaveTableEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingTableId || !editTableCode.trim()) return;
+    if (!editingTableId || !editTableCode.trim() || busyAction) return;
+    setBusyAction(true);
     setError(null);
     setNotice(null);
     try {
@@ -178,7 +243,6 @@ export function A8TablesRates() {
         code: editTableCode.trim().toUpperCase(),
         type: editTableType,
         taxCategory: editTableTax,
-        relayId: editTableRelay.trim() || null,
         active: editTableActive,
       });
       setEditingTableId(null);
@@ -186,6 +250,8 @@ export function A8TablesRates() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui meja');
+    } finally {
+      setBusyAction(false);
     }
   };
 
@@ -202,9 +268,10 @@ export function A8TablesRates() {
 
   const handleSavePlanEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPlanId) return;
+    if (!editingPlanId || busyAction) return;
     const pricePerHour = Number.parseInt(editRpPriceText.replace(/\D/g, '') || '0', 10);
     if (!editRpName.trim() || pricePerHour <= 0) return;
+    setBusyAction(true);
     setError(null);
     setNotice(null);
     try {
@@ -221,16 +288,20 @@ export function A8TablesRates() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui paket tarif');
+    } finally {
+      setBusyAction(false);
     }
   };
 
   const handleDeleteTable = async (t: ApiPlayTable) => {
+    if (busyAction) return;
     if (confirmDelTableId !== t.id) {
       setConfirmDelTableId(t.id);
       window.setTimeout(() => setConfirmDelTableId((c) => (c === t.id ? null : c)), 4000);
       return;
     }
     setConfirmDelTableId(null);
+    setBusyAction(true);
     setError(null);
     try {
       await api.deleteTable(t.id);
@@ -238,13 +309,17 @@ export function A8TablesRates() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus meja');
+    } finally {
+      setBusyAction(false);
     }
   };
 
   const handleAddPlan = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyAction) return;
     const pricePerHour = Number.parseInt(rpPriceText.replace(/\D/g, '') || '0', 10);
     if (!rpName.trim() || pricePerHour <= 0) return;
+    setBusyAction(true);
     setError(null);
     setNotice(null);
     try {
@@ -261,16 +336,20 @@ export function A8TablesRates() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Tarif tidak valid atau tumpang tindih');
+    } finally {
+      setBusyAction(false);
     }
   };
 
   const handleDeletePlan = async (p: ApiRatePlan) => {
+    if (busyAction) return;
     if (confirmDelPlanId !== p.id) {
       setConfirmDelPlanId(p.id);
       window.setTimeout(() => setConfirmDelPlanId((c) => (c === p.id ? null : c)), 4000);
       return;
     }
     setConfirmDelPlanId(null);
+    setBusyAction(true);
     setError(null);
     try {
       await api.deleteRatePlan(p.id);
@@ -278,6 +357,8 @@ export function A8TablesRates() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus tarif');
+    } finally {
+      setBusyAction(false);
     }
   };
 
@@ -313,15 +394,9 @@ export function A8TablesRates() {
         </span>
       </section>
 
-      {error && (
-        <div className="rounded-2xl bg-rose-600/12 border border-rose-600/25 px-4 py-3 text-xs font-semibold text-rose-800">
-          {error}
-        </div>
-      )}
+      {error && <FeedbackBanner tone="error" message={error} onDismiss={() => setError(null)} />}
       {notice && (
-        <div className="rounded-2xl bg-[#163B28] text-[#F5ECE2] px-4 py-2.5 text-xs font-semibold">
-          {notice}
-        </div>
+        <FeedbackBanner tone="success" message={notice} onDismiss={() => setNotice(null)} />
       )}
 
       {/* 24-Hour Operational Timeline Preview */}
@@ -436,6 +511,100 @@ export function A8TablesRates() {
               </div>
             </div>
           )}
+
+          {isOwner && (
+            <div className="mt-3 pt-3 border-t border-[#2a1d15]/10">
+              <button
+                type="button"
+                onClick={() => setShowRulesPanel((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7a4a2b] hover:text-[#2a1d15] cursor-pointer"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>
+                  {showRulesPanel
+                    ? 'Sembunyikan Aturan Jam, Pembulatan & Hari Libur'
+                    : 'Atur Jam Buka, Minimum Sesi, Pembulatan & Hari Libur'}
+                </span>
+              </button>
+              {showRulesPanel && (
+                <form
+                  onSubmit={handleSaveBilliardRules}
+                  className="mt-3 rounded-2xl bg-[#fbf5ec] border border-[#2a1d15]/10 p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 items-end"
+                >
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5e4d41] mb-1">
+                      Jam Buka
+                    </label>
+                    <input
+                      type="time"
+                      value={openTime}
+                      onChange={(e) => setOpenTime(e.target.value)}
+                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5e4d41] mb-1">
+                      Jam Tutup
+                    </label>
+                    <input
+                      type="time"
+                      value={closeTime}
+                      onChange={(e) => setCloseTime(e.target.value)}
+                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5e4d41] mb-1">
+                      Minimum Sesi (Menit)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={480}
+                      step={1}
+                      value={sessionMinMinutes}
+                      onChange={(e) => setSessionMinMinutes(e.target.value)}
+                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[#5e4d41] mb-1">
+                      Pembulatan (Menit)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      step={1}
+                      value={sessionRoundUpMinutes}
+                      onChange={(e) => setSessionRoundUpMinutes(e.target.value)}
+                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div className="col-span-2 sm:col-span-3">
+                    <label className="block text-[11px] font-semibold text-[#5e4d41] mb-1">
+                      Tanggal Hari Libur Nasional (tarif Akhir Pekan, pisahkan koma YYYY-MM-DD)
+                    </label>
+                    <input
+                      type="text"
+                      value={holidaysText}
+                      onChange={(e) => setHolidaysText(e.target.value)}
+                      placeholder="2026-01-01, 2026-08-17, 2026-12-25"
+                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs tabular-nums"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingRules}
+                    className="col-span-2 sm:col-span-1 min-h-[36px] rounded-xl bg-[#3a2619] text-[#f0cfa6] px-4 py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingRules ? 'Menyimpan...' : 'Simpan Aturan'}</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
@@ -471,18 +640,18 @@ export function A8TablesRates() {
               <option value="all">Semua Hari</option>
             </select>
             <input
-              type="text"
+              type="time"
               value={rpStart}
               onChange={(e) => setRpStart(e.target.value)}
-              placeholder="10:00"
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs tabular-nums outline-none"
+              aria-label="Jam mulai tarif"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs tabular-nums"
             />
             <input
-              type="text"
+              type="time"
               value={rpEnd}
               onChange={(e) => setRpEnd(e.target.value)}
-              placeholder="18:00"
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs tabular-nums outline-none"
+              aria-label="Jam selesai tarif"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs tabular-nums"
             />
             <input
               type="text"
@@ -490,15 +659,16 @@ export function A8TablesRates() {
               value={rpPriceText}
               onChange={(e) => setRpPriceText(e.target.value.replace(/\D/g, ''))}
               placeholder="Rp / jam"
-              className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums outline-none"
+              className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums"
             />
             <button
               type="submit"
-              className="col-span-3 rounded-xl text-xs font-bold text-[#3b1a08] inline-flex items-center justify-center gap-1 cursor-pointer"
+              disabled={busyAction}
+              className="col-span-3 rounded-xl text-xs font-bold text-[#3b1a08] inline-flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
               style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Paket Tarif</span>
+              <span>{busyAction ? 'Menyimpan...' : 'Tambah Paket Tarif'}</span>
             </button>
           </form>
 
@@ -562,9 +732,10 @@ export function A8TablesRates() {
               />
               <button
                 type="submit"
-                className="col-span-3 rounded-xl bg-[#3a2619] text-[#f0cfa6] text-xs font-bold py-1.5 cursor-pointer"
+                disabled={busyAction}
+                className="col-span-3 rounded-xl bg-[#3a2619] text-[#f0cfa6] text-xs font-bold py-1.5 disabled:opacity-50 cursor-pointer"
               >
-                Simpan Tarif
+                {busyAction ? 'Menyimpan...' : 'Simpan Tarif'}
               </button>
             </form>
           )}
@@ -574,8 +745,9 @@ export function A8TablesRates() {
               <div key={p.id} className="py-3 flex items-center justify-between gap-2">
                 <div>
                   <div className="font-semibold text-[#2a1d15]">{p.name}</div>
-                  <div className="text-[11px] text-[#8a786b] tabular-nums">
-                    {p.tableType.toUpperCase()} · {p.dayType} · {p.startTime}–{p.endTime}
+                  <div className="text-[11px] text-[#5e4d41] tabular-nums">
+                    {p.tableType === 'vip' ? 'VIP' : 'Reguler'} · {DAY_TYPE_LABELS[p.dayType]} ·{' '}
+                    {p.startTime}-{p.endTime}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -634,29 +806,18 @@ export function A8TablesRates() {
             <select
               value={newTaxCategory}
               onChange={(e) => setNewTaxCategory(e.target.value as 'hiburan' | 'hiburan_khusus')}
-              className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs"
             >
               <option value="hiburan">PBJT Hiburan</option>
               <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
             </select>
-            <details className="col-span-2 rounded-xl bg-[#2a1d15]/[0.03] border border-[#2a1d15]/10 px-3 py-2">
-              <summary className="text-[11px] font-semibold text-[#6a5546] cursor-pointer select-none">
-                Opsi Lanjutan (Kontrol Lampu Otomatis)
-              </summary>
-              <input
-                type="text"
-                value={newRelayId}
-                onChange={(e) => setNewRelayId(e.target.value)}
-                placeholder="ID sakelar lampu otomatis (opsional)"
-                className="mt-2 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-mono outline-none"
-              />
-            </details>
             <button
               type="submit"
-              className="col-span-2 rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3.5 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+              disabled={busyAction}
+              className="col-span-2 rounded-xl bg-[#3a2619] text-[#f0cfa6] px-3.5 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Meja Baru</span>
+              <span>{busyAction ? 'Menyimpan...' : 'Tambah Meja Baru'}</span>
             </button>
           </form>
 
@@ -698,21 +859,6 @@ export function A8TablesRates() {
                 <option value="hiburan">PBJT Hiburan</option>
                 <option value="hiburan_khusus">PBJT Hiburan Khusus</option>
               </select>
-              <details
-                open={Boolean(editTableRelay)}
-                className="col-span-2 rounded-xl bg-white/70 border border-[#2a1d15]/10 px-3 py-1.5"
-              >
-                <summary className="text-[11px] font-semibold text-[#6a5546] cursor-pointer select-none">
-                  Opsi Lanjutan (Kontrol Lampu Otomatis)
-                </summary>
-                <input
-                  type="text"
-                  value={editTableRelay}
-                  onChange={(e) => setEditTableRelay(e.target.value)}
-                  placeholder="ID sakelar lampu otomatis (opsional)"
-                  className="mt-2 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-mono outline-none"
-                />
-              </details>
               <label className="col-span-2 inline-flex items-center gap-2 text-xs font-semibold text-[#2a1d15]">
                 <input
                   type="checkbox"
@@ -723,9 +869,10 @@ export function A8TablesRates() {
               </label>
               <button
                 type="submit"
-                className="col-span-2 rounded-xl bg-[#3a2619] text-[#f0cfa6] py-1.5 text-xs font-bold cursor-pointer"
+                disabled={busyAction}
+                className="col-span-2 rounded-xl bg-[#3a2619] text-[#f0cfa6] py-1.5 text-xs font-bold disabled:opacity-50 cursor-pointer"
               >
-                Simpan Perubahan Meja
+                {busyAction ? 'Menyimpan...' : 'Simpan Perubahan Meja'}
               </button>
             </form>
           )}
@@ -740,27 +887,30 @@ export function A8TablesRates() {
                       ({t.type === 'vip' ? 'VIP' : 'Reguler'})
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#8a786b]">
-                    {t.status === 'occupied'
-                      ? t.activeSession?.plannedMinutes
-                        ? `Timer Mundur · Paket ${t.activeSession.plannedMinutes} mnt`
-                        : 'Waktu Bebas · Sedang bermain'
-                      : 'Tersedia'}
+                  <div className="text-[11px] text-[#5e4d41]">
+                    {!t.active
+                      ? 'Dinonaktifkan (tidak tampil di kasir)'
+                      : t.status === 'occupied'
+                        ? t.activeSession?.plannedMinutes
+                          ? `Timer Mundur · Paket ${t.activeSession.plannedMinutes} mnt`
+                          : 'Waktu Bebas · Sedang bermain'
+                        : 'Tersedia'}
                     {t.taxCategory
                       ? ` · ${t.taxCategory === 'hiburan_khusus' ? 'PBJT Hiburan Khusus' : 'PBJT Hiburan'}`
                       : ''}
-                    {t.relayId ? ` · Lampu Otomatis: ${t.relayId}` : ''}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                      t.status === 'occupied'
-                        ? 'bg-[#163B28]/18 text-[#163B28]'
-                        : 'bg-[#2a1d15]/8 text-[#594336]'
+                      !t.active
+                        ? 'bg-rose-600/12 text-rose-800'
+                        : t.status === 'occupied'
+                          ? 'bg-[#163B28]/18 text-[#163B28]'
+                          : 'bg-[#2a1d15]/8 text-[#594336]'
                     }`}
                   >
-                    {t.status === 'occupied' ? 'Aktif' : 'Kosong'}
+                    {!t.active ? 'Nonaktif' : t.status === 'occupied' ? 'Aktif' : 'Kosong'}
                   </span>
                   <button
                     type="button"

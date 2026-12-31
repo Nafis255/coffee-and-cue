@@ -10,19 +10,12 @@ import {
 import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 const ACTION_FILTERS: Array<{ value: string; label: string }> = [
-  { value: '', label: 'Semua Aksi' },
-  { value: 'order.void', label: 'Batalkan Pesanan' },
-  { value: 'order.item_void', label: 'Batal Item' },
-  { value: 'discount', label: 'Diskon' },
-  { value: 'receipt.reprint', label: 'Cetak Ulang' },
-  { value: 'stock.', label: 'Stok & HPP' },
-  { value: 'table.', label: 'Meja Biliar' },
-  { value: 'rate_plan.', label: 'Tarif Meja' },
-  { value: 'menu.', label: 'Menu & Resep' },
-  { value: 'shift.', label: 'Shift Kasir' },
-  { value: 'settings.', label: 'Pengaturan' },
-  { value: 'user.', label: 'Pengguna' },
-  { value: 'device.', label: 'Perangkat' },
+  { value: '', label: 'Semua' },
+  { value: 'group:void_discount', label: 'Pembatalan & Diskon' },
+  { value: 'group:shift', label: 'Shift & Kas' },
+  { value: 'group:menu_stock', label: 'Menu & Stok' },
+  { value: 'group:table_rate', label: 'Meja & Tarif' },
+  { value: 'group:staff_settings', label: 'Staf & Pengaturan' },
 ];
 
 export const A11ActivityLogs: React.FC = () => {

@@ -200,8 +200,8 @@ describe('Comprehensive Audit Batch 2A (Backend Parity & Search/Restore Fixes)',
       const oldShiftId = randomUUID();
       const recentShiftId = randomUUID();
       const tableId = randomUUID();
-      const billiardOrderId = randomUUID();
-      const cafeOrderId = randomUUID();
+      const billiardOrderId = 'aaaaaaaa-0000-4000-8000-000000000001';
+      const cafeOrderId = 'cccccccc-0000-4000-8000-000000000002';
       const activeIngId = randomUUID();
       const deletedIngId = randomUUID();
       const deletedMenuId = randomUUID();

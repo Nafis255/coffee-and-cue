@@ -408,7 +408,45 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
     }
     if (action && action.trim()) {
       const normalizedAction = action.trim().toLowerCase();
-      if (normalizedAction === 'discount') {
+      if (normalizedAction === 'group:void_discount') {
+        conditions.push(
+          or(
+            sql`LOWER(${activityLogs.action}) LIKE 'order.void%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'order.item_void%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'discount%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'order.discount%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'receipt.reprint%'`
+          )!
+        );
+      } else if (normalizedAction === 'group:shift') {
+        conditions.push(sql`LOWER(${activityLogs.action}) LIKE 'shift.%'`);
+      } else if (normalizedAction === 'group:menu_stock') {
+        conditions.push(
+          or(
+            sql`LOWER(${activityLogs.action}) LIKE 'menu.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'recipe.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'stock.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'ingredient.%'`
+          )!
+        );
+      } else if (normalizedAction === 'group:table_rate') {
+        conditions.push(
+          or(
+            sql`LOWER(${activityLogs.action}) LIKE 'table.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'rate_plan.%'`
+          )!
+        );
+      } else if (normalizedAction === 'group:staff_settings') {
+        conditions.push(
+          or(
+            sql`LOWER(${activityLogs.action}) LIKE 'user.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'settings.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'device.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'auth.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'sync.%'`
+          )!
+        );
+      } else if (normalizedAction === 'discount') {
         conditions.push(
           or(
             sql`LOWER(${activityLogs.action}) LIKE 'discount%'`,
@@ -491,8 +529,26 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
     });
 
     if (c.req.query('format') === 'csv') {
+      const formatPayloadSummary = (payload: unknown): string => {
+        if (!payload || typeof payload !== 'object') return '-';
+        const parts: string[] = [];
+        for (const [k, v] of Object.entries(payload as Record<string, unknown>)) {
+          if (v === null || v === undefined || v === '') continue;
+          if (/id$/i.test(k) && typeof v === 'string' && v.length === 36) continue;
+          if (typeof v === 'string' && v.startsWith('data:image/')) {
+            parts.push(`${k}: [gambar terunggah]`);
+            continue;
+          }
+          if (k.toLowerCase().endsWith('_bps') && typeof v === 'number') {
+            parts.push(`${k}: ${(v / 100).toFixed(1)}%`);
+            continue;
+          }
+          parts.push(`${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`);
+        }
+        return parts.join('; ') || '-';
+      };
       const csv = buildCsv(
-        ['Waktu', 'Pengguna', 'Peran', 'Persetujuan', 'Aksi', 'Entitas', 'ID Entitas', 'Detail'],
+        ['Waktu', 'Pengguna', 'Peran', 'Persetujuan', 'Aksi', 'Entitas', 'Ringkasan'],
         logs.map((l) => [
           l.createdAt,
           l.userName,
@@ -500,8 +556,7 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
           l.approverName ?? '',
           l.action,
           l.entity,
-          l.entityId,
-          JSON.stringify(l.payload),
+          formatPayloadSummary(l.payload),
         ])
       );
       return c.body(csv, 200, {

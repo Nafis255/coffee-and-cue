@@ -17,13 +17,14 @@ interface A5IngredientsStockProps {
   ingredients: ApiIngredient[];
   onRefresh: () => Promise<void>;
   onQuickPurchase?: (ingredientId: string) => void;
+  onOpenOrder?: (orderCode: string) => void;
 }
 
 const TYPE_LABELS: Record<ApiStockMovement['type'], string> = {
   purchase: 'Pembelian',
   sale: 'Penjualan',
   void_return: 'Pengembalian Batal',
-  waste: 'Waste',
+  waste: 'Bahan Rusak',
   adjustment: 'Opname',
 };
 
@@ -34,11 +35,14 @@ export function A5IngredientsStock({
   ingredients,
   onRefresh,
   onQuickPurchase,
+  onOpenOrder,
 }: A5IngredientsStockProps) {
   const [selectedId, setSelectedId] = useState<string>(ingredients[0]?.id ?? '');
   const [movements, setMovements] = useState<ApiStockMovement[]>([]);
+  const [movementsError, setMovementsError] = useState<string | null>(null);
   const [movementsNextCursor, setMovementsNextCursor] = useState<string | null>(null);
   const [loadingMoreMovements, setLoadingMoreMovements] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [ingPage, setIngPage] = useState(1);
@@ -60,15 +64,19 @@ export function A5IngredientsStock({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    if (!selectedId && ingredients[0]) {
+    if ((!selectedId || !ingredients.some((i) => i.id === selectedId)) && ingredients[0]) {
       setSelectedId(ingredients[0].id);
+    } else if (ingredients.length === 0 && selectedId) {
+      setSelectedId('');
+      setMovements([]);
     }
   }, [ingredients, selectedId]);
 
   const loadMovements = useCallback(
     async (appendCursor?: string) => {
-      if (!selectedId) return;
+      if (!selectedId || !ingredients.some((i) => i.id === selectedId)) return;
       if (appendCursor) setLoadingMoreMovements(true);
+      setMovementsError(null);
       try {
         const res = await api.getStockMovements(selectedId, MOVEMENTS_PAGE_SIZE, appendCursor);
         if (appendCursor) {
@@ -80,7 +88,10 @@ export function A5IngredientsStock({
           setMovements(res.movements);
         }
         setMovementsNextCursor(res.nextCursor ?? null);
-      } catch {
+      } catch (err) {
+        setMovementsError(
+          err instanceof Error ? err.message : 'Gagal memuat riwayat kartu stok.'
+        );
         if (!appendCursor) {
           setMovements([]);
           setMovementsNextCursor(null);
@@ -89,7 +100,7 @@ export function A5IngredientsStock({
         if (appendCursor) setLoadingMoreMovements(false);
       }
     },
-    [selectedId]
+    [selectedId, ingredients]
   );
 
   useEffect(() => {
@@ -199,6 +210,7 @@ export function A5IngredientsStock({
   };
 
   const handleDelete = async (ing: ApiIngredient) => {
+    if (deletingId) return;
     if (confirmDeleteId !== ing.id) {
       setConfirmDeleteId(ing.id);
       window.setTimeout(() => {
@@ -207,9 +219,15 @@ export function A5IngredientsStock({
       return;
     }
     setConfirmDeleteId(null);
+    setDeletingId(ing.id);
     setFeedback(null);
     try {
       await api.deleteIngredient(ing.id);
+      if (selectedId === ing.id) {
+        const fallback = ingredients.find((i) => i.id !== ing.id);
+        setSelectedId(fallback?.id ?? '');
+        setMovements([]);
+      }
       setFeedback({ type: 'ok', text: `Bahan ${ing.name} telah dinonaktifkan dari daftar aktif.` });
       await onRefresh();
     } catch (err) {
@@ -217,6 +235,8 @@ export function A5IngredientsStock({
         type: 'err',
         text: err instanceof Error ? err.message : 'Gagal menghapus bahan baku',
       });
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -563,10 +583,22 @@ export function A5IngredientsStock({
             )}
           </div>
 
+          {movementsError && (
+            <div className="mb-2">
+              <FeedbackBanner
+                tone="error"
+                message={movementsError}
+                onDismiss={() => setMovementsError(null)}
+              />
+            </div>
+          )}
+
           <div className="space-y-2 max-h-[410px] overflow-y-auto pr-1">
             {movementsWithBalance.length === 0 ? (
-              <div className="py-10 text-center text-xs text-[#8a786b]">
-                Belum ada riwayat pergerakan stok untuk bahan ini.
+              <div className="py-10 text-center text-xs text-[#5e4d41]">
+                {movementsError
+                  ? 'Riwayat tidak dapat dimuat saat ini.'
+                  : 'Belum ada riwayat pergerakan stok untuk bahan ini.'}
               </div>
             ) : (
               movementsWithBalance.map((mv) => (
@@ -577,11 +609,21 @@ export function A5IngredientsStock({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold text-[#2a1d15]">{TYPE_LABELS[mv.type]}</span>
-                      {mv.orderId && (
-                        <span className="font-mono text-[10px] rounded bg-[#2a1d15]/8 px-1.5 py-0.5 text-[#5c4536]">
-                          #{mv.orderId.slice(-6).toUpperCase()}
-                        </span>
-                      )}
+                      {mv.orderId &&
+                        (onOpenOrder ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenOrder(mv.orderId!.slice(-6).toUpperCase())}
+                            title="Buka detail pesanan di Riwayat Pesanan"
+                            className="font-mono text-[10px] rounded bg-[#3a2619]/10 hover:bg-[#3a2619] hover:text-[#f0cfa6] px-1.5 py-0.5 text-[#5c4536] underline decoration-dotted cursor-pointer transition-colors"
+                          >
+                            #{mv.orderId.slice(-6).toUpperCase()}
+                          </button>
+                        ) : (
+                          <span className="font-mono text-[10px] rounded bg-[#2a1d15]/8 px-1.5 py-0.5 text-[#5c4536]">
+                            #{mv.orderId.slice(-6).toUpperCase()}
+                          </span>
+                        ))}
                       {mv.userName && (
                         <span className="text-[10px] text-[#8a786b]">· {mv.userName}</span>
                       )}
