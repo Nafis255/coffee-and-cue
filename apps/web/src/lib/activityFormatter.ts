@@ -6,6 +6,7 @@ const ACTION_LABELS: Record<string, string> = {
   'order.split': 'Pisah Tagihan Pesanan',
   'order.merge': 'Gabung Tagihan Pesanan',
   'order.discount': 'Pemberian Diskon',
+  'order.discount_approved': 'Persetujuan Diskon',
   discount: 'Pemberian Diskon',
   'receipt.reprint': 'Cetak Ulang Struk',
   'table.create': 'Tambah Meja Biliar',
@@ -31,6 +32,7 @@ const ACTION_LABELS: Record<string, string> = {
   'stock.opname': 'Stok Opname',
   'shift.open': 'Buka Shift Kasir',
   'shift.cash_movement': 'Catat Kas Masuk / Keluar',
+  'shift.cash_movement_deleted': 'Hapus Catatan Kas Shift',
   'shift.close': 'Tutup Shift Kasir',
   'user.create': 'Tambah Akun Staf',
   'user.update': 'Ubah Akun / PIN Staf',
@@ -85,6 +87,10 @@ const SETTING_KEY_LABELS: Record<string, string> = {
   cash_variance_note_threshold: 'Batas Catatan Selisih Kas',
   open_time: 'Jam Buka',
   close_time: 'Jam Tutup',
+  day_start_hour: 'Batas Jam Hari Operasional',
+  utc_offset_minutes: 'Zona Waktu Outlet',
+  session_minimum_minutes: 'Durasi Minimum Meja (Menit)',
+  session_round_up_minutes: 'Pembulatan Menit Meja',
   session_min_minutes: 'Durasi Minimum Meja',
   session_rounding_minutes: 'Pembulatan Menit Meja',
   holidays: 'Daftar Hari Libur',
@@ -94,24 +100,53 @@ const SETTING_KEY_LABELS: Record<string, string> = {
   qris_emv_payload: 'Kode QRIS Dinamis',
 };
 
+const BPS_SETTING_KEYS = new Set([
+  'service_bps',
+  'service_charge_bps',
+  'tax_bps_fnb',
+  'tax_bps_hiburan',
+  'tax_bps_hiburan_khusus',
+  'cashier_max_discount_bps',
+]);
+
 const PAYLOAD_KEY_LABELS: Record<string, string> = {
   reason: 'Alasan',
   note: 'Catatan',
   name: 'Nama',
   code: 'Kode',
   orderCode: 'Kode Pesanan',
+  itemName: 'Nama Item',
+  tableCode: 'Kode Meja',
+  fromTableCode: 'Dari Meja',
+  toTableCode: 'Ke Meja',
+  deviceName: 'Perangkat',
   qty: 'Jumlah',
   quantity: 'Jumlah',
   diff: 'Selisih',
+  delta: 'Selisih',
   variance: 'Selisih',
+  previousBalance: 'Stok Sebelumnya',
+  countedQty: 'Stok Fisik',
   totalCost: 'Total Biaya',
   total: 'Total',
+  subtotal: 'Subtotal',
+  discount: 'Diskon',
   amount: 'Nominal',
+  previousAmount: 'Nominal Sebelumnya',
+  openingCash: 'Modal Awal Kasir',
+  closingCash: 'Kas Hitungan Akhir',
+  leftInDrawer: 'Modal Ditinggal di Laci',
+  cashDrop: 'Setoran Brankas',
   price: 'Harga',
   pricePerHour: 'Tarif/Jam',
-  newAvgCostPer1000: 'HPP Baru/1.000',
+  previousAvgCostPer1000: 'Modal Lama',
+  newAvgCostPer1000: 'Modal Baru',
+  avgCostPer1000: 'Modal Satuan',
   clientPrice: 'Harga di Kasir',
+  commandPrice: 'Harga di Kasir',
   serverPrice: 'Harga Resmi',
+  currentPrice: 'Harga Resmi',
+  enforcedPrice: 'Harga Diterapkan',
   role: 'Peran',
   active: 'Status',
   category: 'Kategori',
@@ -120,8 +155,17 @@ const PAYLOAD_KEY_LABELS: Record<string, string> = {
   startTime: 'Jam Mulai',
   endTime: 'Jam Selesai',
   stockRestored: 'Stok Dikembalikan',
+  wasPaid: 'Sudah Dibayar',
+  closedSessions: 'Sesi Meja Ditutup',
+  pinReset: 'Reset PIN',
+  passwordReset: 'Reset Kata Sandi',
+  lineCount: 'Jumlah Bahan Resep',
+  prepaid: 'Paket Prabayar',
+  addMinutes: 'Tambahan Menit',
+  billedMinutes: 'Durasi Ditagih (Menit)',
   skewMinutes: 'Selisih Jam (Menit)',
   skewSeconds: 'Selisih Jam (Detik)',
+  skewUsedMs: 'Selisih Jam',
   itemCount: 'Jumlah Item',
   itemsCount: 'Jumlah Item',
   count: 'Jumlah',
@@ -145,12 +189,24 @@ const PAYLOAD_KEY_LABELS: Record<string, string> = {
 const CURRENCY_KEYS = new Set([
   'totalCost',
   'total',
+  'subtotal',
+  'discount',
   'amount',
+  'previousAmount',
+  'openingCash',
+  'closingCash',
+  'leftInDrawer',
+  'cashDrop',
   'price',
   'pricePerHour',
+  'previousAvgCostPer1000',
   'newAvgCostPer1000',
+  'avgCostPer1000',
   'clientPrice',
+  'commandPrice',
   'serverPrice',
+  'currentPrice',
+  'enforcedPrice',
   'discountAmount',
 ]);
 
@@ -158,6 +214,7 @@ const ROLE_LABELS: Record<string, string> = {
   owner: 'Pemilik',
   manager: 'Manajer',
   cashier: 'Kasir',
+  kitchen: 'Dapur',
 };
 
 const ENUM_VALUE_LABELS: Record<string, string> = {
@@ -208,8 +265,33 @@ export function formatActivityEntity(entity: string, entityId: string): string {
   return `${label} ${cleanId}`;
 }
 
-function formatPayloadValue(key: string, value: unknown): string | null {
+function formatPayloadValue(
+  key: string,
+  value: unknown,
+  parentPayload?: Record<string, unknown>
+): string | null {
   if (value === null || value === undefined || value === '') return null;
+  const settingKey = typeof parentPayload?.key === 'string' ? parentPayload.key : null;
+
+  if (key === 'value' && settingKey) {
+    if (BPS_SETTING_KEYS.has(settingKey) && typeof value === 'number') {
+      const pct = value / 100;
+      return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+    }
+    if (settingKey === 'cash_variance_note_threshold' && typeof value === 'number') {
+      return formatRp(value);
+    }
+    if (settingKey === 'receipt_width_mm' && typeof value === 'number') {
+      return `${value} mm`;
+    }
+    if (settingKey === 'qris_image_url') {
+      return 'Gambar QRIS diperbarui';
+    }
+    if (settingKey === 'qris_emv_payload') {
+      return 'Kode QRIS dinamis diperbarui';
+    }
+  }
+
   if (typeof value === 'boolean') {
     if (key === 'active') return value ? 'Aktif' : 'Nonaktif';
     return value ? 'Ya' : 'Tidak';
@@ -218,9 +300,12 @@ function formatPayloadValue(key: string, value: unknown): string | null {
     if (CURRENCY_KEYS.has(key)) return formatRp(value);
     if (key === 'skewMinutes') return `${formatNumber(value)} menit`;
     if (key === 'skewSeconds') return `${formatNumber(value)} detik`;
+    if (key === 'skewUsedMs') return `${Math.round(value / 1000)} detik`;
     return formatNumber(value);
   }
   if (typeof value === 'string') {
+    if (value.startsWith('[data-image:')) return 'Gambar diperbarui';
+    if (value.startsWith('[qris-emv:')) return 'Kode QRIS diperbarui';
     if (key === 'key') return SETTING_KEY_LABELS[value] ?? humanizeSlug(value);
     if (key === 'role') return ROLE_LABELS[value] ?? humanizeSlug(value);
     if (ENUM_VALUE_LABELS[value]) return ENUM_VALUE_LABELS[value];
@@ -273,6 +358,21 @@ const IGNORED_PAYLOAD_KEYS = new Set([
   'menuItemId',
   'tableId',
   'sessionId',
+  'movementId',
+  'sourceOrderId',
+  'newOrderId',
+  'targetOrderId',
+  'fromTableId',
+  'toTableId',
+  'fromSessionId',
+  'toSessionId',
+  'mutationId',
+  'imageUrl',
+  'relayId',
+  'source',
+  'rawOccurredAt',
+  'correctedAt',
+  'clampedTo',
 ]);
 
 export function formatActivityDetails(
@@ -282,7 +382,7 @@ export function formatActivityDetails(
   const items: FormattedActivityDetail[] = [];
   for (const [k, rawVal] of Object.entries(payload)) {
     if (IGNORED_PAYLOAD_KEYS.has(k)) continue;
-    const formatted = formatPayloadValue(k, rawVal);
+    const formatted = formatPayloadValue(k, rawVal, payload);
     if (!formatted) continue;
     items.push({
       key: k,
@@ -299,10 +399,18 @@ export function formatActivitySummary(log: ApiActivityLog): string {
   const subject =
     typeof p.name === 'string' && p.name
       ? p.name
-      : typeof p.code === 'string' && p.code
-        ? `Meja ${p.code}`
-        : typeof p.orderCode === 'string' && p.orderCode
-          ? `#${p.orderCode}`
+      : typeof p.itemName === 'string' && p.itemName
+        ? p.itemName
+        : typeof p.fromTableCode === 'string' && typeof p.toTableCode === 'string'
+          ? `Meja ${p.fromTableCode} -> ${p.toTableCode}`
+          : typeof p.tableCode === 'string' && p.tableCode
+            ? `Meja ${p.tableCode}`
+            : typeof p.deviceName === 'string' && p.deviceName
+              ? p.deviceName
+              : typeof p.code === 'string' && p.code
+                ? `Meja ${p.code}`
+                : typeof p.orderCode === 'string' && p.orderCode
+                  ? `#${p.orderCode}`
           : log.entity === 'setting' || log.entity === 'settings'
             ? SETTING_KEY_LABELS[log.entityId] ?? humanizeSlug(log.entityId)
             : log.entityId

@@ -266,6 +266,8 @@ export const P1Landing: React.FC<P1LandingProps> = ({
     IS_DEMO_MODE ? DEFAULT_PUBLIC_RATE_PLANS : []
   );
   const [tableSummary, setTableSummary] = useState<PublicTablesSummary>(DEFAULT_PUBLIC_TABLES);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(() => !IS_DEMO_MODE);
+  const [catalogError, setCatalogError] = useState<boolean>(false);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const reviewMarqueeRef = useRef<HTMLDivElement | null>(null);
   const marqueeTweenRef = useRef<gsap.core.Tween | null>(null);
@@ -493,10 +495,23 @@ export const P1Landing: React.FC<P1LandingProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMenuOpen]);
 
+  const [catalogReloadKey, setCatalogReloadKey] = useState(0);
+
   useEffect(() => {
     let active = true;
+    if (!IS_DEMO_MODE) {
+      setCatalogLoading(true);
+      setCatalogError(false);
+    }
     void fetchPublicCatalog().then((catalog) => {
-      if (!active || !catalog) return;
+      if (!active) return;
+      if (!catalog) {
+        if (!IS_DEMO_MODE) {
+          setCatalogLoading(false);
+          setCatalogError(true);
+        }
+        return;
+      }
       setOutletInfo(catalog.outlet);
       if (catalog.menuItems.length > 0 || !IS_DEMO_MODE) {
         setLiveMenuItems(catalog.menuItems);
@@ -507,6 +522,8 @@ export const P1Landing: React.FC<P1LandingProps> = ({
       if (catalog.tables.totalCount > 0 || !IS_DEMO_MODE) {
         setTableSummary(catalog.tables);
       }
+      setCatalogLoading(false);
+      setCatalogError(false);
       window.requestAnimationFrame(() => {
         ScrollTrigger.refresh();
       });
@@ -514,7 +531,7 @@ export const P1Landing: React.FC<P1LandingProps> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [catalogReloadKey]);
 
   const availableCategories = useMemo(() => {
     if (liveMenuItems.length === 0) return DEFAULT_MENU_CATEGORIES;
@@ -1103,27 +1120,59 @@ export const P1Landing: React.FC<P1LandingProps> = ({
               </div>
             </div>
 
-            {filteredMenu.length === 0 && (
+            {catalogLoading && liveMenuItems.length === 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-busy="true">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl bg-[#1E140F] border border-[#D9A66C]/12 p-4 space-y-3 animate-pulse"
+                  >
+                    <div className="aspect-[4/3] rounded-lg bg-[#2A1D15]" />
+                    <div className="h-4 w-3/4 rounded bg-[#2A1D15]" />
+                    <div className="h-3 w-1/2 rounded bg-[#2A1D15]" />
+                  </div>
+                ))}
+              </div>
+            ) : catalogError && liveMenuItems.length === 0 ? (
               <div className="rounded-xl bg-[#1E140F] border border-[#D9A66C]/16 p-8 text-center space-y-4">
                 <h3 className="font-display text-2xl font-semibold text-[#F5ECE2]">
-                  Tidak ada menu yang cocok dengan &ldquo;{searchQuery}&rdquo;
+                  Daftar menu sedang tidak dapat dimuat
                 </h3>
                 <p className="text-sm text-[#C4B2A2] max-w-md mx-auto">
-                  Coba kata kunci lain seperti Toraja, Matcha, atau Tiramisu, atau tampilkan
-                  seluruh daftar menu.
+                  Periksa koneksi internet Anda lalu muat ulang untuk melihat daftar menu dan harga
+                  terbaru.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCatalogReloadKey((k) => k + 1)}
+                  className="min-h-[44px] px-6 rounded-full bg-[#D9A66C] text-[#1A100A] font-semibold text-sm cursor-pointer"
+                >
+                  Muat Ulang Menu
+                </button>
+              </div>
+            ) : filteredMenu.length === 0 ? (
+              <div className="rounded-xl bg-[#1E140F] border border-[#D9A66C]/16 p-8 text-center space-y-4">
+                <h3 className="font-display text-2xl font-semibold text-[#F5ECE2]">
+                  {searchQuery.trim()
+                    ? `Tidak ada menu yang cocok dengan "${searchQuery}"`
+                    : `Belum ada menu di kategori ${activeCategory}`}
+                </h3>
+                <p className="text-sm text-[#C4B2A2] max-w-md mx-auto">
+                  Coba kata kunci lain seperti Toraja, Matcha, atau Tiramisu, atau pilih kategori
+                  lain.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
                     setSearchQuery('');
-                    setActiveCategory('Kopi Signature');
+                    setActiveCategory(availableCategories[0] ?? 'Kopi Signature');
                   }}
-                  className="min-h-[44px] px-6 rounded-full bg-[#D9A66C] text-[#1A100A] font-semibold text-sm"
+                  className="min-h-[44px] px-6 rounded-full bg-[#D9A66C] text-[#1A100A] font-semibold text-sm cursor-pointer"
                 >
-                  Kembali ke Kopi Signature
+                  Kembali ke {availableCategories[0] ?? 'Kopi Signature'}
                 </button>
               </div>
-            )}
+            ) : null}
 
             {visibleMenu.length > 0 && (
               <div id="menu-grid" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1256,22 +1305,37 @@ export const P1Landing: React.FC<P1LandingProps> = ({
                   </div>
 
                   <div className="divide-y divide-[#1E130D]/14 border-y border-[#1E130D]/14 text-sm">
-                    {liveRatePlans.map((plan) => (
-                      <div
-                        key={plan.id}
-                        className="gsap-biliar-copy-2 py-3 flex items-center justify-between gap-4"
-                      >
-                        <div>
-                          <span className="font-semibold text-[#1E130D] block">{plan.name}</span>
-                          <span className="text-xs text-[#594435]">
-                            {formatPublicRateSubtitle(plan, tableSummary.vipCodes)}
+                    {catalogLoading && liveRatePlans.length === 0 ? (
+                      <div className="py-5 text-xs text-[#594435]">Memuat daftar tarif meja...</div>
+                    ) : liveRatePlans.length === 0 ? (
+                      <div className="py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-[#594435]">
+                        <span>Daftar tarif belum dapat dimuat saat ini.</span>
+                        <button
+                          type="button"
+                          onClick={() => setCatalogReloadKey((k) => k + 1)}
+                          className="rounded-full bg-[#1E130D] text-[#F5ECE2] px-4 py-1.5 font-semibold cursor-pointer"
+                        >
+                          Muat Ulang
+                        </button>
+                      </div>
+                    ) : (
+                      liveRatePlans.map((plan) => (
+                        <div
+                          key={plan.id}
+                          className="gsap-biliar-copy-2 py-3 flex items-center justify-between gap-4"
+                        >
+                          <div>
+                            <span className="font-semibold text-[#1E130D] block">{plan.name}</span>
+                            <span className="text-xs text-[#594435]">
+                              {formatPublicRateSubtitle(plan, tableSummary.vipCodes)}
+                            </span>
+                          </div>
+                          <span className="font-semibold text-[#1E130D] tabular-nums shrink-0">
+                            {formatRp(plan.pricePerHour)} / jam
                           </span>
                         </div>
-                        <span className="font-semibold text-[#1E130D] tabular-nums shrink-0">
-                          {formatRp(plan.pricePerHour)} / jam
-                        </span>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
 
                   <div className="gsap-biliar-copy-2 inline-flex flex-wrap items-center gap-2 pt-1">

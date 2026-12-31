@@ -64,6 +64,33 @@ export const A9Reports: React.FC = () => {
   const [taxMonths, setTaxMonths] = useState<ApiMonthlyTaxRow[]>([]);
   const [taxAnnual, setTaxAnnual] = useState<Omit<ApiMonthlyTaxRow, 'month' | 'label'> | null>(null);
   const [didAutoSnap, setDidAutoSnap] = useState(false);
+  const [outletMeta, setOutletMeta] = useState({
+    name: 'Coffee & Cue Makassar',
+    address: 'Jl. Penghibur No. 48, Losari, Makassar',
+    dayStartHour: 6,
+  });
+
+  useEffect(() => {
+    void api
+      .getSettings()
+      .then((res) => {
+        const s = res.settings;
+        const name =
+          (typeof s.outlet_name === 'string' && s.outlet_name.trim()) ||
+          (typeof s.store_name === 'string' && s.store_name.trim()) ||
+          'Coffee & Cue Makassar';
+        const address =
+          (typeof s.outlet_address === 'string' && s.outlet_address.trim()) ||
+          (typeof s.store_address === 'string' && s.store_address.trim()) ||
+          'Jl. Penghibur No. 48, Losari, Makassar';
+        const dayStartHour =
+          typeof s.day_start_hour === 'number' && Number.isInteger(s.day_start_hour)
+            ? s.day_start_hour
+            : 6;
+        setOutletMeta({ name, address, dayStartHour });
+      })
+      .catch(() => {});
+  }, []);
   const [hoveredTip, setHoveredTip] = useState<{
     x: number;
     y: number;
@@ -216,6 +243,9 @@ export const A9Reports: React.FC = () => {
         from={from}
         to={to}
         taxYear={taxYear}
+        outletName={outletMeta.name}
+        outletAddress={outletMeta.address}
+        dayStartHour={outletMeta.dayStartHour}
         summary={summary}
         trend={trend}
         orderHeatmap={orderHeatmap}
@@ -820,7 +850,7 @@ export const A9Reports: React.FC = () => {
           <div className="px-5 py-3.5 border-b border-[#2a1d15]/8 flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-[#2a1d15]">
-                Rekap Pajak Bulanan PBJT Tahun {taxYear} (RPT-08)
+                Rekap Pajak Bulanan PBJT Tahun {taxYear}
               </h2>
               <p className="text-[11px] text-[#8a786b]">
                 Dipisah per kategori PBJT F&amp;B, Hiburan Biliar, dan Hiburan Khusus. Data omzet

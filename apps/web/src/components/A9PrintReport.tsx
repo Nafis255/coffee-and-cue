@@ -18,6 +18,9 @@ interface A9PrintReportProps {
   from: string;
   to: string;
   taxYear: number;
+  outletName?: string;
+  outletAddress?: string;
+  dayStartHour?: number;
   summary: ApiReportSummary | null;
   trend: ApiSalesTrendPoint[];
   orderHeatmap: Array<{ dayOfWeek: number; hour: number; orderCount: number; revenue: number }>;
@@ -58,6 +61,9 @@ export const A9PrintReport: React.FC<A9PrintReportProps> = ({
   from,
   to,
   taxYear,
+  outletName = 'Coffee & Cue Makassar',
+  outletAddress = 'Jl. Penghibur No. 48, Losari, Makassar',
+  dayStartHour = 6,
   summary,
   trend,
   orderHeatmap,
@@ -70,9 +76,11 @@ export const A9PrintReport: React.FC<A9PrintReportProps> = ({
   taxAnnual,
 }) => {
   const meta = REPORT_TITLES[tab];
+  const dayStartText = `${String(dayStartHour).padStart(2, '0')}.00`;
   const printedAt = new Date().toLocaleString('id-ID', {
     dateStyle: 'long',
     timeStyle: 'short',
+    timeZone: 'Asia/Makassar',
   });
 
   const periodText =
@@ -122,18 +130,18 @@ export const A9PrintReport: React.FC<A9PrintReportProps> = ({
         <div className="flex items-center gap-3.5">
           <img
             src="/images/v2/logo-mark-black.webp"
-            alt="Coffee & Cue Makassar"
+            alt={outletName}
             className="h-12 w-auto object-contain"
           />
           <div>
-            <div className="font-display text-[22px] font-bold tracking-tight text-[#1e130d] leading-none">
-              COFFEE &amp; CUE MAKASSAR
+            <div className="font-display text-[22px] font-bold tracking-tight text-[#1e130d] leading-none uppercase">
+              {outletName}
             </div>
             <div className="text-[10px] text-[#4a3b32] mt-1">
-              Jl. Penghibur No. 48, Losari, Makassar · Kafe, Resto &amp; Biliar Lounge
+              {outletAddress} · Kafe, Resto &amp; Biliar Lounge
             </div>
             <div className="text-[9.5px] text-[#6b5a4e]">
-              Batas Hari Operasional: 06.00 WITA · Mata Uang: Rupiah (IDR)
+              Batas Hari Operasional: {dayStartText} WITA · Mata Uang: Rupiah (IDR)
             </div>
           </div>
         </div>
@@ -774,9 +782,9 @@ export const A9PrintReport: React.FC<A9PrintReportProps> = ({
           </table>
 
           <p className="text-[9px] text-[#594336] border border-[#2a1d15]/20 bg-[#faf7f4] px-3 py-2">
-            <strong>Catatan:</strong> Rekapitulasi ini merupakan dokumen internal operasional Coffee
-            &amp; Cue Makassar sebagai bahan bantu pelaporan PBJT daerah dan acuan omzet bruto PPh
-            Final UMKM, bukan merupakan bukti pelaporan atau konsultasi pajak resmi.
+            <strong>Catatan:</strong> Rekapitulasi ini merupakan dokumen internal operasional{' '}
+            {outletName} sebagai bahan bantu pelaporan PBJT daerah dan acuan omzet bruto PPh Final
+            UMKM, bukan merupakan bukti pelaporan atau konsultasi pajak resmi.
           </p>
         </div>
       )}
@@ -795,12 +803,12 @@ export const A9PrintReport: React.FC<A9PrintReportProps> = ({
             <div className="text-[#594336]">Diperiksa &amp; Disetujui oleh,</div>
             <div className="h-16" />
             <div className="border-t border-[#1e130d]/60 pt-1 mx-6 font-semibold text-[#1e130d]">
-              Pemilik Coffee &amp; Cue Makassar
+              Pemilik {outletName}
             </div>
           </div>
         </div>
         <div className="mt-6 text-center text-[8.5px] text-[#7a685c]">
-          Dokumen dicetak otomatis oleh Sistem Operasional Coffee &amp; Cue Makassar · {docNumber}
+          Dokumen dicetak otomatis oleh Sistem Operasional {outletName} · {docNumber}
         </div>
       </footer>
     </article>

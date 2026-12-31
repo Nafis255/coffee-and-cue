@@ -331,18 +331,23 @@ export async function verifySyncApprover(
     (approver.deactivatedAt !== null &&
       effectiveAt < approver.deactivatedAt &&
       serverNow.getTime() - approver.deactivatedAt.getTime() <= MAX_DEACTIVATION_GRACE_MS);
-  if (
-    !approverActiveAtTime ||
-    !can(approver.role, requiredPermission) ||
-    !verifyActorProof(approver.pinProofKey, approverProof, {
-      mutationId: cmd.mutationId,
-      seq: cmd.seq,
-      type: cmd.type,
-      actorUserId: approver.id,
-      occurredAt: cmd.occurredAt,
-      payload: cmd.payload,
-    })
-  ) {
+  const proofPayload = {
+    mutationId: cmd.mutationId,
+    seq: cmd.seq,
+    type: cmd.type,
+    actorUserId: approver.id,
+    occurredAt: cmd.occurredAt,
+    payload: cmd.payload,
+  };
+  const proofValid =
+    verifyActorProof(approver.pinProofKey, approverProof, proofPayload) ||
+    (!approver.active &&
+      approverActiveAtTime &&
+      typeof approver.previousPinProofKey === 'string' &&
+      approver.previousPinProofKey.length > 0 &&
+      verifyActorProof(approver.previousPinProofKey, approverProof, proofPayload));
+
+  if (!approverActiveAtTime || !can(approver.role, requiredPermission) || !proofValid) {
     throw new ApiError('FORBIDDEN', 403, 'Bukti persetujuan manajer tidak valid');
   }
   return approver;

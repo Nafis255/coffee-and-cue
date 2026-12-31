@@ -10,10 +10,181 @@ import { ALLOWED_SETTING_KEYS } from '../../settings-helpers.js';
 import {
   createUserSchema,
   isSafeImageUrl,
+  putSettingsBulkSchema,
   putSettingsSchema,
   updateUserSchema,
   type AdminRouteContext,
 } from './helpers.js';
+
+const HHMM_SETTING_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DATE_SETTING_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validateAndNormalizeSetting(key: string, value: unknown): unknown {
+  if (!ALLOWED_SETTING_KEYS.has(key)) {
+    throw new ApiError('VALIDATION_FAILED', 400, `Kunci pengaturan '${key}' tidak diizinkan`);
+  }
+
+  if (key === 'qris_image_url') {
+    if (value === null || value === undefined || value === '') return '';
+    if (typeof value !== 'string') {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Gambar QRIS harus berupa teks URL atau data gambar.');
+    }
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    if (trimmed.length > 300_000 || !isSafeImageUrl(trimmed)) {
+      throw new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        'Format gambar QRIS tidak didukung atau melebihi batas ukuran (maks. 300 KB JPEG/PNG/WebP).'
+      );
+    }
+    return trimmed;
+  }
+
+  if (key === 'qris_emv_payload') {
+    if (value === null || value === undefined || value === '') return '';
+    if (typeof value !== 'string') {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Kode EMVCo QRIS harus berupa teks.');
+    }
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    const check = parseAndValidateEmvQris(trimmed);
+    if (!check.valid) {
+      throw new ApiError('VALIDATION_FAILED', 400, check.error);
+    }
+    return check.normalized;
+  }
+
+  if (key === 'pos_idle_lock_minutes') {
+    const parsedMinutes = Number(value);
+    if (!Number.isInteger(parsedMinutes) || parsedMinutes < 0 || parsedMinutes > 120) {
+      throw new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        'Durasi kunci otomatis kasir harus berupa bilangan bulat 0 sampai 120 menit.'
+      );
+    }
+    return parsedMinutes;
+  }
+
+  if (key === 'open_time' || key === 'close_time') {
+    if (typeof value !== 'string' || !HHMM_SETTING_RE.test(value.trim())) {
+      throw new ApiError(
+        'VALIDATION_FAILED',
+        400,
+        `Format jam '${key}' harus HH:MM (contoh 10:00 atau 02:00).`
+      );
+    }
+    return value.trim();
+  }
+
+  if (key === 'day_start_hour') {
+    const hr = Number(value);
+    if (!Number.isInteger(hr) || hr < 0 || hr > 23) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Batas jam hari operasional harus 0 sampai 23.');
+    }
+    return hr;
+  }
+
+  if (key === 'utc_offset_minutes') {
+    const off = Number(value);
+    if (!Number.isInteger(off) || off < -720 || off > 840) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Offset zona waktu (menit) tidak valid.');
+    }
+    return off;
+  }
+
+  if (
+    key === 'service_bps' ||
+    key === 'service_charge_bps' ||
+    key === 'tax_bps_fnb' ||
+    key === 'tax_bps_hiburan' ||
+    key === 'tax_bps_hiburan_khusus' ||
+    key === 'cashier_max_discount_bps'
+  ) {
+    const bps = Number(value);
+    if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) {
+      throw new ApiError('VALIDATION_FAILED', 400, `Nilai '${key}' harus bilangan bulat 0 sampai 10000 (0%-100%).`);
+    }
+    return bps;
+  }
+
+  if (key === 'cash_variance_note_threshold') {
+    const thr = Number(value);
+    if (!Number.isInteger(thr) || thr < 0 || thr > 100_000_000) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Ambang batas selisih kas tidak valid.');
+    }
+    return thr;
+  }
+
+  if (key === 'session_minimum_minutes' || key === 'session_min_minutes' || key === 'minimum_minutes') {
+    const mins = Number(value);
+    if (!Number.isInteger(mins) || mins < 1 || mins > 1440) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Durasi minimum sesi harus 1 sampai 1440 menit.');
+    }
+    return mins;
+  }
+
+  if (key === 'session_round_up_minutes' || key === 'session_rounding_minutes' || key === 'rounding_minutes') {
+    const mins = Number(value);
+    if (!Number.isInteger(mins) || mins < 1 || mins > 120) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Kelipatan pembulatan sesi harus 1 sampai 120 menit.');
+    }
+    return mins;
+  }
+
+  if (key === 'receipt_width_mm') {
+    const w = Number(value);
+    if (w !== 58 && w !== 80) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Lebar kertas struk harus 58 atau 80 mm.');
+    }
+    return w;
+  }
+
+  if (key === 'holidays') {
+    if (!Array.isArray(value) || value.length > 200) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Daftar hari libur harus berupa array tanggal YYYY-MM-DD.');
+    }
+    const clean = value.map((item) => {
+      if (typeof item !== 'string' || !DATE_SETTING_RE.test(item.trim())) {
+        throw new ApiError('VALIDATION_FAILED', 400, 'Format tanggal hari libur harus YYYY-MM-DD.');
+      }
+      return item.trim();
+    });
+    return Array.from(new Set(clean)).sort();
+  }
+
+  if (key === 'outlet_name' || key === 'store_name') {
+    if (typeof value !== 'string' || value.trim().length < 2 || value.trim().length > 120) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Nama outlet minimal 2 karakter dan maksimal 120 karakter.');
+    }
+    return value.trim();
+  }
+
+  if (key === 'outlet_address' || key === 'store_address' || key === 'outlet_phone') {
+    if (value === null || value === undefined) return '';
+    if (typeof value !== 'string' || value.trim().length > 240) {
+      throw new ApiError('VALIDATION_FAILED', 400, `Nilai '${key}' harus berupa teks maksimal 240 karakter.`);
+    }
+    return value.trim();
+  }
+
+  if (value === null || value === undefined) {
+    throw new ApiError('VALIDATION_FAILED', 400, `Nilai pengaturan '${key}' tidak boleh kosong.`);
+  }
+
+  return value;
+}
+
+function formatSettingLogValue(key: string, value: unknown): unknown {
+  if (key === 'qris_image_url' && typeof value === 'string' && value.startsWith('data:')) {
+    return `[data-image:${value.length}b]`;
+  }
+  if (key === 'qris_emv_payload' && typeof value === 'string' && value.length > 24) {
+    return `[qris-emv:${value.length}c]`;
+  }
+  return value;
+}
 
 export function registerAdminUsersSettingsRoutes(app: Hono, ctx: AdminRouteContext): void {
   const { db, getNow, emitMasterChanged, requirePermission } = ctx;
@@ -229,58 +400,7 @@ export function registerAdminUsersSettingsRoutes(app: Hono, ctx: AdminRouteConte
   app.put('/api/v1/settings', async (c) => {
     const actor = await requirePermission(c, 'admin:users_settings');
     const body = putSettingsSchema.parse(await c.req.json());
-    if (!ALLOWED_SETTING_KEYS.has(body.key)) {
-      throw new ApiError('VALIDATION_FAILED', 400, `Kunci pengaturan '${body.key}' tidak diizinkan`);
-    }
-
-    let normalizedValue: unknown = body.value;
-    if (body.key === 'qris_image_url') {
-      if (body.value === null || body.value === '') {
-        normalizedValue = null;
-      } else if (typeof body.value !== 'string') {
-        throw new ApiError('VALIDATION_FAILED', 400, 'Gambar QRIS harus berupa teks URL atau data gambar.');
-      } else {
-        const trimmed = body.value.trim();
-        if (!trimmed) {
-          normalizedValue = null;
-        } else if (trimmed.length > 300_000 || !isSafeImageUrl(trimmed)) {
-          throw new ApiError(
-            'VALIDATION_FAILED',
-            400,
-            'Format gambar QRIS tidak didukung atau melebihi batas ukuran (maks. 300 KB JPEG/PNG/WebP).'
-          );
-        } else {
-          normalizedValue = trimmed;
-        }
-      }
-    } else if (body.key === 'qris_emv_payload') {
-      if (body.value === null || body.value === '') {
-        normalizedValue = null;
-      } else if (typeof body.value !== 'string') {
-        throw new ApiError('VALIDATION_FAILED', 400, 'Kode EMVCo QRIS harus berupa teks.');
-      } else {
-        const trimmed = body.value.trim();
-        if (!trimmed) {
-          normalizedValue = null;
-        } else {
-          const check = parseAndValidateEmvQris(trimmed);
-          if (!check.valid) {
-            throw new ApiError('VALIDATION_FAILED', 400, check.error);
-          }
-          normalizedValue = check.normalized;
-        }
-      }
-    } else if (body.key === 'pos_idle_lock_minutes') {
-      const parsedMinutes = Number(body.value);
-      if (!Number.isInteger(parsedMinutes) || parsedMinutes < 0 || parsedMinutes > 120) {
-        throw new ApiError(
-          'VALIDATION_FAILED',
-          400,
-          'Durasi kunci otomatis kasir harus berupa bilangan bulat 0 sampai 120 menit.'
-        );
-      }
-      normalizedValue = parsedMinutes;
-    }
+    const normalizedValue = validateAndNormalizeSetting(body.key, body.value);
 
     const version = await nextMasterVersion(db);
 
@@ -298,25 +418,92 @@ export function registerAdminUsersSettingsRoutes(app: Hono, ctx: AdminRouteConte
       });
     }
 
-    const loggedVal =
-      body.key === 'qris_image_url' &&
-      typeof normalizedValue === 'string' &&
-      normalizedValue.startsWith('data:')
-        ? `[data-image:${normalizedValue.length}b]`
-        : normalizedValue;
-
     await db.insert(activityLogs).values({
       id: randomUUID(),
       userId: actor.id,
       action: 'settings.update',
       entity: 'settings',
       entityId: body.key,
-      payload: { key: body.key, value: loggedVal },
+      payload: { key: body.key, value: formatSettingLogValue(body.key, normalizedValue) },
       createdAt: getNow(),
     });
     emitMasterChanged('settings', body.key);
 
     return c.json({ key: body.key, value: normalizedValue, version });
+  });
+
+  app.put('/api/v1/settings/bulk', async (c) => {
+    const actor = await requirePermission(c, 'admin:users_settings');
+    const body = putSettingsBulkSchema.parse(await c.req.json());
+
+    // Validate every entry up front before touching the database; deduplicate by key (last wins)
+    const deduped = new Map<string, unknown>();
+    for (const entry of body.entries) {
+      deduped.set(entry.key, validateAndNormalizeSetting(entry.key, entry.value));
+    }
+    const normalizedEntries = Array.from(deduped.entries()).map(([key, value]) => ({ key, value }));
+
+    const existingRows = await db.select().from(settings);
+    const existingMap = new Map(existingRows.map((r) => [r.key, r.value]));
+
+    const optionalEmptyKeys = new Set([
+      'outlet_phone',
+      'qris_image_url',
+      'qris_emv_payload',
+      'holidays',
+    ]);
+    const changedEntries = normalizedEntries.filter(({ key, value }) => {
+      if (!existingMap.has(key)) {
+        if (
+          optionalEmptyKeys.has(key) &&
+          (value === '' || (Array.isArray(value) && value.length === 0))
+        ) {
+          return false;
+        }
+        return true;
+      }
+      return JSON.stringify(existingMap.get(key)) !== JSON.stringify(value);
+    });
+
+    if (changedEntries.length === 0) {
+      return c.json({ updatedCount: 0, updatedKeys: [], version: null });
+    }
+
+    const now = getNow();
+    const version = await nextMasterVersion(db);
+
+    await db.transaction(async (tx) => {
+      for (const { key, value } of changedEntries) {
+        if (existingMap.has(key)) {
+          await tx
+            .update(settings)
+            .set({ value: value as Record<string, unknown>, version })
+            .where(eq(settings.key, key));
+        } else {
+          await tx.insert(settings).values({
+            key,
+            value: value as Record<string, unknown>,
+            version,
+          });
+        }
+        await tx.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'settings.update',
+          entity: 'settings',
+          entityId: key,
+          payload: { key, value: formatSettingLogValue(key, value) },
+          createdAt: now,
+        });
+      }
+    });
+
+    emitMasterChanged('settings', changedEntries.map((e) => e.key).join(','));
+    return c.json({
+      updatedCount: changedEntries.length,
+      updatedKeys: changedEntries.map((e) => e.key),
+      version,
+    });
   });
 
   app.get('/api/v1/devices', async (c) => {

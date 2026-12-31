@@ -153,6 +153,20 @@ export async function applyTableCommand(
         await recalculateAndPersistOrder(db, orderId);
       }
 
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'table.start',
+        entity: 'play_table',
+        entityId: tableId,
+        payload: {
+          tableCode: tableRow.code,
+          plannedMinutes,
+          amount: initialAmount,
+        },
+        createdAt: effectiveAt,
+      });
+
       return {
         sessionId,
         tableId,
@@ -288,6 +302,20 @@ export async function applyTableCommand(
         .where(eq(tableSessions.id, sessionId));
 
       const totals = await recalculateAndPersistOrder(db, session.orderId);
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'table.extend',
+        entity: 'play_table',
+        entityId: session.tableId,
+        payload: {
+          tableCode: tableRow.code,
+          addMinutes,
+          plannedMinutes: newPlannedMinutes,
+          amount: nextAmount,
+        },
+        createdAt: effectiveAt,
+      });
       return {
         sessionId,
         plannedMinutes: newPlannedMinutes,
@@ -374,6 +402,20 @@ export async function applyTableCommand(
             ? (await recalculateAndPersistOrder(db, session.orderId)).total
             : ord?.total ?? lockedAmount;
 
+        await db.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'table.end',
+          entity: 'play_table',
+          entityId: session.tableId,
+          payload: {
+            tableCode: tableRow.code,
+            billedMinutes: session.plannedMinutes,
+            amount: lockedAmount,
+          },
+          createdAt: effectiveAt,
+        });
+
         return {
           sessionId,
           orderId: session.orderId,
@@ -435,6 +477,19 @@ export async function applyTableCommand(
         .where(eq(tableSessions.id, sessionId));
 
       const totals = await recalculateAndPersistOrder(db, session.orderId);
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'table.end',
+        entity: 'play_table',
+        entityId: session.tableId,
+        payload: {
+          tableCode: tableRow.code,
+          billedMinutes: charge.billedMinutes,
+          amount: charge.totalAmount,
+        },
+        createdAt: effectiveAt,
+      });
       return {
         sessionId,
         orderId: session.orderId,
@@ -485,8 +540,9 @@ export async function applyTableCommand(
 
       if (fromSession.plannedMinutes && fromSession.plannedMinutes > 0) {
         // F-18: Disallow free cross-tier Regular<->VIP prepaid upgrade without manager approval
+        let moveApproverId: string | null = null;
         if (fromTable.type !== toTable.type && !can(actor.role, 'pos:discount_over_limit')) {
-          await verifySyncApprover(
+          const approver = await verifySyncApprover(
             db,
             cmd,
             'pos:discount_over_limit',
@@ -494,6 +550,7 @@ export async function applyTableCommand(
             serverNow,
             'Pindah meja paket lintas tipe (Regular/VIP) memerlukan persetujuan manajer/owner'
           );
+          moveApproverId = approver.id;
         }
         const elapsedMin = Math.max(
           0,
@@ -526,6 +583,21 @@ export async function applyTableCommand(
           ord && ord.status === 'open'
             ? (await recalculateAndPersistOrder(db, fromSession.orderId)).total
             : ord?.total ?? 0;
+
+        await db.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          approverUserId: moveApproverId,
+          action: 'table.move',
+          entity: 'play_table',
+          entityId: toTableId,
+          payload: {
+            fromTableCode: fromTable.code,
+            toTableCode: toTable.code,
+            prepaid: true,
+          },
+          createdAt: effectiveAt,
+        });
 
         return {
           fromSessionId,
@@ -596,6 +668,19 @@ export async function applyTableCommand(
       });
 
       const totals = await recalculateAndPersistOrder(db, fromSession.orderId);
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'table.move',
+        entity: 'play_table',
+        entityId: toTableId,
+        payload: {
+          fromTableCode: fromTable.code,
+          toTableCode: toTable.code,
+          previousAmount: charge.totalAmount,
+        },
+        createdAt: effectiveAt,
+      });
       return {
         fromSessionId,
         toSessionId,

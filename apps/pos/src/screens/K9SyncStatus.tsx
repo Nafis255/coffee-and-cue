@@ -39,6 +39,8 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'order.applyDiscount': 'Terapkan Diskon',
   'order.pay': 'Pembayaran Pesanan',
   'order.void': 'Batalkan Pesanan',
+  'order.split': 'Pisah Tagihan',
+  'order.merge': 'Gabung Tagihan',
   'table.start': 'Mulai Meja Biliar',
   'table.extend': 'Perpanjang Waktu Meja',
   'table.move': 'Pindah Meja Biliar',

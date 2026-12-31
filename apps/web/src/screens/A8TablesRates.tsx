@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Clock, Pencil, Plus, Radio, Trash2 } from 'lucide-react';
-import { parseTimeToOpMinutes } from '@coffee-and-cue/shared';
+import { AlertTriangle, Clock, Pencil, Plus, Radio, Trash2 } from 'lucide-react';
+import { findRateCoverageGaps, parseTimeToOpMinutes } from '@coffee-and-cue/shared';
 import {
   api,
   formatRp,
@@ -9,15 +9,17 @@ import {
 } from '../lib/api.js';
 import { useRealtimeConnected, useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
-const OP_START_MIN = 10 * 60; // 10:00
-const OP_END_MIN = 26 * 60; // 02:00 next day
-const OP_SPAN = OP_END_MIN - OP_START_MIN; // 960 mins (16h operational day)
-
-const TICKS = ['10:00', '14:00', '18:00', '22:00', '02:00'];
+function formatTickMinute(opMin: number): string {
+  const wrapped = ((opMin % 1440) + 1440) % 1440;
+  return `${String(Math.floor(wrapped / 60)).padStart(2, '0')}:${String(wrapped % 60).padStart(2, '0')}`;
+}
 
 export function A8TablesRates() {
   const [tables, setTables] = useState<ApiPlayTable[]>([]);
   const [ratePlans, setRatePlans] = useState<ApiRatePlan[]>([]);
+  const [openTime, setOpenTime] = useState('10:00');
+  const [closeTime, setCloseTime] = useState('02:00');
+  const [dayStartHour, setDayStartHour] = useState(6);
   const [previewTableType, setPreviewTableType] = useState<'regular' | 'vip'>('regular');
   const [previewDayType, setPreviewDayType] = useState<'weekday' | 'weekend'>('weekday');
   const sseConnected = useRealtimeConnected(true);
@@ -59,9 +61,23 @@ export function A8TablesRates() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [tRes, rRes] = await Promise.all([api.getLiveTables(), api.getRatePlans()]);
-    setTables(tRes.tables);
-    setRatePlans(rRes.ratePlans);
+    try {
+      const [tRes, rRes, sRes] = await Promise.all([
+        api.getLiveTables(),
+        api.getRatePlans(),
+        api.getSettings().catch(() => ({ settings: {} as Record<string, unknown> })),
+      ]);
+      setTables(tRes.tables);
+      setRatePlans(rRes.ratePlans);
+      const s = sRes.settings;
+      if (typeof s.open_time === 'string' && s.open_time.trim()) setOpenTime(s.open_time.trim());
+      if (typeof s.close_time === 'string' && s.close_time.trim()) setCloseTime(s.close_time.trim());
+      if (typeof s.day_start_hour === 'number' && Number.isInteger(s.day_start_hour)) {
+        setDayStartHour(s.day_start_hour);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat data meja dan tarif.');
+    }
   }, []);
 
   useEffect(() => {
@@ -69,6 +85,15 @@ export function A8TablesRates() {
   }, [load]);
 
   useRealtimeRefresh(['table.updated', 'master.changed'], load, true);
+
+  const opWindow = useMemo(() => {
+    const startMin = parseTimeToOpMinutes(openTime, dayStartHour);
+    const endMin = parseTimeToOpMinutes(closeTime, dayStartHour);
+    const span = Math.max(60, endMin - startMin);
+    const step = span / 4;
+    const ticks = [0, 1, 2, 3, 4].map((i) => formatTickMinute(Math.round(startMin + i * step)));
+    return { startMin, endMin, span, ticks };
+  }, [openTime, closeTime, dayStartHour]);
 
   const timelineBlocks = useMemo(() => {
     return ratePlans
@@ -78,13 +103,38 @@ export function A8TablesRates() {
           (p.dayType === previewDayType || p.dayType === 'all')
       )
       .map((p) => {
-        const s = parseTimeToOpMinutes(p.startTime);
-        const e = parseTimeToOpMinutes(p.endTime);
-        const leftPct = Math.max(0, ((s - OP_START_MIN) / OP_SPAN) * 100);
-        const widthPct = Math.min(100 - leftPct, ((e - s) / OP_SPAN) * 100);
+        const s = parseTimeToOpMinutes(p.startTime, dayStartHour);
+        const e = parseTimeToOpMinutes(p.endTime, dayStartHour);
+        const leftPct = Math.max(0, ((s - opWindow.startMin) / opWindow.span) * 100);
+        const widthPct = Math.min(100 - leftPct, Math.max(0, ((e - s) / opWindow.span) * 100));
         return { plan: p, leftPct, widthPct };
       });
-  }, [ratePlans, previewTableType, previewDayType]);
+  }, [ratePlans, previewTableType, previewDayType, dayStartHour, opWindow]);
+
+  const allCoverageGaps = useMemo(
+    () =>
+      findRateCoverageGaps(ratePlans, {
+        openTime,
+        closeTime,
+        operationalDayStartHour: dayStartHour,
+      }),
+    [ratePlans, openTime, closeTime, dayStartHour]
+  );
+
+  const activeGaps = useMemo(
+    () =>
+      allCoverageGaps
+        .filter((g) => g.tableType === previewTableType && g.dayType === previewDayType)
+        .map((g) => {
+          const leftPct = Math.max(0, ((g.startOpMinute - opWindow.startMin) / opWindow.span) * 100);
+          const widthPct = Math.min(
+            100 - leftPct,
+            Math.max(0, ((g.endOpMinute - g.startOpMinute) / opWindow.span) * 100)
+          );
+          return { gap: g, leftPct, widthPct };
+        }),
+    [allCoverageGaps, previewTableType, previewDayType, opWindow]
+  );
 
   const handleAddTable = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -280,7 +330,7 @@ export function A8TablesRates() {
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-[#a0673f]" />
             <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
-              Pratinjau Garis Waktu Tarif (10:00 – 02:00 WITA)
+              Pratinjau Garis Waktu Tarif ({openTime} - {closeTime})
             </h2>
           </div>
 
@@ -324,29 +374,68 @@ export function A8TablesRates() {
                 Belum ada paket tarif untuk kombinasi ini (kasir belum bisa membuka meja pada jadwal ini).
               </div>
             ) : (
-              timelineBlocks.map(({ plan, leftPct, widthPct }, idx) => (
-                <div
-                  key={plan.id}
-                  style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                  className={`absolute inset-y-1 rounded-xl px-3 flex flex-col justify-center overflow-hidden text-xs font-semibold shadow-sm ${
-                    idx % 2 === 0
-                      ? 'bg-[#3a2619] text-[#fbf1e6]'
-                      : 'bg-[#C68B59] text-[#1A100A]'
-                  }`}
-                >
-                  <div className="truncate font-bold">{plan.name}</div>
-                  <div className="text-[10px] opacity-85 tabular-nums truncate">
-                    {plan.startTime}–{plan.endTime} · {formatRp(plan.pricePerHour)}/jam
+              <>
+                {timelineBlocks.map(({ plan, leftPct, widthPct }, idx) => (
+                  <div
+                    key={plan.id}
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                    className={`absolute inset-y-1 rounded-xl px-3 flex flex-col justify-center overflow-hidden text-xs font-semibold shadow-sm ${
+                      idx % 2 === 0
+                        ? 'bg-[#3a2619] text-[#fbf1e6]'
+                        : 'bg-[#C68B59] text-[#1A100A]'
+                    }`}
+                  >
+                    <div className="truncate font-bold">{plan.name}</div>
+                    <div className="text-[10px] opacity-85 tabular-nums truncate">
+                      {plan.startTime}-{plan.endTime} · {formatRp(plan.pricePerHour)}/jam
+                    </div>
                   </div>
-                </div>
-              ))
+                ))}
+                {activeGaps.map(({ gap, leftPct, widthPct }) => (
+                  <div
+                    key={`${gap.tableType}-${gap.dayType}-${gap.startTime}-${gap.endTime}`}
+                    style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                    title={`Jam belum bertarif: ${gap.startTime} - ${gap.endTime}`}
+                    className="absolute inset-y-1 rounded-xl border-2 border-dashed border-rose-600 bg-rose-600/15 px-2 flex flex-col justify-center overflow-hidden text-[10px] font-bold text-rose-800"
+                  >
+                    <div className="truncate">Celah Tarif!</div>
+                    <div className="tabular-nums truncate">
+                      {gap.startTime}-{gap.endTime}
+                    </div>
+                  </div>
+                ))}
+              </>
             )}
           </div>
-          <div className="flex justify-between text-[11px] font-semibold text-[#8a786b] tabular-nums px-1">
-            {TICKS.map((t) => (
+          <div className="flex justify-between text-[11px] font-semibold text-[#635347] tabular-nums px-1">
+            {opWindow.ticks.map((t) => (
               <span key={t}>{t}</span>
             ))}
           </div>
+          {allCoverageGaps.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-2xl border border-rose-600/35 bg-rose-600/10 px-4 py-3 text-xs text-rose-900 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <div className="font-bold">
+                  Peringatan: Ditemukan {allCoverageGaps.length} celah jam operasional tanpa tarif!
+                </div>
+                <p className="text-[11px] leading-relaxed">
+                  Kasir tidak bisa menagih sesi biliar jika melewati jam kosong berikut:{' '}
+                  {allCoverageGaps
+                    .slice(0, 4)
+                    .map(
+                      (g) =>
+                        `${g.tableType === 'vip' ? 'VIP' : 'Reguler'} (${g.dayType === 'weekend' ? 'Akhir Pekan' : 'Hari Kerja'}) ${g.startTime}-${g.endTime}`
+                    )
+                    .join(' · ')}
+                  {allCoverageGaps.length > 4 ? ` (+${allCoverageGaps.length - 4} lainnya)` : ''}.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

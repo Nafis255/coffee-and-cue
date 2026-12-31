@@ -78,6 +78,7 @@ export function App() {
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
   const [user, setUser] = useState<AuthUser | null>(() => getStoredSession()?.user ?? null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [playAdminIntro, setPlayAdminIntro] = useState(false);
   const [screen, setScreen] = useState<AdminScreenId>('A2');
   const [selectedRecipeMenuId, setSelectedRecipeMenuId] = useState<string | undefined>(undefined);
@@ -135,11 +136,13 @@ export function App() {
         if (!active) return;
         saveSession(res.user);
         setUser(res.user);
+        setAuthChecked(true);
       })
       .catch(() => {
         if (!active) return;
         clearSession();
         setUser(null);
+        setAuthChecked(true);
       });
     return () => {
       active = false;
@@ -147,15 +150,15 @@ export function App() {
   }, [isAdminRoute]);
 
   useEffect(() => {
-    if (user && isAdminRoute) {
+    if (user && authChecked && isAdminRoute) {
       void refreshData();
     }
-  }, [user, isAdminRoute, refreshData]);
+  }, [user, authChecked, isAdminRoute, refreshData]);
 
   useRealtimeRefresh(
     ['order.updated', 'master.changed'],
     refreshData,
-    Boolean(user && isAdminRoute)
+    Boolean(user && authChecked && isAdminRoute)
   );
 
   const handleNavigate = useCallback((next: AdminScreenId) => {
@@ -171,6 +174,16 @@ export function App() {
     setMenus([]);
     setIngredients([]);
   };
+
+  useEffect(() => {
+    if (receiptToken) {
+      document.title = 'Struk Digital - Coffee & Cue Makassar';
+    } else if (isAdminRoute) {
+      document.title = 'Panel Pengelola - Coffee & Cue Makassar';
+    } else {
+      document.title = 'Coffee & Cue Makassar - Coffee & Billiard Lounge';
+    }
+  }, [receiptToken, isAdminRoute]);
 
   if (receiptToken) {
     return (
@@ -198,10 +211,15 @@ export function App() {
         onLoginSuccess={(loggedInUser) => {
           setPlayAdminIntro(true);
           setUser(loggedInUser);
+          setAuthChecked(true);
           setScreen('A2');
         }}
       />
     );
+  }
+
+  if (!authChecked) {
+    return <RouteLoadingFallback />;
   }
 
   return (

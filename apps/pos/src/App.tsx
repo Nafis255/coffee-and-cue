@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { can } from '@coffee-and-cue/shared';
 import {
   computeIdleLockState,
   DEFAULT_OUTLET_SETTINGS,
@@ -210,7 +211,7 @@ export function App() {
 
   // Shared single EventSource (< 1s sync) across POS screens without opening duplicate SSE connections
   usePosRealtimeEvents(
-    ['master.changed', 'table.updated'],
+    ['master.changed', 'table.updated', 'order.updated'],
     runSync,
     ready && !isEffectivelyOffline && Boolean(deviceToken)
   );
@@ -489,6 +490,8 @@ export function App() {
             tables={playTables}
             ratePlans={ratePlans}
             orders={orders}
+            activeUser={activeUser}
+            users={users}
             outletSettings={outletSettings}
             isOffline={isEffectivelyOffline}
             theme={theme}
@@ -528,9 +531,15 @@ export function App() {
 
         {screen === 'K7' && (
           <K7OpenOrders
-            orders={orders.filter((o) => o.status === 'open' || o.shiftId === activeShift.id)}
+            orders={orders.filter(
+              (o) =>
+                o.status === 'open' ||
+                o.shiftId === activeShift.id ||
+                o.payments.some((pm) => pm.shiftId === activeShift.id)
+            )}
             activeUser={activeUser}
             users={users}
+            cashierMaxDiscountBps={outletSettings.cashierMaxDiscountBps}
             isOffline={isEffectivelyOffline}
             theme={theme}
             onEditOrder={(order) => {
@@ -585,6 +594,10 @@ export function App() {
         open={cashModalOpen}
         theme={theme}
         movements={activeShift.cashMovements ?? []}
+        requiresManagerPin={
+          activeShift.userId !== activeUser.id && !can(activeUser.role, 'admin:reports')
+        }
+        users={users}
         onAdd={handleAddCashMovement}
         onDelete={handleDeleteCashMovement}
         onClose={() => setCashModalOpen(false)}

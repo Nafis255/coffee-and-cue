@@ -380,7 +380,11 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
     const fromParam = c.req.query('from');
     const toParam = c.req.query('to');
     const cursor = c.req.query('cursor');
-    const limit = Math.min(200, Math.max(1, Number(c.req.query('limit') ?? 50) || 50));
+    const isCsv = c.req.query('format') === 'csv';
+    const rawLimit = c.req.query('limit');
+    const maxLimit = isCsv ? 2000 : 200;
+    const defaultLimit = isCsv ? 2000 : 50;
+    const limit = Math.min(maxLimit, Math.max(1, Number(rawLimit ?? defaultLimit) || defaultLimit));
 
     const conditions = [];
     if (userId) conditions.push(eq(activityLogs.userId, userId));
@@ -391,8 +395,32 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
       conditions.push(lt(activityLogs.createdAt, range.endDate));
     }
     if (action && action.trim()) {
-      const prefix = `${escapeLikePattern(action.trim().toLowerCase())}%`;
-      conditions.push(sql`LOWER(${activityLogs.action}) LIKE ${prefix} ESCAPE '\\'`);
+      const normalizedAction = action.trim().toLowerCase();
+      if (normalizedAction === 'discount') {
+        conditions.push(
+          or(
+            sql`LOWER(${activityLogs.action}) LIKE 'discount%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'order.discount%'`
+          )!
+        );
+      } else if (normalizedAction === 'menu.') {
+        conditions.push(
+          or(
+            sql`LOWER(${activityLogs.action}) LIKE 'menu.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'recipe.%'`
+          )!
+        );
+      } else if (normalizedAction === 'stock.') {
+        conditions.push(
+          or(
+            sql`LOWER(${activityLogs.action}) LIKE 'stock.%'`,
+            sql`LOWER(${activityLogs.action}) LIKE 'ingredient.%'`
+          )!
+        );
+      } else {
+        const prefix = `${escapeLikePattern(normalizedAction)}%`;
+        conditions.push(sql`LOWER(${activityLogs.action}) LIKE ${prefix} ESCAPE '\\'`);
+      }
     }
     if (cursor) {
       const { date: cursorDate, id: cursorId } = parseKeysetCursor(cursor);

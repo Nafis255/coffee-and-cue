@@ -34,6 +34,15 @@ export async function applyShiftCommand(
         openedAt: effectiveAt,
         openingCash,
       });
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'shift.open',
+        entity: 'shift',
+        entityId: shiftId,
+        payload: { openingCash },
+        createdAt: effectiveAt,
+      });
       return { shiftId, openedAt: effectiveAt.toISOString() };
     }
 
@@ -114,6 +123,7 @@ export async function applyShiftCommand(
         await db.insert(activityLogs).values({
           id: randomUUID(),
           userId: actor.id,
+          approverUserId: cashMvApproverId,
           action: 'shift.cash_movement',
           entity: 'shift',
           entityId: shiftId,

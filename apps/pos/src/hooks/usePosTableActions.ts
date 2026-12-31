@@ -70,6 +70,8 @@ export function usePosTableActions(params: PosTableActionsParams) {
         ratePlans,
         openTime: outletSettings.openTime,
         closeTime: outletSettings.closeTime,
+        operationalDayStartHour: outletSettings.dayStartHour,
+        utcOffsetMinutes: outletSettings.utcOffsetMinutes,
         roundUpMinutes: outletSettings.sessionRoundUpMinutes,
         minimumMinutes: outletSettings.sessionMinimumMinutes,
         holidays: outletSettings.holidays,
@@ -154,21 +156,43 @@ export function usePosTableActions(params: PosTableActionsParams) {
     }
     const running = ord.sessions.find((s) => s.tableId === table.id && s.endedAt === null);
     if (!running) throw new Error('Sesi meja sudah berakhir');
+    if (!running.plannedMinutes || running.plannedMinutes <= 0) {
+      throw new Error('Perpanjangan waktu hanya berlaku untuk sesi Paket Jam.');
+    }
 
-    const newPlannedMinutes = (running.plannedMinutes ?? 60) + Math.round(addMinutes);
+    const oldPlanned = running.plannedMinutes;
+    const newPlannedMinutes = oldPlanned + Math.round(addMinutes);
     const startedAt = new Date(running.startedAt);
+    const isTransferredPrepaid = running.rateBreakdown.some(
+      (r) => r.note === 'transferred_prepaid'
+    );
+    const chargeStart = isTransferredPrepaid
+      ? new Date(startedAt.getTime() + oldPlanned * 60_000)
+      : startedAt;
     const plannedEnd = new Date(startedAt.getTime() + newPlannedMinutes * 60_000);
     const charge = calculateSessionCharge({
       tableType: table.type,
-      startedAt,
+      startedAt: chargeStart,
       endedAt: plannedEnd,
       ratePlans,
       openTime: outletSettings.openTime,
       closeTime: outletSettings.closeTime,
+      operationalDayStartHour: outletSettings.dayStartHour,
+      utcOffsetMinutes: outletSettings.utcOffsetMinutes,
       roundUpMinutes: outletSettings.sessionRoundUpMinutes,
-      minimumMinutes: outletSettings.sessionMinimumMinutes,
+      minimumMinutes: isTransferredPrepaid ? 0 : outletSettings.sessionMinimumMinutes,
       holidays: outletSettings.holidays,
     });
+
+    const addedRows = charge.rows.map((r) => ({
+      label: r.planName,
+      minutes: r.minutes,
+      amount: r.amount,
+    }));
+    const nextAmount = isTransferredPrepaid ? running.amount + charge.totalAmount : charge.totalAmount;
+    const nextBreakdown = isTransferredPrepaid
+      ? [...running.rateBreakdown, ...addedRows]
+      : addedRows;
 
     const updatedSessions: LocalTableSession[] = ord.sessions.map((s) =>
       s.id === running.id
@@ -176,12 +200,8 @@ export function usePosTableActions(params: PosTableActionsParams) {
             ...s,
             plannedMinutes: newPlannedMinutes,
             billedMinutes: newPlannedMinutes,
-            amount: charge.totalAmount,
-            rateBreakdown: charge.rows.map((r) => ({
-              label: r.planName,
-              minutes: r.minutes,
-              amount: r.amount,
-            })),
+            amount: nextAmount,
+            rateBreakdown: nextBreakdown,
           }
         : s
     );
@@ -204,7 +224,11 @@ export function usePosTableActions(params: PosTableActionsParams) {
     void runSync();
   };
 
-  const handleMoveTable = async (fromTable: LocalPlayTable, toTable: LocalPlayTable) => {
+  const handleMoveTable = async (
+    fromTable: LocalPlayTable,
+    toTable: LocalPlayTable,
+    approver?: LocalUser
+  ) => {
     if (!activeUser) throw new Error('Kasir belum aktif');
     const ord = orders.find(
       (o) =>
@@ -236,7 +260,15 @@ export function usePosTableActions(params: PosTableActionsParams) {
           endedAt: null,
           plannedMinutes: remainingMin,
           amount: 0,
-          rateBreakdown: [],
+          rateBreakdown: [
+            {
+              label: 'Pindah Meja Paket',
+              minutes: 0,
+              amount: 0,
+              note: 'transferred_prepaid',
+              fromSessionId: running.id,
+            },
+          ],
         },
       ];
     } else {
@@ -248,8 +280,10 @@ export function usePosTableActions(params: PosTableActionsParams) {
         ratePlans,
         openTime: outletSettings.openTime,
         closeTime: outletSettings.closeTime,
+        operationalDayStartHour: outletSettings.dayStartHour,
+        utcOffsetMinutes: outletSettings.utcOffsetMinutes,
         roundUpMinutes: outletSettings.sessionRoundUpMinutes,
-        minimumMinutes: outletSettings.sessionMinimumMinutes,
+        minimumMinutes: 0,
         holidays: outletSettings.holidays,
       });
       updatedSessions = [
@@ -299,6 +333,7 @@ export function usePosTableActions(params: PosTableActionsParams) {
     await enqueueMutation({
       type: 'table.move',
       actor: activeUser,
+      approver,
       payload: {
         fromSessionId: running.id,
         toSessionId,
@@ -327,9 +362,13 @@ export function usePosTableActions(params: PosTableActionsParams) {
     let finalBreakdown: LocalTableSession['rateBreakdown'];
 
     if (running.plannedMinutes && running.plannedMinutes > 0) {
-      // Opsi A: Fixed package price locked to plannedMinutes (no overtime charge)
+      // Opsi A: Fixed package price locked to plannedMinutes (no overtime charge);
+      // transferred_prepaid sessions keep their exact amount (0 or extension delta) to prevent double billing.
       billedMinutes = running.plannedMinutes;
-      if (running.amount > 0) {
+      const isTransferredPrepaid = running.rateBreakdown.some(
+        (r) => r.note === 'transferred_prepaid'
+      );
+      if (running.amount > 0 || isTransferredPrepaid) {
         finalAmount = running.amount;
         finalBreakdown = running.rateBreakdown;
       } else {
@@ -341,6 +380,8 @@ export function usePosTableActions(params: PosTableActionsParams) {
           ratePlans,
           openTime: outletSettings.openTime,
           closeTime: outletSettings.closeTime,
+          operationalDayStartHour: outletSettings.dayStartHour,
+          utcOffsetMinutes: outletSettings.utcOffsetMinutes,
           roundUpMinutes: outletSettings.sessionRoundUpMinutes,
           minimumMinutes: outletSettings.sessionMinimumMinutes,
           holidays: outletSettings.holidays,
@@ -361,6 +402,8 @@ export function usePosTableActions(params: PosTableActionsParams) {
         ratePlans,
         openTime: outletSettings.openTime,
         closeTime: outletSettings.closeTime,
+        operationalDayStartHour: outletSettings.dayStartHour,
+        utcOffsetMinutes: outletSettings.utcOffsetMinutes,
         roundUpMinutes: outletSettings.sessionRoundUpMinutes,
         minimumMinutes: outletSettings.sessionMinimumMinutes,
         holidays: outletSettings.holidays,

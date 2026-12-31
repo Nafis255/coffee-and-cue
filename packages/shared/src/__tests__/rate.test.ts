@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { calculateSessionCharge, validateRatePlans, type RatePlan } from '../rate.js';
+import {
+  calculateSessionCharge,
+  findRateCoverageGaps,
+  validateRatePlans,
+  type RatePlan,
+} from '../rate.js';
 
 const PLANS: RatePlan[] = [
   {
@@ -280,5 +285,38 @@ describe('calculateSessionCharge (TDD 7.4 mandatory rate cases)', () => {
         ratePlans: PLANS,
       })
     ).toThrow(/END_BEFORE_START/);
+  });
+
+  it('18. findRateCoverageGaps detects uncovered operating-hour windows accurately', () => {
+    expect(findRateCoverageGaps(PLANS)).toEqual([]);
+
+    const withGap: RatePlan[] = [
+      {
+        id: 'reg-day',
+        name: 'Siang',
+        tableType: 'regular',
+        dayType: 'all',
+        startTime: '10:00',
+        endTime: '17:00',
+        pricePerHour: 45_000,
+      },
+      {
+        id: 'reg-night',
+        name: 'Malam',
+        tableType: 'regular',
+        dayType: 'all',
+        startTime: '18:00',
+        endTime: '02:00',
+        pricePerHour: 60_000,
+      },
+    ];
+    const gaps = findRateCoverageGaps(withGap, {
+      openTime: '10:00',
+      closeTime: '02:00',
+      tableTypes: ['regular'],
+    });
+    expect(gaps).toHaveLength(2); // weekday + weekend
+    expect(gaps[0]?.startTime).toBe('17:00');
+    expect(gaps[0]?.endTime).toBe('18:00');
   });
 });

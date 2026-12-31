@@ -53,6 +53,8 @@ export interface LocalOutletSettings {
   holidays: string[];
   openTime: string;
   closeTime: string;
+  dayStartHour: number;
+  utcOffsetMinutes: number;
   receiptWidthMm: 58 | 80;
   posIdleLockMinutes: number;
   qrisImageUrl: string | null;
@@ -73,6 +75,8 @@ export const DEFAULT_OUTLET_SETTINGS: LocalOutletSettings = {
   holidays: ['2026-08-17', '2026-12-25'],
   openTime: '10:00',
   closeTime: '02:00',
+  dayStartHour: 6,
+  utcOffsetMinutes: 480,
   receiptWidthMm: 80,
   posIdleLockMinutes: 5,
   qrisImageUrl: null,
@@ -131,7 +135,13 @@ export interface LocalTableSession {
   plannedMinutes?: number | null;
   billedMinutes?: number;
   amount: number;
-  rateBreakdown: Array<{ label: string; minutes: number; amount: number }>;
+  rateBreakdown: Array<{
+    label: string;
+    minutes: number;
+    amount: number;
+    note?: string;
+    fromSessionId?: string;
+  }>;
 }
 
 export interface LocalCashMovement {
@@ -457,6 +467,16 @@ export async function saveOutletSettingsPatch(
       case 'close_time':
         if (typeof row.value === 'string' && row.value.trim()) next.closeTime = row.value.trim();
         break;
+      case 'day_start_hour': {
+        const hr = Math.round(asNum(row.value, next.dayStartHour));
+        if (hr >= 0 && hr <= 23) next.dayStartHour = hr;
+        break;
+      }
+      case 'utc_offset_minutes': {
+        const off = Math.round(asNum(row.value, next.utcOffsetMinutes));
+        if (off >= -720 && off <= 840) next.utcOffsetMinutes = off;
+        break;
+      }
       case 'receipt_width_mm':
         next.receiptWidthMm = Number(row.value) === 58 ? 58 : 80;
         break;

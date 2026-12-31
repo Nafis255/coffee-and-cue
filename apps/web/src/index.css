@@ -190,14 +190,24 @@
   }
 
   .admin-stage,
-  .admin-shell {
+  .admin-shell,
+  .bg-smoked-stage {
     background: #ffffff !important;
+    color: #1e130d !important;
     box-shadow: none !important;
     padding: 0 !important;
     margin: 0 !important;
     border-radius: 0 !important;
     min-height: auto !important;
     display: block !important;
+  }
+
+  .receipt-print-card {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    margin: 0 auto !important;
   }
 
   .admin-hero {

@@ -346,6 +346,24 @@ export function formatNumber(n: number): string {
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 }).format(n);
 }
 
+export function unitCostDisplayLabel(baseUnit?: string | null): string {
+  if (baseUnit === 'g') return 'kg';
+  if (baseUnit === 'ml') return 'liter';
+  if (baseUnit === 'pcs') return 'pcs';
+  return `1.000 ${baseUnit || 'unit'}`;
+}
+
+export function toDisplayUnitCost(avgCostPer1000: number, baseUnit?: string | null): number {
+  if (baseUnit === 'pcs') return Math.round(avgCostPer1000 / 1000);
+  return Math.round(avgCostPer1000);
+}
+
+export function fromDisplayUnitCost(displayCost: number, baseUnit?: string | null): number {
+  const safe = Math.max(0, Number.isFinite(displayCost) ? displayCost : 0);
+  if (baseUnit === 'pcs') return Math.round(safe * 1000);
+  return Math.round(safe);
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -358,7 +376,15 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const msg = data?.error?.message ?? `Permintaan gagal (HTTP ${res.status})`;
+    let msg: string = data?.error?.message ?? `Permintaan gagal (HTTP ${res.status})`;
+    const issues = data?.error?.details?.issues;
+    if (Array.isArray(issues) && issues.length > 0 && msg === 'Payload permintaan tidak valid') {
+      const first = issues[0] as { path?: Array<string | number>; message?: string };
+      const field = Array.isArray(first.path) && first.path.length > 0 ? `${first.path.join('.')}: ` : '';
+      if (first.message) {
+        msg = `Data tidak valid (${field}${first.message})`;
+      }
+    }
     throw new Error(msg);
   }
   return data as T;
@@ -474,6 +500,31 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  createBatchPurchase: (body: {
+    items: Array<{
+      ingredientId: string;
+      qty: number;
+      totalCost: number;
+      note?: string;
+    }>;
+    note?: string;
+  }) =>
+    apiFetch<{
+      items: Array<{
+        movementId: string;
+        ingredientId: string;
+        ingredientName: string;
+        previousBalance: number;
+        newBalance: number;
+        previousAvgCostPer1000: number;
+        newAvgCostPer1000: number;
+        totalCost: number;
+      }>;
+      totalInvoiceCost: number;
+    }>('/api/v1/stock/purchases/batch', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   createWaste: (body: { ingredientId: string; qty: number; note: string }) =>
     apiFetch<{ movementId: string; newBalance: number }>('/api/v1/stock/waste', {
       method: 'POST',
@@ -538,6 +589,14 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ key, value }),
     }),
+  putSettingsBulk: (entries: Array<{ key: string; value: unknown }>) =>
+    apiFetch<{ updatedCount: number; updatedKeys: string[]; version: number | null }>(
+      '/api/v1/settings/bulk',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ entries }),
+      }
+    ),
 
   getDevices: () => apiFetch<{ devices: ApiDeviceRow[] }>('/api/v1/devices'),
   registerDevice: (name: string) =>

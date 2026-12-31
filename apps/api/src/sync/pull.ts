@@ -102,18 +102,31 @@ export async function handleSyncPull(
   }
 
   const openOrderIds = openOrders.map((o) => o.id);
-  const openOrderItemRows =
+  const [openOrderItemRows, openOrderSessionRows] =
     openOrderIds.length > 0
-      ? await db
-          .select()
-          .from(orderItems)
-          .where(inArray(orderItems.orderId, openOrderIds))
-      : [];
+      ? await Promise.all([
+          db
+            .select()
+            .from(orderItems)
+            .where(inArray(orderItems.orderId, openOrderIds)),
+          db
+            .select()
+            .from(tableSessions)
+            .where(inArray(tableSessions.orderId, openOrderIds))
+            .orderBy(asc(tableSessions.startedAt)),
+        ])
+      : [[], []];
   const itemsByOrderId = new Map<string, Array<typeof orderItems.$inferSelect>>();
   for (const it of openOrderItemRows) {
     const list = itemsByOrderId.get(it.orderId) ?? [];
     list.push(it);
     itemsByOrderId.set(it.orderId, list);
+  }
+  const sessionsByOrderId = new Map<string, Array<typeof tableSessions.$inferSelect>>();
+  for (const sess of openOrderSessionRows) {
+    const list = sessionsByOrderId.get(sess.orderId) ?? [];
+    list.push(sess);
+    sessionsByOrderId.set(sess.orderId, list);
   }
 
   let activeShiftPayload: SyncPullOutput['activeShift'] = null;
@@ -187,6 +200,7 @@ export async function handleSyncPull(
     openOrders: openOrders.map((o) => ({
       ...o,
       items: itemsByOrderId.get(o.id) ?? [],
+      sessions: sessionsByOrderId.get(o.id) ?? [],
     })),
   };
 }

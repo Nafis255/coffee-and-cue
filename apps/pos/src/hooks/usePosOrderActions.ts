@@ -262,13 +262,30 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
     void runSync();
   };
 
-  const handleVoidOrderItem = async (orderId: string, itemId: string, reason: string) => {
+  const handleVoidOrderItem = async (
+    orderId: string,
+    itemId: string,
+    reason: string,
+    approver?: LocalUser
+  ) => {
     if (!activeUser) return;
     const ord = await posDb.orders.get(orderId);
     if (!ord || ord.status !== 'open') return;
     const updatedItems = ord.items.map((it) =>
       it.id === itemId ? { ...it, status: 'void' as const, voidReason: reason } : it
     );
+    const remainingFnbSub = updatedItems
+      .filter((it) => it.status === 'active')
+      .reduce((sum, it) => sum + it.qty * it.unitPrice, 0);
+    const remainingSessionSub = (ord.sessions ?? [])
+      .filter((s) => s.amount > 0)
+      .reduce((sum, s) => sum + s.amount, 0);
+    const nextRawSubtotal = remainingFnbSub + remainingSessionSub;
+    if (ord.discount > nextRawSubtotal) {
+      throw new Error(
+        'Diskon pada pesanan ini lebih besar dari sisa tagihan setelah item dibatalkan. Kurangi atau hapus diskon melalui tombol Ubah terlebih dahulu.'
+      );
+    }
     const totals = recomputeLocalOrderTotals(
       updatedItems,
       ord.sessions ?? [],
@@ -283,6 +300,7 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
     await enqueueMutation({
       type: 'order.voidItem',
       actor: activeUser,
+      approver,
       payload: { orderId, orderItemId: itemId, reason },
     });
     await refreshState();

@@ -4,12 +4,12 @@ import { and, desc, eq, isNull, lt, or } from 'drizzle-orm';
 import { activityLogs, ingredients, menuItems, recipeLines, stockMovements, users } from '@coffee-and-cue/db';
 import { calculateWeightedAvgCost } from '@coffee-and-cue/shared';
 import { ApiError } from '../../errors.js';
-import { nextMasterVersion } from '../../sync-engine.js';
 import {
   createIngredientSchema,
   getIngredientBalance,
   getIngredientBalancesMap,
   stockOpnameSchema,
+  stockPurchaseBatchSchema,
   stockPurchaseSchema,
   stockWasteSchema,
   updateIngredientSchema,
@@ -65,6 +65,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
       payload: body,
       createdAt: getNow(),
     });
+    emitMasterChanged('ingredient', id);
 
     return c.json({ ingredient: { ...created, balance: 0, isLowStock: 0 <= body.minStock } }, 201);
   });
@@ -106,9 +107,16 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
       action: 'ingredient.update',
       entity: 'ingredient',
       entityId: id,
-      payload: body,
+      payload: {
+        name: updated?.name ?? existing.name,
+        ...body,
+        ...(body.avgCostPer1000 !== undefined && body.avgCostPer1000 !== existing.avgCostPer1000
+          ? { previousAvgCostPer1000: existing.avgCostPer1000 }
+          : {}),
+      },
       createdAt: getNow(),
     });
+    emitMasterChanged('ingredient', id);
 
     return c.json({ ingredient: updated });
   });
@@ -149,6 +157,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
       payload: { name: existing.name },
       createdAt: now,
     });
+    emitMasterChanged('ingredient', id);
 
     return c.json({ id, deletedAt: now.toISOString() });
   });
@@ -297,6 +306,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
         entity: 'ingredient',
         entityId: ing.id,
         payload: {
+          name: ing.name,
           movementId,
           qty: body.qty,
           totalCost: body.totalCost,
@@ -316,7 +326,105 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
       };
     });
 
+    emitMasterChanged('stock', outcome.ingredientId);
     return c.json(outcome, 201);
+  });
+
+  app.post('/api/v1/stock/purchases/batch', async (c) => {
+    const actor = await requirePermission(c, 'admin:stock');
+    const rawBody = (await c.req.json()) as { items?: unknown };
+    if (Array.isArray(rawBody?.items) && rawBody.items.length > 100) {
+      throw new ApiError('VALIDATION_FAILED', 400, 'Maksimal 100 bahan per nota pembelian');
+    }
+    const body = stockPurchaseBatchSchema.parse(rawBody);
+    const now = getNow();
+    const sortedItems = [...body.items].sort((a, b) => a.ingredientId.localeCompare(b.ingredientId));
+
+    const results = await db.transaction(async (tx) => {
+      const out: Array<{
+        movementId: string;
+        ingredientId: string;
+        ingredientName: string;
+        previousBalance: number;
+        newBalance: number;
+        previousAvgCostPer1000: number;
+        newAvgCostPer1000: number;
+        totalCost: number;
+      }> = [];
+
+      for (const item of sortedItems) {
+        const [ing] = await tx
+          .select()
+          .from(ingredients)
+          .where(eq(ingredients.id, item.ingredientId))
+          .for('update')
+          .limit(1);
+        if (!ing || ing.deletedAt) {
+          throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
+        }
+
+        const currentBalance = await getIngredientBalance(tx, ing.id);
+        const purchaseCostPer1000 = Math.round((item.totalCost * 1000) / item.qty);
+        const newAvgCostPer1000 = calculateWeightedAvgCost(
+          currentBalance,
+          ing.avgCostPer1000,
+          item.qty,
+          purchaseCostPer1000
+        );
+        const movementId = randomUUID();
+        const itemNote = item.note?.trim() || body.note?.trim() || 'Pembelian bahan';
+
+        await tx.insert(stockMovements).values({
+          id: movementId,
+          ingredientId: ing.id,
+          userId: actor.id,
+          type: 'purchase',
+          qty: item.qty,
+          unitCostPer1000: purchaseCostPer1000,
+          note: itemNote,
+          createdAt: now,
+        });
+
+        await tx
+          .update(ingredients)
+          .set({ avgCostPer1000: newAvgCostPer1000 })
+          .where(eq(ingredients.id, ing.id));
+
+        await tx.insert(activityLogs).values({
+          id: randomUUID(),
+          userId: actor.id,
+          action: 'stock.purchase',
+          entity: 'ingredient',
+          entityId: ing.id,
+          payload: {
+            name: ing.name,
+            movementId,
+            qty: item.qty,
+            totalCost: item.totalCost,
+            previousAvgCostPer1000: ing.avgCostPer1000,
+            newAvgCostPer1000,
+            note: itemNote,
+          },
+          createdAt: now,
+        });
+
+        out.push({
+          movementId,
+          ingredientId: ing.id,
+          ingredientName: ing.name,
+          previousBalance: currentBalance,
+          newBalance: currentBalance + item.qty,
+          previousAvgCostPer1000: ing.avgCostPer1000,
+          newAvgCostPer1000,
+          totalCost: item.totalCost,
+        });
+      }
+      return out;
+    });
+
+    emitMasterChanged('stock', 'batch_purchase');
+    const totalInvoiceCost = results.reduce((sum, r) => sum + r.totalCost, 0);
+    return c.json({ items: results, totalInvoiceCost }, 201);
   });
 
   app.post('/api/v1/stock/waste', async (c) => {
@@ -356,7 +464,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
         action: 'stock.waste',
         entity: 'ingredient',
         entityId: ing.id,
-        payload: { movementId, qty: body.qty, note: body.note },
+        payload: { name: ing.name, movementId, qty: body.qty, note: body.note },
         createdAt: now,
       });
 
@@ -368,6 +476,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
       };
     });
 
+    emitMasterChanged('stock', outcome.ingredientId);
     return c.json(outcome, 201);
   });
 
@@ -430,6 +539,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
           entity: 'ingredient',
           entityId: ing.id,
           payload: {
+            name: ing.name,
             movementId: actualMovementId,
             previousBalance: currentBalance,
             countedQty: entry.countedQty,
@@ -450,6 +560,7 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
       return out;
     });
 
+    emitMasterChanged('stock', 'opname');
     if ('counts' in body) {
       return c.json({ adjustments: results }, 201);
     }

@@ -107,6 +107,7 @@ export interface SyncPullOutput {
   openOrders: Array<
     typeof orders.$inferSelect & {
       items: Array<typeof orderItems.$inferSelect>;
+      sessions: Array<typeof tableSessions.$inferSelect>;
     }
   >;
 }

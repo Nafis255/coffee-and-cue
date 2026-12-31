@@ -111,7 +111,17 @@ export async function enqueueMutation(params: {
   return entry;
 }
 
-export async function flushOutbox(): Promise<SyncRunSummary> {
+let inFlightFlush: Promise<SyncRunSummary> | null = null;
+
+export function flushOutbox(): Promise<SyncRunSummary> {
+  if (inFlightFlush) return inFlightFlush;
+  inFlightFlush = flushOutboxInternal().finally(() => {
+    inFlightFlush = null;
+  });
+  return inFlightFlush;
+}
+
+async function flushOutboxInternal(): Promise<SyncRunSummary> {
   const simulateOffline = await getMeta<boolean>('simulateOffline', false);
   if (simulateOffline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return { pushed: 0, applied: 0, rejected: 0, offline: true };
@@ -447,6 +457,23 @@ export async function pullMasterData(): Promise<{
         status: 'active' | 'void';
         voidReason: string | null;
       }>;
+      sessions?: Array<{
+        id: string;
+        tableId: string;
+        orderId: string;
+        startedAt: string;
+        endedAt: string | null;
+        plannedMinutes?: number | null;
+        amount: number;
+        rateBreakdown?: Array<{
+          label?: string;
+          planName?: string;
+          minutes?: number;
+          amount?: number;
+          note?: string;
+          fromSessionId?: string;
+        }>;
+      }>;
     }> = [];
 
     while (hasMore && pages < 10) {
@@ -605,11 +632,14 @@ export async function pullMasterData(): Promise<{
       cursor = nextCursor;
     }
 
-    // Reconcile server live running sessions, open orders & active shift without overwriting pending local edits
-    const pendingMutations = await posDb.outbox.where('status').equals('pending').toArray();
+    // Reconcile server live running sessions, open orders & active shift without overwriting pending/rejected local edits
+    const [pendingMutations, rejectedMutations] = await Promise.all([
+      posDb.outbox.where('status').equals('pending').toArray(),
+      posDb.outbox.where('status').equals('rejected').toArray(),
+    ]);
     const pendingOrderIds = new Set<string>();
     const pendingShiftIds = new Set<string>();
-    for (const m of pendingMutations) {
+    for (const m of [...pendingMutations, ...rejectedMutations]) {
       const p = m.payload as {
         orderId?: string;
         sourceOrderId?: string;
@@ -699,11 +729,23 @@ export async function pullMasterData(): Promise<{
         endedAt: s.endedAt,
         plannedMinutes: s.plannedMinutes ?? null,
         amount: s.amount,
-        rateBreakdown: (s.rateBreakdown ?? []).map((rb) => ({
-          label: rb.label ?? rb.planName ?? 'Tarif',
-          minutes: rb.minutes ?? 0,
-          amount: rb.amount ?? 0,
-        })),
+        rateBreakdown: (s.rateBreakdown ?? []).map((rb) => {
+          const rec = rb as {
+            label?: string;
+            planName?: string;
+            minutes?: number;
+            amount?: number;
+            note?: string;
+            fromSessionId?: string;
+          };
+          return {
+            label: rec.label ?? rec.planName ?? (rec.note === 'transferred_prepaid' ? 'Pindah Meja Paket' : 'Tarif'),
+            minutes: rec.minutes ?? 0,
+            amount: rec.amount ?? 0,
+            ...(rec.note ? { note: rec.note } : {}),
+            ...(rec.fromSessionId ? { fromSessionId: rec.fromSessionId } : {}),
+          };
+        }),
       });
       sessionsByOrderId.set(s.orderId, list);
     }
@@ -713,7 +755,32 @@ export async function pullMasterData(): Promise<{
       serverOpenIds.add(ord.id);
       if (pendingOrderIds.has(ord.id)) continue;
       const existing = await posDb.orders.get(ord.id);
-      const liveSessions = sessionsByOrderId.get(ord.id);
+      const serverSessions: LocalOrder['sessions'] | undefined = Array.isArray(ord.sessions)
+        ? ord.sessions.map((s) => {
+            const tbl = tablesById.get(s.tableId);
+            return {
+              id: s.id,
+              tableId: s.tableId,
+              tableCode: tbl?.code ?? s.tableId.slice(0, 6),
+              taxCategory: tbl?.taxCategory ?? 'hiburan',
+              startedAt: s.startedAt,
+              endedAt: s.endedAt,
+              plannedMinutes: s.plannedMinutes ?? null,
+              amount: s.amount,
+              rateBreakdown: (s.rateBreakdown ?? []).map((rb) => ({
+                label:
+                  rb.label ??
+                  rb.planName ??
+                  (rb.note === 'transferred_prepaid' ? 'Pindah Meja Paket' : 'Tarif'),
+                minutes: rb.minutes ?? 0,
+                amount: rb.amount ?? 0,
+                ...(rb.note ? { note: rb.note } : {}),
+                ...(rb.fromSessionId ? { fromSessionId: rb.fromSessionId } : {}),
+              })),
+            };
+          })
+        : undefined;
+      const liveSessions = serverSessions ?? sessionsByOrderId.get(ord.id);
       const serverItems: LocalOrder['items'] | undefined = Array.isArray(ord.items)
         ? ord.items.map((it) => ({
             id: it.id,
@@ -750,21 +817,26 @@ export async function pullMasterData(): Promise<{
           voidReason: ord.voidReason,
         });
       } else {
-        const mergedSessions = liveSessions && liveSessions.length > 0
-          ? (() => {
-              const list = [...(existing.sessions ?? [])];
-              for (const ls of liveSessions) {
-                const idx = list.findIndex((x) => x.id === ls.id);
-                if (idx >= 0) list[idx] = { ...list[idx], ...ls };
-                else list.push(ls);
-              }
-              return list;
-            })()
-          : existing.sessions;
+        // When server returns authoritative ord.sessions (including ended sessions), replace local sessions
+        // so tables ended/moved on another device immediately clear on this tablet.
+        const reconciledSessions =
+          serverSessions !== undefined
+            ? serverSessions
+            : liveSessions && liveSessions.length > 0
+              ? (() => {
+                  const list = [...(existing.sessions ?? [])];
+                  for (const ls of liveSessions) {
+                    const idx = list.findIndex((x) => x.id === ls.id);
+                    if (idx >= 0) list[idx] = { ...list[idx], ...ls };
+                    else list.push(ls);
+                  }
+                  return list;
+                })()
+              : existing.sessions;
         await posDb.orders.put({
           ...existing,
           items: serverItems ?? existing.items,
-          ...(mergedSessions ? { sessions: mergedSessions } : {}),
+          ...(reconciledSessions ? { sessions: reconciledSessions } : {}),
           subtotal: ord.subtotal,
           discount: ord.discount,
           discountReason: ord.discountReason,

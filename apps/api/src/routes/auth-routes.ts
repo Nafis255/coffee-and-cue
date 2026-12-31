@@ -360,6 +360,16 @@ export function registerAuthRoutes(app: Hono, sec: SecurityContext): void {
       createdBy: actor.id,
     });
 
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'device.register',
+      entity: 'device',
+      entityId: deviceId,
+      payload: { deviceName: body.name },
+      createdAt: getNow(),
+    });
+
     return c.json(
       {
         device: {

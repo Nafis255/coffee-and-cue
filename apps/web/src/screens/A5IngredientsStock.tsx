@@ -4,9 +4,13 @@ import {
   api,
   formatNumber,
   formatRp,
+  fromDisplayUnitCost,
+  toDisplayUnitCost,
+  unitCostDisplayLabel,
   type ApiIngredient,
   type ApiStockMovement,
 } from '../lib/api.js';
+import { FeedbackBanner } from '../components/FeedbackBanner.js';
 import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 interface A5IngredientsStockProps {
@@ -42,8 +46,9 @@ export function A5IngredientsStock({
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
   const [baseUnit, setBaseUnit] = useState('g');
-  const [avgCostText, setAvgCostText] = useState('100000');
+  const [avgCostText, setAvgCostText] = useState('');
   const [minStockText, setMinStockText] = useState('500');
+  const [submitting, setSubmitting] = useState(false);
 
   // Edit / Delete ingredient state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -132,16 +137,19 @@ export function A5IngredientsStock({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || submitting) return;
     setFeedback(null);
+    setSubmitting(true);
     try {
+      const displayCost = Number.parseInt(avgCostText || '0', 10) || 0;
       await api.createIngredient({
         name: name.trim(),
         baseUnit,
-        avgCostPer1000: Number.parseInt(avgCostText || '0', 10),
-        minStock: Number.parseFloat(minStockText || '0'),
+        avgCostPer1000: fromDisplayUnitCost(displayCost, baseUnit),
+        minStock: Number.parseFloat(minStockText || '0') || 0,
       });
       setName('');
+      setAvgCostText('');
       setShowAdd(false);
       setFeedback({ type: 'ok', text: 'Bahan baku baru berhasil ditambahkan.' });
       await onRefresh();
@@ -150,6 +158,8 @@ export function A5IngredientsStock({
         type: 'err',
         text: err instanceof Error ? err.message : 'Gagal menambah bahan baku',
       });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -158,29 +168,33 @@ export function A5IngredientsStock({
     setEditName(ing.name);
     setEditUnit(ing.baseUnit);
     setEditMinStock(String(ing.minStock));
-    setEditAvgCost(String(ing.avgCostPer1000));
+    setEditAvgCost(String(toDisplayUnitCost(ing.avgCostPer1000, ing.baseUnit)));
     setFeedback(null);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingId || !editName.trim()) return;
+    if (!editingId || !editName.trim() || submitting) return;
     setFeedback(null);
+    setSubmitting(true);
     try {
+      const displayCost = Number.parseInt(editAvgCost || '0', 10) || 0;
       await api.updateIngredient(editingId, {
         name: editName.trim(),
         baseUnit: editUnit,
-        minStock: Number.parseFloat(editMinStock || '0'),
-        avgCostPer1000: Number.parseInt(editAvgCost || '0', 10),
+        minStock: Number.parseFloat(editMinStock || '0') || 0,
+        avgCostPer1000: fromDisplayUnitCost(displayCost, editUnit),
       });
       setEditingId(null);
-      setFeedback({ type: 'ok', text: 'Data bahan baku diperbarui.' });
+      setFeedback({ type: 'ok', text: 'Data & modal bahan baku berhasil diperbarui.' });
       await onRefresh();
     } catch (err) {
       setFeedback({
         type: 'err',
         text: err instanceof Error ? err.message : 'Gagal memperbarui bahan baku',
       });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -237,15 +251,11 @@ export function A5IngredientsStock({
       </section>
 
       {feedback && (
-        <div
-          className={`rounded-2xl px-4 py-2.5 text-xs font-semibold ${
-            feedback.type === 'ok'
-              ? 'bg-[#163B28] text-[#F5ECE2]'
-              : 'bg-rose-600/15 border border-rose-600/30 text-rose-800'
-          }`}
-        >
-          {feedback.text}
-        </div>
+        <FeedbackBanner
+          tone={feedback.type === 'ok' ? 'success' : 'error'}
+          message={feedback.text}
+          onDismiss={() => setFeedback(null)}
+        />
       )}
 
       {showAdd && (
@@ -285,20 +295,23 @@ export function A5IngredientsStock({
           <div className="sm:col-span-2 flex gap-2">
             <div className="flex-1">
               <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
-                HPP Awal (Rp / 1.000)
+                Modal Awal (Rp / {unitCostDisplayLabel(baseUnit)})
               </label>
               <input
                 type="number"
+                min={0}
                 value={avgCostText}
+                placeholder={baseUnit === 'pcs' ? 'Contoh: 1200' : 'Contoh: 100000'}
                 onChange={(e) => setAvgCostText(e.target.value)}
                 className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs tabular-nums outline-none"
               />
             </div>
             <button
               type="submit"
-              className="rounded-xl bg-[#3a2619] text-[#fbf1e6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px]"
+              disabled={submitting}
+              className="rounded-xl bg-[#3a2619] text-[#fbf1e6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px] disabled:opacity-50"
             >
-              Simpan
+              {submitting ? 'Menyimpan...' : 'Simpan'}
             </button>
           </div>
         </form>
@@ -353,10 +366,11 @@ export function A5IngredientsStock({
           <div className="sm:col-span-2 flex gap-2">
             <div className="flex-1">
               <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
-                HPP (Rp / 1.000)
+                Modal (Rp / {unitCostDisplayLabel(editUnit)})
               </label>
               <input
                 type="number"
+                min={0}
                 value={editAvgCost}
                 onChange={(e) => setEditAvgCost(e.target.value)}
                 className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs tabular-nums outline-none"
@@ -364,9 +378,10 @@ export function A5IngredientsStock({
             </div>
             <button
               type="submit"
-              className="rounded-xl bg-[#3a2619] text-[#f0cfa6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px]"
+              disabled={submitting}
+              className="rounded-xl bg-[#3a2619] text-[#f0cfa6] px-4 py-2 text-xs font-semibold cursor-pointer self-end h-[34px] disabled:opacity-50"
             >
-              Perbarui
+              {submitting ? 'Menyimpan...' : 'Perbarui'}
             </button>
           </div>
         </form>
@@ -406,7 +421,7 @@ export function A5IngredientsStock({
                 <tr>
                   <th className="px-4 py-3">Bahan Baku</th>
                   <th className="px-4 py-3 text-right">Sisa Stok / Min</th>
-                  <th className="px-4 py-3 text-right">HPP / 1.000</th>
+                  <th className="px-4 py-3 text-right">Modal Satuan</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Aksi</th>
                 </tr>
@@ -432,7 +447,10 @@ export function A5IngredientsStock({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums opacity-85">
-                        {formatRp(ing.avgCostPer1000)}
+                        {formatRp(toDisplayUnitCost(ing.avgCostPer1000, ing.baseUnit))}
+                        <span className="text-[10px] opacity-75">
+                          /{unitCostDisplayLabel(ing.baseUnit)}
+                        </span>
                       </td>
                       <td className="px-4 py-3">
                         {ing.isLowStock ? (
@@ -569,7 +587,26 @@ export function A5IngredientsStock({
                       )}
                     </div>
                     <div className="text-[11px] text-[#8a786b] mt-0.5">
-                      {mv.note ?? '-'} ·{' '}
+                      {(mv.note
+                        ? mv.note
+                            .replace(
+                              /^Sale order\s+([0-9a-f-]{36})$/i,
+                              (_, id: string) => `Penjualan #${id.slice(-6).toUpperCase()}`
+                            )
+                            .replace(
+                              /^Void order\s+([0-9a-f-]{36})$/i,
+                              (_, id: string) => `Pembatalan Pesanan #${id.slice(-6).toUpperCase()}`
+                            )
+                            .replace(
+                              /^Void item\s+([0-9a-f-]{36})$/i,
+                              (_, id: string) => `Batal Item #${id.slice(-6).toUpperCase()}`
+                            )
+                            .replace(
+                              /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+                              (id) => `#${id.slice(-6).toUpperCase()}`
+                            )
+                        : '-')}{' '}
+                      ·{' '}
                       {new Date(mv.createdAt).toLocaleString('id-ID', {
                         dateStyle: 'short',
                         timeStyle: 'short',

@@ -20,12 +20,18 @@ interface K7OpenOrdersProps {
   orders: LocalOrder[];
   activeUser: LocalUser;
   users: LocalUser[];
+  cashierMaxDiscountBps: number;
   isOffline: boolean;
   theme: 'night' | 'day';
   onEditOrder: (order: LocalOrder) => void;
   onPayOrder: (order: LocalOrder) => void;
   onVoidOrder: (orderId: string, reason: string, approver?: LocalUser) => Promise<void>;
-  onVoidOrderItem: (orderId: string, itemId: string, reason: string) => Promise<void>;
+  onVoidOrderItem: (
+    orderId: string,
+    itemId: string,
+    reason: string,
+    approver?: LocalUser
+  ) => Promise<void>;
   onSplitOrder: (sourceOrderId: string, itemIds: string[], newDineInTable?: string) => Promise<void>;
   onMergeOrder: (sourceOrderId: string, targetOrderId: string) => Promise<void>;
   onNotify: (toast: PosNotifyInput) => void;
@@ -42,6 +48,7 @@ export function K7OpenOrders({
   orders,
   activeUser,
   users,
+  cashierMaxDiscountBps,
   isOffline,
   theme,
   onEditOrder,
@@ -61,6 +68,7 @@ export function K7OpenOrders({
   } | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [needApproverModal, setNeedApproverModal] = useState(false);
+  const [needVoidItemApprover, setNeedVoidItemApprover] = useState(false);
 
   // Wave 3A: Split & Merge bill modal states
   const [splitTarget, setSplitTarget] = useState<LocalOrder | null>(null);
@@ -78,10 +86,11 @@ export function K7OpenOrders({
 
   const targetHasActiveItems =
     (voidTarget?.items.filter((i) => i.status === 'active').length ?? 0) > 0;
+  const targetHasSessions = (voidTarget?.sessions?.length ?? 0) > 0;
   const targetNeedsManagerPin =
     voidTarget !== null &&
     !can(activeUser.role, 'pos:void_paid_order') &&
-    (voidTarget.status === 'paid' || targetHasActiveItems);
+    (voidTarget.status === 'paid' || targetHasActiveItems || targetHasSessions);
 
   const confirmVoid = async () => {
     if (!voidTarget || !voidReason.trim()) return;
@@ -89,16 +98,58 @@ export function K7OpenOrders({
       setNeedApproverModal(true);
       return;
     }
-    await onVoidOrder(voidTarget.id, voidReason.trim());
-    setVoidTarget(null);
-    setVoidReason('');
+    try {
+      await onVoidOrder(voidTarget.id, voidReason.trim());
+      setVoidTarget(null);
+      setVoidReason('');
+    } catch (err) {
+      onNotify({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal membatalkan pesanan.',
+      });
+    }
   };
 
   const confirmVoidItem = async () => {
     if (!voidItemTarget || !voidReason.trim()) return;
-    await onVoidOrderItem(voidItemTarget.order.id, voidItemTarget.item.id, voidReason.trim());
-    setVoidItemTarget(null);
-    setVoidReason('');
+    const { order, item } = voidItemTarget;
+    const remainingFnbSub = order.items
+      .filter((it) => it.status === 'active' && it.id !== item.id)
+      .reduce((sum, it) => sum + it.qty * it.unitPrice, 0);
+    const remainingSessionSub = (order.sessions ?? [])
+      .filter((s) => s.amount > 0)
+      .reduce((sum, s) => sum + s.amount, 0);
+    const nextSubtotal = remainingFnbSub + remainingSessionSub;
+
+    if (order.discount > nextSubtotal) {
+      onNotify({
+        tone: 'warning',
+        message:
+          'Diskon pada pesanan melebihi sisa tagihan setelah item dibatalkan. Kurangi atau hapus diskon lewat tombol Ubah terlebih dahulu.',
+      });
+      return;
+    }
+
+    const maxCashierDiscount = Math.floor((nextSubtotal * cashierMaxDiscountBps) / 10_000);
+    if (
+      order.discount > 0 &&
+      order.discount > maxCashierDiscount &&
+      !can(activeUser.role, 'pos:discount_over_limit')
+    ) {
+      setNeedVoidItemApprover(true);
+      return;
+    }
+
+    try {
+      await onVoidOrderItem(order.id, item.id, voidReason.trim());
+      setVoidItemTarget(null);
+      setVoidReason('');
+    } catch (err) {
+      onNotify({
+        tone: 'error',
+        message: err instanceof Error ? err.message : 'Gagal membatalkan item pesanan.',
+      });
+    }
   };
 
   const openSplitModal = (order: LocalOrder) => {
@@ -757,7 +808,7 @@ export function K7OpenOrders({
         description={
           voidTarget?.status === 'paid'
             ? 'Pembatalan pesanan yang sudah dibayar wajib disetujui PIN Manajer atau Pemilik.'
-            : 'Pesanan masih memiliki item aktif. Batalkan item satu per satu atau minta persetujuan PIN Manajer.'
+            : 'Pesanan masih memiliki item atau sesi meja biliar aktif. Minta persetujuan PIN Manajer atau Pemilik.'
         }
         requiredPermission="pos:void_paid_order"
         users={users}
@@ -773,6 +824,30 @@ export function K7OpenOrders({
           setVoidTarget(null);
           setVoidReason('');
           void onVoidOrder(targetId, reason, approver);
+        }}
+      />
+
+      <ManagerPinModal
+        open={needVoidItemApprover && voidItemTarget !== null}
+        title="Persetujuan Pembatalan Item Berdiskon"
+        description="Pembatalan item ini membuat diskon pesanan melampaui batas kasir. Masukkan PIN Manajer atau Pemilik untuk melanjutkan."
+        requiredPermission="pos:discount_over_limit"
+        users={users}
+        theme={theme}
+        onCancel={() => setNeedVoidItemApprover(false)}
+        onApprove={(approver) => {
+          if (!voidItemTarget) return;
+          const { order, item } = voidItemTarget;
+          const reason = voidReason.trim();
+          setNeedVoidItemApprover(false);
+          setVoidItemTarget(null);
+          setVoidReason('');
+          void onVoidOrderItem(order.id, item.id, reason, approver).catch((err) => {
+            onNotify({
+              tone: 'error',
+              message: err instanceof Error ? err.message : 'Gagal membatalkan item pesanan.',
+            });
+          });
         }}
       />
     </div>

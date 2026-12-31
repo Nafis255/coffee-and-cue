@@ -16,6 +16,8 @@ interface PublicReceiptResponse {
   store: {
     name: string;
     address: string;
+    phone?: string | null;
+    receiptWidthMm?: 58 | 80;
   };
   receipt: {
     orderId: string;
@@ -26,6 +28,7 @@ interface PublicReceiptResponse {
     status: string;
     subtotal: number;
     discount: number;
+    discountReason?: string | null;
     service: number;
     tax: number;
     total: number;
@@ -59,6 +62,7 @@ interface PublicReceiptResponse {
         minutes?: number;
         amount?: number;
         pricePerHour?: number;
+        note?: string;
       }>;
     }>;
     payments: Array<{
@@ -92,6 +96,8 @@ const DEMO_RECEIPT: PublicReceiptResponse = {
   store: {
     name: OUTLET_SETTINGS.outletName,
     address: OUTLET_SETTINGS.outletAddress,
+    phone: OUTLET_SETTINGS.outletPhone,
+    receiptWidthMm: 80,
   },
   receipt: {
     orderId: '7f3a91c2-0000-4000-8000-000000000001',
@@ -132,12 +138,12 @@ const DEMO_RECEIPT: PublicReceiptResponse = {
         id: 'ses-1',
         tableId: 'B1',
         tableCode: 'B1',
-        startedAt: '2026-11-29T16:10:00+08:00',
-        endedAt: '2026-11-29T18:25:00+08:00',
+        startedAt: '2026-11-29T17:00:00+08:00',
+        endedAt: '2026-11-29T19:00:00+08:00',
         amount: 105000,
         rateBreakdown: [
-          { planName: 'Tarif Siang (16:10–17:00)', minutes: 50, amount: 33333 },
-          { planName: 'Tarif Malam (17:00–18:25)', minutes: 85, amount: 71667 },
+          { planName: 'Regular Siang (10:00-18:00)', minutes: 60, amount: 45000 },
+          { planName: 'Regular Malam (18:00-02:00)', minutes: 60, amount: 60000 },
         ],
       },
     ],
@@ -159,7 +165,8 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
     isDemoReceipt ? DEMO_RECEIPT : null
   );
   const [loading, setLoading] = useState(!isDemoReceipt);
-  const [notFound, setNotFound] = useState(false);
+  const [errorKind, setErrorKind] = useState<'not_found' | 'network' | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [copied, setCopied] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const feedbackTimerRef = useRef<number | null>(null);
@@ -168,29 +175,33 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
     if (isDemoReceipt) {
       setData(DEMO_RECEIPT);
       setLoading(false);
-      setNotFound(false);
+      setErrorKind(null);
       return;
     }
 
     let cancelled = false;
     setLoading(true);
-    setNotFound(false);
+    setErrorKind(null);
     fetch(`/api/v1/public/receipts/${encodeURIComponent(token)}`)
       .then(async (res) => {
-        if (!res.ok) {
+        if (res.status === 404) {
           throw new Error('NOT_FOUND');
+        }
+        if (!res.ok) {
+          throw new Error('SERVER_ERROR');
         }
         return (await res.json()) as PublicReceiptResponse;
       })
       .then((json) => {
         if (!cancelled) {
           setData(json);
+          if (json.store.receiptWidthMm === 58) setPaperWidth('58mm');
           setLoading(false);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
-          setNotFound(true);
+          setErrorKind(err instanceof Error && err.message === 'NOT_FOUND' ? 'not_found' : 'network');
           setLoading(false);
         }
       });
@@ -198,7 +209,7 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, isDemoReceipt, reloadTick]);
 
   useEffect(() => {
     return () => {
@@ -213,19 +224,32 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
     feedbackTimerRef.current = window.setTimeout(() => {
       setCopied(false);
       setFeedbackMessage('');
-    }, 2400);
+    }, 2800);
   };
 
   const handleCopyLink = async () => {
     const url = typeof window !== 'undefined' ? window.location.href : `https://coffeecue.id/r/${token}`;
-    try {
-      await navigator.clipboard?.writeText(url);
-    } catch {
-      // ignore
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: data?.store.name ?? 'Struk Digital', url });
+        return;
+      } catch {
+        // Fallback to clipboard below
+      }
     }
-    setCopied(true);
-    setFeedbackMessage('Tautan struk digital disalin.');
-    scheduleReset();
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('CLIPBOARD_UNAVAILABLE');
+      }
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setFeedbackMessage('Tautan struk digital disalin.');
+      scheduleReset();
+    } catch {
+      setCopied(false);
+      setFeedbackMessage('Tidak dapat menyalin otomatis. Salin tautan dari bilah alamat browser.');
+      scheduleReset();
+    }
   };
 
   const receipt = data?.receipt;
@@ -315,25 +339,50 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
         {/* Receipt Paper */}
         {loading ? (
           <div className="glass-dark rounded-3xl p-10 text-center text-sm text-[#C4B2A2]">
-            Memuat struk digital dari server...
+            Memuat struk digital...
           </div>
-        ) : notFound || !receipt || !data ? (
+        ) : errorKind === 'network' ? (
+          <div className="glass-dark rounded-3xl p-10 text-center space-y-4">
+            <AlertCircle className="w-10 h-10 text-[#D9A66C] mx-auto" aria-hidden="true" />
+            <h1 className="font-display text-2xl font-semibold text-[#F5ECE2]">
+              Gagal Terhubung ke Server
+            </h1>
+            <p className="text-xs text-[#C4B2A2] max-w-sm mx-auto">
+              Koneksi internet sedang tidak stabil. Pastikan jaringan aktif lalu muat ulang struk
+              Anda.
+            </p>
+            <button
+              type="button"
+              onClick={() => setReloadTick((n) => n + 1)}
+              className="min-h-[44px] px-6 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-bold cursor-pointer"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        ) : errorKind === 'not_found' || !receipt || !data ? (
           <div className="glass-dark rounded-3xl p-10 text-center space-y-3">
             <AlertCircle className="w-10 h-10 text-[#D9A66C] mx-auto" aria-hidden="true" />
             <h1 className="font-display text-2xl font-semibold text-[#F5ECE2]">
               Struk Tidak Ditemukan
             </h1>
             <p className="text-xs text-[#C4B2A2] max-w-sm mx-auto">
-              Token struk <span className="font-mono text-[#F5ECE2]">{token}</span> tidak tersedia
-              atau pesanan belum tersinkron dari perangkat kasir.
+              Kode struk <span className="font-mono text-[#F5ECE2]">{token}</span> tidak tersedia
+              atau pesanan belum selesai tersinkron dari perangkat kasir.
             </p>
+            <button
+              type="button"
+              onClick={() => setReloadTick((n) => n + 1)}
+              className="min-h-[44px] px-6 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-bold cursor-pointer"
+            >
+              Muat Ulang
+            </button>
           </div>
         ) : (
           <motion.article
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45 }}
-            className={`mx-auto bg-[#FBF7F1] text-[#1E130D] rounded-3xl shadow-[0_28px_70px_-24px_rgba(0,0,0,0.85)] border border-[#E2D2BE] overflow-hidden transition-all ${
+            className={`receipt-print-card mx-auto bg-[#FBF7F1] text-[#1E130D] rounded-3xl shadow-[0_28px_70px_-24px_rgba(0,0,0,0.85)] border border-[#E2D2BE] overflow-hidden transition-all ${
               paperWidth === '58mm' ? 'max-w-[300px] p-5 text-[11px]' : 'max-w-[400px] p-7 text-xs'
             }`}
           >
@@ -348,6 +397,9 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
               />
               <h1 className="font-display text-xl font-bold text-[#1E130D]">{data.store.name}</h1>
               <p className="text-[11px] text-[#594336] leading-snug">{data.store.address}</p>
+              {data.store.phone && (
+                <p className="text-[10.5px] text-[#594336]">{data.store.phone}</p>
+              )}
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#163B28]/12 text-[#163B28] px-3 py-0.5 text-[10.5px] font-semibold mt-1">
                 <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
                 <span>
@@ -369,7 +421,12 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
               <div className="flex justify-between">
                 <span>Waktu</span>
                 <span className="text-[#1E130D]">
-                  {new Date(receipt.paidAt ?? receipt.createdAt).toLocaleString('id-ID')}
+                  {new Date(receipt.paidAt ?? receipt.createdAt).toLocaleString('id-ID', {
+                    dateStyle: 'medium',
+                    timeStyle: 'short',
+                    timeZone: 'Asia/Makassar',
+                  })}{' '}
+                  WITA
                 </span>
               </div>
               {receipt.dineInTable && (
@@ -388,29 +445,57 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
 
             {/* Line Items + Billiard Sessions */}
             <div className="py-3.5 border-b border-dashed border-[#594336]/30 space-y-2.5 tabular-nums">
-              {receipt.sessions.map((s) => (
-                <div key={s.id} className="space-y-1">
-                  <div className="flex justify-between font-semibold text-[#1E130D]">
-                    <span>
-                      Sesi Meja Biliar{s.tableCode ? ` (${s.tableCode})` : ''}
-                    </span>
-                    <span>{formatRp(s.amount)}</span>
-                  </div>
-                  {Array.isArray(s.rateBreakdown) &&
-                    s.rateBreakdown.map((rb, idx) => (
-                      <div
-                        key={idx}
-                        className="flex justify-between text-[10.5px] text-[#594336] pl-2.5 border-l-2 border-[#C68B59]/40"
-                      >
-                        <span>
-                          {rb.planName ?? rb.label ?? 'Tarif'}{' '}
-                          {rb.minutes ? `(${rb.minutes} mnt)` : ''}
-                        </span>
-                        <span>{formatRp(rb.amount ?? 0)}</span>
+              {receipt.sessions
+                .filter((s) => {
+                  const isZeroTransferred =
+                    s.amount === 0 &&
+                    Array.isArray(s.rateBreakdown) &&
+                    s.rateBreakdown.some((rb) => rb.note === 'transferred_prepaid');
+                  return !isZeroTransferred;
+                })
+                .map((s) => {
+                  const visibleBreakdown = Array.isArray(s.rateBreakdown)
+                    ? s.rateBreakdown.filter((rb) => rb.note !== 'transferred_prepaid')
+                    : [];
+                  const startFmt = new Date(s.startedAt).toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    timeZone: 'Asia/Makassar',
+                  });
+                  const endFmt = s.endedAt
+                    ? new Date(s.endedAt).toLocaleTimeString('id-ID', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        timeZone: 'Asia/Makassar',
+                      })
+                    : null;
+                  return (
+                    <div key={s.id} className="space-y-1">
+                      <div className="flex justify-between font-semibold text-[#1E130D]">
+                        <div>
+                          <span>Sesi Meja Biliar{s.tableCode ? ` (${s.tableCode})` : ''}</span>
+                          <div className="text-[10px] font-normal text-[#594336]">
+                            {startFmt}
+                            {endFmt ? ` - ${endFmt} WITA` : ' WITA'}
+                          </div>
+                        </div>
+                        <span>{formatRp(s.amount)}</span>
                       </div>
-                    ))}
-                </div>
-              ))}
+                      {visibleBreakdown.map((rb, idx) => (
+                        <div
+                          key={idx}
+                          className="flex justify-between text-[10.5px] text-[#594336] pl-2.5 border-l-2 border-[#C68B59]/40"
+                        >
+                          <span>
+                            {rb.planName ?? rb.label ?? 'Tarif'}{' '}
+                            {rb.minutes ? `(${rb.minutes} mnt)` : ''}
+                          </span>
+                          <span>{formatRp(rb.amount ?? 0)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
 
               {receipt.items.map((it) => (
                 <div key={it.id} className="flex justify-between gap-2">
@@ -435,29 +520,42 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
               </div>
               {receipt.discount > 0 && (
                 <div className="flex justify-between text-rose-700">
-                  <span>Diskon</span>
+                  <span>
+                    Diskon{receipt.discountReason ? ` (${receipt.discountReason})` : ''}
+                  </span>
                   <span>-{formatRp(receipt.discount)}</span>
                 </div>
               )}
               {receipt.service > 0 && (
                 <div className="flex justify-between text-[#594336]">
-                  <span>Service Charge</span>
+                  <span>Biaya Layanan</span>
                   <span>{formatRp(receipt.service)}</span>
                 </div>
               )}
-              {Array.isArray(receipt.taxBreakdown) && receipt.taxBreakdown.length > 0 ? (
-                receipt.taxBreakdown.map((tb) => (
-                  <div key={tb.category} className="flex justify-between text-[#594336]">
-                    <span>{TAX_LABELS[tb.category] ?? `PBJT ${tb.category}`}</span>
-                    <span>{formatRp(tb.tax)}</span>
-                  </div>
-                ))
-              ) : (
+              {Array.isArray(receipt.taxBreakdown) && receipt.taxBreakdown.filter((tb) => tb.tax > 0).length > 0 ? (
+                receipt.taxBreakdown
+                  .filter((tb) => tb.tax > 0)
+                  .map((tb) => {
+                    const pct =
+                      typeof tb.taxRateBps === 'number' && tb.taxRateBps > 0
+                        ? ` (${Number.isInteger(tb.taxRateBps / 100) ? tb.taxRateBps / 100 : (tb.taxRateBps / 100).toFixed(1)}%)`
+                        : '';
+                    return (
+                      <div key={tb.category} className="flex justify-between text-[#594336]">
+                        <span>
+                          {TAX_LABELS[tb.category] ?? `PBJT ${tb.category}`}
+                          {pct}
+                        </span>
+                        <span>{formatRp(tb.tax)}</span>
+                      </div>
+                    );
+                  })
+              ) : receipt.tax > 0 ? (
                 <div className="flex justify-between text-[#594336]">
                   <span>PBJT</span>
                   <span>{formatRp(receipt.tax)}</span>
                 </div>
-              )}
+              ) : null}
               <div className="flex justify-between text-base font-bold text-[#1E130D] pt-2 border-t border-[#594336]/20">
                 <span>Total Bayar</span>
                 <span>{formatRp(receipt.total)}</span>
@@ -467,11 +565,19 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
             {/* Payments */}
             <div className="py-3 border-b border-dashed border-[#594336]/30 space-y-1 tabular-nums text-[11px]">
               {receipt.payments.map((pm, idx) => (
-                <div key={idx} className="flex justify-between">
-                  <span className="text-[#594336]">
-                    Bayar ({METHOD_LABELS[pm.method] ?? pm.method})
-                  </span>
-                  <span className="font-semibold text-[#1E130D]">{formatRp(pm.amount)}</span>
+                <div key={idx} className="space-y-0.5">
+                  <div className="flex justify-between">
+                    <span className="text-[#594336]">
+                      Bayar ({METHOD_LABELS[pm.method] ?? pm.method})
+                    </span>
+                    <span className="font-semibold text-[#1E130D]">{formatRp(pm.amount)}</span>
+                  </div>
+                  {pm.method === 'cash' && pm.tendered !== null && pm.tendered > pm.amount && (
+                    <div className="flex justify-between text-[10.5px] text-[#594336] pl-2">
+                      <span>Uang Tunai Diterima</span>
+                      <span>{formatRp(pm.tendered)}</span>
+                    </div>
+                  )}
                 </div>
               ))}
               {changeAmount > 0 && (

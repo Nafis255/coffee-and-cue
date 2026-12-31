@@ -15,9 +15,12 @@ import {
   api,
   formatNumber,
   formatRp,
+  toDisplayUnitCost,
+  unitCostDisplayLabel,
   type ApiIngredient,
   type ApiMenuItem,
 } from '../lib/api.js';
+import { FeedbackBanner } from '../components/FeedbackBanner.js';
 
 interface A4RecipeEditorProps {
   menus: ApiMenuItem[];
@@ -42,7 +45,7 @@ export function A4RecipeEditor({
   const [draftPrice, setDraftPrice] = useState<number>(0);
   const [newIngredientId, setNewIngredientId] = useState('');
   const [saving, setSaving] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [undoRemovedLine, setUndoRemovedLine] = useState<{
     ingredientId: string;
@@ -150,13 +153,16 @@ export function A4RecipeEditor({
       }
       await api.putMenuRecipe(currentMenu.id, draftLines);
       await onRefresh();
-      setToast(`Resep & harga jual ${currentMenu.name} tersimpan ke database server.`);
-      window.setTimeout(() => setToast(null), 2800);
+      setToast({
+        tone: 'success',
+        text: `Resep & harga jual ${currentMenu.name} berhasil disimpan.`,
+      });
+      window.setTimeout(() => setToast(null), 3200);
     } catch (err) {
-      setToast(
-        err instanceof Error ? `Gagal menyimpan: ${err.message}` : 'Gagal menyimpan resep ke server.'
-      );
-      window.setTimeout(() => setToast(null), 4000);
+      setToast({
+        tone: 'error',
+        text: err instanceof Error ? `Gagal menyimpan: ${err.message}` : 'Gagal menyimpan resep.',
+      });
     } finally {
       setSaving(false);
     }
@@ -179,7 +185,7 @@ export function A4RecipeEditor({
         />
         <div className="relative z-10 space-y-1.5">
           <div className="text-[11px] uppercase tracking-[0.14em] text-[#e3bd8f]/85 font-semibold">
-            Editor Resep &amp; HPP Otomatis · Live Database
+            Editor Resep &amp; Modal Sajian (HPP)
           </div>
           <h1 className="text-[clamp(22px,2.3vw,30px)] font-medium tracking-[-0.02em] leading-[1.12] text-[#fbf1e6]">
             Presisi resep &amp;{' '}
@@ -203,7 +209,7 @@ export function A4RecipeEditor({
             style={{ background: 'linear-gradient(180deg, #e0a96d, #c9864a)' }}
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{saving ? 'Menyimpan...' : 'Simpan Resep ke Server'}</span>
+            <span>{saving ? 'Menyimpan...' : 'Simpan Resep'}</span>
           </button>
         </div>
       </motion.section>
@@ -214,10 +220,12 @@ export function A4RecipeEditor({
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            className="px-4 py-2.5 rounded-2xl bg-[#163B28] text-[#F5ECE2] text-xs font-semibold flex items-center gap-2"
           >
-            <CheckCircle2 className="w-4 h-4 text-[#5EB585] shrink-0" />
-            <span>{toast}</span>
+            <FeedbackBanner
+              tone={toast.tone}
+              message={toast.text}
+              onDismiss={() => setToast(null)}
+            />
           </motion.div>
         )}
         {undoRemovedLine && (
@@ -418,7 +426,9 @@ export function A4RecipeEditor({
                         {ing?.name ?? line.ingredientId}
                       </div>
                       <div className="text-[11px] text-[#8a786b] tabular-nums">
-                        Harga rata-rata {formatRp(ing?.avgCostPer1000 ?? 0)} / 1.000 {ing?.baseUnit}
+                        Modal rata-rata{' '}
+                        {formatRp(toDisplayUnitCost(ing?.avgCostPer1000 ?? 0, ing?.baseUnit))} /{' '}
+                        {unitCostDisplayLabel(ing?.baseUnit)}
                       </div>
                     </div>
 
@@ -525,7 +535,8 @@ export function A4RecipeEditor({
                 {availableToAdd.map((ing) => (
                   <option key={ing.id} value={ing.id}>
                     {ing.name} ({formatNumber(ing.balance)} {ing.baseUnit} ·{' '}
-                    {formatRp(ing.avgCostPer1000)}/1000)
+                    {formatRp(toDisplayUnitCost(ing.avgCostPer1000, ing.baseUnit))}/
+                    {unitCostDisplayLabel(ing.baseUnit)})
                   </option>
                 ))}
               </select>

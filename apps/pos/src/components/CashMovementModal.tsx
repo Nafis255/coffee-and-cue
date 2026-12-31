@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Trash2, Wallet, X } from 'lucide-react';
-import type { LocalCashMovement } from '../lib/db.js';
+import type { LocalCashMovement, LocalUser } from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
+import { ManagerPinModal } from './ManagerPinModal.js';
 
 interface CashMovementModalProps {
   open: boolean;
   theme: 'night' | 'day';
   movements: LocalCashMovement[];
-  onAdd: (entry: { type: 'in' | 'out'; amount: number; reason: string }) => Promise<void>;
-  onDelete: (id: string) => Promise<void>;
+  requiresManagerPin?: boolean;
+  users?: LocalUser[];
+  onAdd: (
+    entry: { type: 'in' | 'out'; amount: number; reason: string },
+    approver?: LocalUser
+  ) => Promise<void>;
+  onDelete: (id: string, approver?: LocalUser) => Promise<void>;
   onClose: () => void;
 }
 
@@ -37,6 +43,8 @@ export function CashMovementModal({
   open,
   theme,
   movements,
+  requiresManagerPin = false,
+  users = [],
   onAdd,
   onDelete,
   onClose,
@@ -47,6 +55,11 @@ export function CashMovementModal({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<
+    | { kind: 'add'; entry: { type: 'in' | 'out'; amount: number; reason: string } }
+    | { kind: 'delete'; id: string }
+    | null
+  >(null);
 
   useEffect(() => {
     if (open) {
@@ -55,6 +68,7 @@ export function CashMovementModal({
       setReason('');
       setError(null);
       setConfirmDeleteId(null);
+      setPendingAction(null);
     }
   }, [open]);
 
@@ -70,6 +84,23 @@ export function CashMovementModal({
   const amount = Math.max(0, Number.parseInt(amountText || '0', 10));
   const presets = type === 'out' ? OUT_PRESETS : IN_PRESETS;
 
+  const executeAdd = async (
+    entry: { type: 'in' | 'out'; amount: number; reason: string },
+    approver?: LocalUser
+  ) => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onAdd(entry, approver);
+      setAmountText('');
+      setReason('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan catatan kas.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (amount <= 0) {
@@ -80,15 +111,12 @@ export function CashMovementModal({
       setError('Pilih atau tulis keterangan singkat.');
       return;
     }
-    setError(null);
-    setSubmitting(true);
-    try {
-      await onAdd({ type, amount, reason: reason.trim() });
-      setAmountText('');
-      setReason('');
-    } finally {
-      setSubmitting(false);
+    const entry = { type, amount, reason: reason.trim() };
+    if (requiresManagerPin) {
+      setPendingAction({ kind: 'add', entry });
+      return;
     }
+    await executeAdd(entry);
   };
 
   return (
@@ -303,7 +331,11 @@ export function CashMovementModal({
                         onClick={() => {
                           if (isConfirming) {
                             setConfirmDeleteId(null);
-                            void onDelete(mv.id);
+                            if (requiresManagerPin) {
+                              setPendingAction({ kind: 'delete', id: mv.id });
+                            } else {
+                              void onDelete(mv.id);
+                            }
                           } else {
                             setConfirmDeleteId(mv.id);
                           }
@@ -325,6 +357,26 @@ export function CashMovementModal({
           </div>
         )}
       </div>
+
+      <ManagerPinModal
+        open={pendingAction !== null}
+        title="Persetujuan Perubahan Kas Shift Lain"
+        description="Shift ini dibuka oleh kasir lain. Masukkan PIN Manajer atau Pemilik untuk mencatat atau menghapus kas masuk/keluar."
+        requiredPermission="admin:reports"
+        users={users}
+        theme={theme}
+        onCancel={() => setPendingAction(null)}
+        onApprove={(approver) => {
+          if (!pendingAction) return;
+          const act = pendingAction;
+          setPendingAction(null);
+          if (act.kind === 'add') {
+            void executeAdd(act.entry, approver);
+          } else {
+            void onDelete(act.id, approver);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -100,6 +100,7 @@ export const createIngredientSchema = z.object({
 export const updateIngredientSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   baseUnit: z.string().trim().min(1).max(20).optional(),
+  avgCostPer1000: z.number().int().min(0).optional(),
   minStock: z.number().min(0).optional(),
 });
 
@@ -107,6 +108,11 @@ export const stockPurchaseSchema = z.object({
   ingredientId: z.string().uuid(),
   qty: z.number().positive(),
   totalCost: z.number().int().min(0),
+  note: z.string().trim().max(240).optional(),
+});
+
+export const stockPurchaseBatchSchema = z.object({
+  items: z.array(stockPurchaseSchema).min(1).max(100),
   note: z.string().trim().max(240).optional(),
 });
 
@@ -168,6 +174,10 @@ export const updateUserSchema = z.object({
 export const putSettingsSchema = z.object({
   key: z.string().trim().min(1).max(80),
   value: z.unknown(),
+});
+
+export const putSettingsBulkSchema = z.object({
+  entries: z.array(putSettingsSchema).min(1).max(40),
 });
 
 export async function getIngredientBalancesMap(db: AppDb): Promise<Map<string, number>> {

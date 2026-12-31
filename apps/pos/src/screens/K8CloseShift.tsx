@@ -82,10 +82,17 @@ export function K8CloseShift({
         }
         if (contributedToThisShift) paidCount += 1;
       } else if (o.status === 'void' && (o.voidedShiftId ?? o.shiftId) === shift.id) {
-        voidCount += 1;
+        if (!(typeof o.voidReason === 'string' && o.voidReason.startsWith('Digabung ke pesanan'))) {
+          voidCount += 1;
+        }
+        // Only subtract cashVoidRefunds for CROSS-SHIFT cash refunds (paid in an earlier shift,
+        // refunded in this shift). Orders paid AND voided in this same shift are already excluded
+        // from cashSales above, so subtracting them again would double-deduct the refund.
         if (o.paidAt) {
           for (const pm of o.payments) {
-            if (pm.method === 'cash') cashVoidRefunds += pm.amount;
+            if (pm.method === 'cash' && (pm.shiftId ?? o.shiftId) !== shift.id) {
+              cashVoidRefunds += pm.amount;
+            }
           }
         }
       }

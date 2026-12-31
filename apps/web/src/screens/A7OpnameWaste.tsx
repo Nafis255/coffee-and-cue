@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ClipboardCheck, Flame } from 'lucide-react';
-import { api, formatNumber, type ApiIngredient } from '../lib/api.js';
+import { ClipboardCheck, Flame } from 'lucide-react';
+import { api, formatNumber, formatRp, type ApiIngredient } from '../lib/api.js';
+import { FeedbackBanner } from '../components/FeedbackBanner.js';
 
 interface A7OpnameWasteProps {
   ingredients: ApiIngredient[];
@@ -10,9 +11,11 @@ interface A7OpnameWasteProps {
 export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
   const [tab, setTab] = useState<'opname' | 'waste'>('opname');
 
-  // Batch opname counts keyed by ingredientId
-  const [physicalMap, setPhysicalMap] = useState<Record<string, string>>({});
+  // Store ONLY rows explicitly edited by the user so live cashier SSE stock sales never
+  // create false positive variances on untouched ingredients.
+  const [editedPhysicalMap, setEditedPhysicalMap] = useState<Record<string, string>>({});
   const [opnameNote, setOpnameNote] = useState('');
+  const [confirmOpnameOpen, setConfirmOpnameOpen] = useState(false);
 
   // Waste state
   const [ingredientId, setIngredientId] = useState(ingredients[0]?.id ?? '');
@@ -23,13 +26,6 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
-    setPhysicalMap((prev) => {
-      const next: Record<string, string> = {};
-      for (const ing of ingredients) {
-        next[ing.id] = prev[ing.id] ?? String(Math.max(0, Math.round(ing.balance * 100) / 100));
-      }
-      return next;
-    });
     if (!ingredientId && ingredients[0]) {
       setIngredientId(ingredients[0].id);
     }
@@ -38,25 +34,38 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
   const selectedWasteIng = ingredients.find((i) => i.id === ingredientId) ?? ingredients[0];
 
   const changedCounts = useMemo(() => {
-    return ingredients
-      .map((ing) => {
-        const raw = physicalMap[ing.id];
-        const physicalQty = Math.max(0, Number.parseFloat(raw ?? String(ing.balance)) || 0);
-        const delta = Math.round((physicalQty - ing.balance) * 1000) / 1000;
-        return { ing, physicalQty, delta };
-      })
-      .filter((row) => Math.abs(row.delta) > 0.0001);
-  }, [ingredients, physicalMap]);
+    return ingredients.flatMap((ing) => {
+      const raw = editedPhysicalMap[ing.id];
+      if (raw === undefined || raw.trim() === '') return [];
+      const parsed = Number.parseFloat(raw);
+      if (!Number.isFinite(parsed) || parsed < 0) return [];
+      const delta = Math.round((parsed - ing.balance) * 1000) / 1000;
+      if (Math.abs(delta) <= 0.0001) return [];
+      const estimatedValue = Math.round((delta * ing.avgCostPer1000) / 1000);
+      return [{ ing, physicalQty: parsed, delta, estimatedValue }];
+    });
+  }, [ingredients, editedPhysicalMap]);
 
-  const handleBatchOpnameSubmit = async (e: React.FormEvent) => {
+  const totalEstimatedVarianceValue = useMemo(
+    () => changedCounts.reduce((sum, row) => sum + row.estimatedValue, 0),
+    [changedCounts]
+  );
+
+  const handleOpenConfirmOpname = (e: React.FormEvent) => {
     e.preventDefault();
     if (changedCounts.length === 0) {
       setToast({
         type: 'err',
-        text: 'Belum ada bahan yang memiliki selisih antara stok fisik dan sistem.',
+        text: 'Isi angka pada kolom Hitung Fisik untuk bahan yang memiliki selisih terlebih dahulu.',
       });
       return;
     }
+    setToast(null);
+    setConfirmOpnameOpen(true);
+  };
+
+  const executeBatchOpname = async () => {
+    if (changedCounts.length === 0 || saving) return;
     setSaving(true);
     setToast(null);
     try {
@@ -67,14 +76,16 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
         })),
         note: opnameNote.trim() || 'Stok opname massal fisik',
       });
+      setConfirmOpnameOpen(false);
       setOpnameNote('');
-      setPhysicalMap({});
+      setEditedPhysicalMap({});
       setToast({
         type: 'ok',
-        text: `Stok opname massal selesai! ${res.adjustments.length} bahan disesuaikan di buku besar stok.`,
+        text: `Stok opname selesai! ${res.adjustments.length} bahan berhasil disesuaikan.`,
       });
       await onRefresh();
     } catch (err) {
+      setConfirmOpnameOpen(false);
       setToast({
         type: 'err',
         text: err instanceof Error ? err.message : 'Gagal menyimpan stok opname massal',
@@ -168,51 +179,64 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
       </section>
 
       {toast && (
-        <div
-          className={`rounded-2xl px-4 py-3 text-xs font-semibold flex items-center gap-2 ${
-            toast.type === 'ok'
-              ? 'bg-[#163B28] text-[#F5ECE2]'
-              : 'bg-rose-600/15 border border-rose-600/30 text-rose-800'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toast.text}</span>
-        </div>
+        <FeedbackBanner
+          tone={toast.type === 'ok' ? 'success' : 'error'}
+          message={toast.text}
+          onDismiss={() => setToast(null)}
+        />
       )}
 
       {tab === 'opname' ? (
-        <form onSubmit={handleBatchOpnameSubmit} className="admin-card p-5 space-y-4">
+        <form onSubmit={handleOpenConfirmOpname} className="admin-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-2xl font-semibold text-[#2a1d15]">
-                Tabel Hitung Fisik Persediaan (STK-07)
+                Tabel Hitung Fisik Persediaan
               </h2>
-              <p className="text-xs text-[#8a786b]">
-                Ubah kolom <strong>Hitung Fisik</strong> pada bahan yang memiliki selisih, lalu simpan sekaligus dalam 1 batch.
+              <p className="text-xs text-[#635347]">
+                Ketik jumlah fisik hanya pada bahan yang berbeda dari stok sistem. Baris kosong
+                tidak akan diubah sehingga aman meski kasir sedang bertransaksi.
               </p>
             </div>
-            <span className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-3 py-1 text-xs font-semibold tabular-nums">
-              {changedCounts.length} bahan berubah
-            </span>
+            <div className="flex items-center gap-2">
+              {Object.keys(editedPhysicalMap).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setEditedPhysicalMap({})}
+                  className="rounded-full border border-[#2a1d15]/15 bg-white px-3 py-1 text-xs font-semibold text-[#594336] hover:bg-[#fbf5ec] cursor-pointer"
+                >
+                  Reset Input
+                </button>
+              )}
+              <span className="rounded-full bg-[#3a2619] text-[#f0cfa6] px-3 py-1 text-xs font-semibold tabular-nums">
+                {changedCounts.length} bahan berubah
+              </span>
+            </div>
           </div>
 
           <div className="overflow-x-auto max-h-[380px] border border-[#2a1d15]/10 rounded-2xl">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#fbf5ec] text-[#8a786b] border-b border-[#2a1d15]/10 sticky top-0">
+              <thead className="bg-[#fbf5ec] text-[#635347] border-b border-[#2a1d15]/10 sticky top-0">
                 <tr>
                   <th className="px-4 py-2.5">Bahan Baku</th>
                   <th className="px-4 py-2.5 text-right">Stok Sistem</th>
                   <th className="px-4 py-2.5 text-right">Hitung Fisik</th>
-                  <th className="px-4 py-2.5 text-right">Selisih</th>
+                  <th className="px-4 py-2.5 text-right">Selisih &amp; Nilai</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#2a1d15]/8">
                 {ingredients.map((ing) => {
-                  const valStr = physicalMap[ing.id] ?? String(Math.max(0, Math.round(ing.balance)));
-                  const physical = Math.max(0, Number.parseFloat(valStr) || 0);
-                  const delta = Math.round((physical - ing.balance) * 1000) / 1000;
+                  const raw = editedPhysicalMap[ing.id] ?? '';
+                  const hasInput = raw.trim() !== '';
+                  const parsed = hasInput ? Number.parseFloat(raw) : Number.NaN;
+                  const valid = hasInput && Number.isFinite(parsed) && parsed >= 0;
+                  const delta = valid ? Math.round((parsed - ing.balance) * 1000) / 1000 : 0;
+                  const estRp = valid ? Math.round((delta * ing.avgCostPer1000) / 1000) : 0;
                   return (
-                    <tr key={ing.id} className={Math.abs(delta) > 0.0001 ? 'bg-amber-50/70' : ''}>
+                    <tr
+                      key={ing.id}
+                      className={valid && Math.abs(delta) > 0.0001 ? 'bg-amber-50/70' : ''}
+                    >
                       <td className="px-4 py-2.5 font-semibold text-[#2a1d15]">{ing.name}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-[#594336]">
                         {formatNumber(ing.balance)} {ing.baseUnit}
@@ -223,30 +247,37 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
                             type="number"
                             min={0}
                             step="any"
-                            value={valStr}
+                            value={raw}
+                            placeholder={String(Math.max(0, Math.round(ing.balance * 100) / 100))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') e.preventDefault();
+                            }}
                             onChange={(e) =>
-                              setPhysicalMap((prev) => ({ ...prev, [ing.id]: e.target.value }))
+                              setEditedPhysicalMap((prev) => ({ ...prev, [ing.id]: e.target.value }))
                             }
-                            className="w-28 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-right text-xs font-bold tabular-nums outline-none"
+                            aria-label={`Hitung fisik ${ing.name}`}
+                            className="w-28 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-right text-xs font-bold tabular-nums focus:border-[#a0673f] focus:ring-2 focus:ring-[#a0673f]/25 outline-none"
                           />
-                          <span className="text-[11px] text-[#8a786b] w-7 text-left">
+                          <span className="text-[11px] text-[#635347] w-7 text-left">
                             {ing.baseUnit}
                           </span>
                         </div>
                       </td>
                       <td className="px-4 py-2.5 text-right font-bold tabular-nums">
-                        <span
-                          className={
-                            delta < 0
-                              ? 'text-rose-700'
-                              : delta > 0
-                                ? 'text-[#163B28]'
-                                : 'text-[#8a786b]'
-                          }
-                        >
-                          {delta > 0 ? '+' : ''}
-                          {formatNumber(delta)} {ing.baseUnit}
-                        </span>
+                        {valid && Math.abs(delta) > 0.0001 ? (
+                          <div>
+                            <span className={delta < 0 ? 'text-rose-700' : 'text-amber-800'}>
+                              {delta > 0 ? `+${formatNumber(delta)}` : formatNumber(delta)}{' '}
+                              {ing.baseUnit} ({delta < 0 ? 'Kurang' : 'Lebih'})
+                            </span>
+                            <div className="text-[10px] font-medium text-[#635347]">
+                              Est. {estRp > 0 ? '+' : ''}
+                              {formatRp(estRp)}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[#8a786b] font-normal">Tidak berubah</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -257,7 +288,7 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
 
           <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
             <div className="flex-1">
-              <label className="block text-[11px] font-semibold uppercase text-[#8a786b] mb-1">
+              <label className="block text-[11px] font-semibold uppercase text-[#635347] mb-1">
                 Catatan Opname (Opsional)
               </label>
               <input
@@ -276,9 +307,85 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
             >
               {saving
                 ? 'Menyimpan...'
-                : `Simpan Penyesuaian (${changedCounts.length} Bahan)`}
+                : `Tinjau & Simpan (${changedCounts.length} Bahan)`}
             </button>
           </div>
+
+          {confirmOpnameOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div className="w-full max-w-lg rounded-3xl bg-[#fbf7f1] border border-[#2a1d15]/15 p-6 shadow-2xl space-y-4">
+                <div>
+                  <h3 className="font-display text-2xl font-semibold text-[#2a1d15]">
+                    Konfirmasi Penyesuaian Stok
+                  </h3>
+                  <p className="text-xs text-[#635347] mt-1">
+                    Periksa ringkasan selisih sebelum disimpan ke kartu stok.
+                  </p>
+                </div>
+                <div className="max-h-60 overflow-y-auto divide-y divide-[#2a1d15]/10 rounded-2xl border border-[#2a1d15]/10 bg-white">
+                  {changedCounts.map((row) => (
+                    <div
+                      key={row.ing.id}
+                      className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <div className="font-semibold text-[#2a1d15]">{row.ing.name}</div>
+                        <div className="text-[11px] text-[#635347] tabular-nums">
+                          Sistem {formatNumber(row.ing.balance)} -&gt; Fisik{' '}
+                          {formatNumber(row.physicalQty)} {row.ing.baseUnit}
+                        </div>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <div
+                          className={`font-bold ${row.delta < 0 ? 'text-rose-700' : 'text-amber-800'}`}
+                        >
+                          {row.delta > 0 ? '+' : ''}
+                          {formatNumber(row.delta)} {row.ing.baseUnit}
+                        </div>
+                        <div className="text-[11px] text-[#635347]">
+                          {row.estimatedValue > 0 ? '+' : ''}
+                          {formatRp(row.estimatedValue)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between rounded-2xl bg-[#3a2619]/6 px-4 py-2.5 text-xs">
+                  <span className="font-semibold text-[#594336]">Estimasi Nilai Selisih Total</span>
+                  <span
+                    className={`font-bold tabular-nums ${
+                      totalEstimatedVarianceValue < 0 ? 'text-rose-700' : 'text-[#163B28]'
+                    }`}
+                  >
+                    {totalEstimatedVarianceValue > 0 ? '+' : ''}
+                    {formatRp(totalEstimatedVarianceValue)}
+                  </span>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setConfirmOpnameOpen(false)}
+                    className="rounded-full border border-[#2a1d15]/15 px-4 py-2 text-xs font-semibold text-[#594336] cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void executeBatchOpname()}
+                    className="rounded-full bg-[#3a2619] text-[#fbf1e6] px-5 py-2 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                  >
+                    {saving ? 'Menyimpan...' : 'Ya, Simpan Penyesuaian'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </form>
       ) : (
         <form onSubmit={handleWasteSubmit} className="admin-card max-w-2xl p-6 space-y-4">

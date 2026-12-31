@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { and, asc, desc, eq, gte, inArray, isNull, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne } from 'drizzle-orm';
 import {
   devices,
   orders,
@@ -79,7 +79,29 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
     ]);
 
     const userNameById = new Map(allUsers.map((u) => [u.id, u.name]));
-    const paidOrderIds = new Set(shiftOrders.filter((o) => o.status === 'paid').map((o) => o.id));
+
+    // An order paid in this shift counts in cashSales if it is currently 'paid', OR if it was
+    // voided strictly AFTER this shift closed (so closed historical shifts are never corrupted).
+    // Orders paid AND voided within the same shift have net cash impact = 0 (excluded from cashSales).
+    const settledInShift = (o: {
+      status: string;
+      paidAt: Date | null;
+      voidedAt: Date | null;
+    }): boolean => {
+      if (o.status === 'paid') return true;
+      if (
+        o.status === 'void' &&
+        o.paidAt !== null &&
+        shift.closedAt !== null &&
+        o.voidedAt !== null &&
+        o.voidedAt.getTime() > shift.closedAt.getTime()
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    const paidOrderIds = new Set(shiftOrders.filter(settledInShift).map((o) => o.id));
     const externalOrderIds = Array.from(
       new Set(
         shiftPayments
@@ -89,15 +111,58 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
     );
     if (externalOrderIds.length > 0) {
       const extOrders = await db
-        .select({ id: orders.id, status: orders.status })
+        .select({
+          id: orders.id,
+          status: orders.status,
+          paidAt: orders.paidAt,
+          voidedAt: orders.voidedAt,
+        })
         .from(orders)
         .where(inArray(orders.id, externalOrderIds));
       for (const eo of extOrders) {
-        if (eo.status === 'paid') paidOrderIds.add(eo.id);
+        if (settledInShift(eo)) paidOrderIds.add(eo.id);
       }
     }
 
-    const voidCount = shiftOrders.filter((o) => o.status === 'void').length;
+    // Cross-shift cash refunds: paid orders from an EARLIER shift voided on this same device
+    // during this shift's active window reduce cash expected in this shift's drawer.
+    const crossShiftVoidConds = [
+      eq(orders.status, 'void'),
+      eq(orders.deviceId, shift.deviceId),
+      isNotNull(orders.paidAt),
+      isNotNull(orders.voidedAt),
+      gte(orders.voidedAt, shift.openedAt),
+    ];
+    if (shift.closedAt) {
+      crossShiftVoidConds.push(lte(orders.voidedAt, shift.closedAt));
+    }
+    const voidedDuringShiftOrders = await db
+      .select({ id: orders.id })
+      .from(orders)
+      .where(and(...crossShiftVoidConds));
+    let cashVoidRefunds = 0;
+    if (voidedDuringShiftOrders.length > 0) {
+      const crossVoidOrderIds = voidedDuringShiftOrders.map((o) => o.id);
+      const crossCashPayments = await db
+        .select({ amount: payments.amount, shiftId: payments.shiftId })
+        .from(payments)
+        .where(
+          and(
+            inArray(payments.orderId, crossVoidOrderIds),
+            eq(payments.method, 'cash'),
+            ne(payments.shiftId, shiftId)
+          )
+        );
+      for (const pm of crossCashPayments) {
+        cashVoidRefunds += pm.amount;
+      }
+    }
+
+    const voidCount = shiftOrders.filter(
+      (o) =>
+        o.status === 'void' &&
+        !(typeof o.voidReason === 'string' && o.voidReason.startsWith('Digabung ke pesanan'))
+    ).length;
     const openCount = shiftOrders.filter((o) => o.status === 'open').length;
 
     const methodMap = new Map<string, { method: string; count: number; amount: number }>();
@@ -129,7 +194,8 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
       };
     });
 
-    const expectedCash = shift.openingCash + cashSales + cashInTotal - cashOutTotal;
+    const expectedCash =
+      shift.openingCash + cashSales - cashVoidRefunds + cashInTotal - cashOutTotal;
     const actualCash = shift.closingCash;
     const cashVariance = actualCash !== null ? actualCash - expectedCash : null;
     const paymentsByMethod = Array.from(methodMap.values()).sort((a, b) => b.amount - a.amount);
@@ -140,6 +206,7 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
         [
           ...paymentsByMethod.map((m) => [m.method, m.count, m.amount]),
           ['Kas Awal', '', shift.openingCash],
+          ['Pengembalian Batal Lintas Shift', '', -cashVoidRefunds],
           ['Kas Masuk Shift', '', cashInTotal],
           ['Kas Keluar Shift', '', -cashOutTotal],
           ['Kas Seharusnya', '', expectedCash],
@@ -175,6 +242,7 @@ export function registerReportsShiftsTaxRoutes(app: Hono, ctx: ReportsRouteConte
       voidCount,
       totalSales,
       cashSales,
+      cashVoidRefunds,
       cashInTotal,
       cashOutTotal,
       cashMovements,

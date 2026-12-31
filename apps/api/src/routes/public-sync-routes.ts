@@ -128,7 +128,10 @@ export function registerPublicSyncRoutes(
     const rejected = out.results.filter((r) => r.status === 'rejected').length;
     if (applied > 0) {
       const hasTableCmd = parsed.commands.some(
-        (cmd) => cmd.type.startsWith('table.') || cmd.type === 'order.merge'
+        (cmd) =>
+          cmd.type.startsWith('table.') ||
+          cmd.type === 'order.merge' ||
+          cmd.type === 'order.void'
       );
       const hasOrderCmd = parsed.commands.some((cmd) => cmd.type.startsWith('order.'));
       const hasStockCmd = parsed.commands.some(
@@ -202,14 +205,20 @@ export function registerPublicSyncRoutes(
       outlet: {
         name:
           (settingsMap.get('outlet_name') as string | undefined) ??
+          (settingsMap.get('store_name') as string | undefined) ??
           'Coffee & Cue Makassar',
         address:
           (settingsMap.get('outlet_address') as string | undefined) ??
+          (settingsMap.get('store_address') as string | undefined) ??
           'Jl. Penghibur No. 48, Losari, Makassar',
+        phone: (settingsMap.get('outlet_phone') as string | undefined) ?? null,
         openTime: (settingsMap.get('open_time') as string | undefined) ?? '10:00',
         closeTime: (settingsMap.get('close_time') as string | undefined) ?? '02:00',
         sessionMinimumMinutes: Number(settingsMap.get('session_minimum_minutes') ?? 60) || 60,
         sessionRoundUpMinutes: Number(settingsMap.get('session_round_up_minutes') ?? 15) || 15,
+        serviceBps: Number(settingsMap.get('service_bps') ?? 500),
+        taxBpsFnb: Number(settingsMap.get('tax_bps_fnb') ?? 1000),
+        taxBpsHiburan: Number(settingsMap.get('tax_bps_hiburan') ?? 1000),
       },
       menuItems: activeMenus,
       ratePlans: activeRates,
@@ -279,6 +288,8 @@ export function registerPublicSyncRoutes(
           (settingsMap.get('outlet_address') as string | undefined) ??
           (settingsMap.get('store_address') as string | undefined) ??
           'Jl. Penghibur No. 48, Losari, Makassar',
+        phone: (settingsMap.get('outlet_phone') as string | undefined) ?? null,
+        receiptWidthMm: Number(settingsMap.get('receipt_width_mm')) === 58 ? 58 : 80,
       },
       receipt: {
         orderId: order.id,
@@ -289,6 +300,7 @@ export function registerPublicSyncRoutes(
         status: order.status,
         subtotal: order.subtotal,
         discount: order.discount,
+        discountReason: order.discountReason,
         service: order.service,
         tax: order.tax,
         total: order.total,

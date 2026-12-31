@@ -298,6 +298,16 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       .where(eq(playTables.id, id))
       .returning();
 
+    await db.insert(activityLogs).values({
+      id: randomUUID(),
+      userId: actor.id,
+      action: 'table.update',
+      entity: 'play_table',
+      entityId: id,
+      payload: { code: updated?.code ?? existing.code, ...fields },
+      createdAt: getNow(),
+    });
+
     realtimeBus.publish('master.changed', { entity: 'play_tables', version });
     realtimeBus.publish('table.updated', { tableId: id });
     return c.json({ table: updated });
@@ -636,7 +646,8 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       );
 
     if (isTransferredPrepaid) {
-      finalAmount = 0;
+      // Preserve any extension charges accumulated after transfer (matches table-handlers.ts)
+      finalAmount = session.amount > 0 ? session.amount : 0;
       finalBilledMinutes = session.plannedMinutes ?? 0;
       finalRows = Array.isArray(session.rateBreakdown) ? session.rateBreakdown : [];
     } else if (session.plannedMinutes && session.plannedMinutes > 0 && session.amount > 0) {
@@ -730,8 +741,9 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       { id, ...body },
     ];
 
+    const rateConfig = await loadRateConfig(db);
     try {
-      validateRatePlans(candidatePlans);
+      validateRatePlans(candidatePlans, rateConfig.operationalDayStartHour);
     } catch (err) {
       throw new ApiError(
         'RATE_PLAN_INVALID',
@@ -787,8 +799,9 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
       p.id === id ? { id, ...merged } : toSharedRatePlans([p])[0]!
     );
 
+    const rateConfig = await loadRateConfig(db);
     try {
-      validateRatePlans(candidatePlans);
+      validateRatePlans(candidatePlans, rateConfig.operationalDayStartHour);
     } catch (err) {
       throw new ApiError(
         'RATE_PLAN_INVALID',

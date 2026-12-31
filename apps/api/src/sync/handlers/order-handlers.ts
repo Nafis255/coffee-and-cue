@@ -129,6 +129,7 @@ export async function applyOrderCommand(
       const totals = await recalculateAndPersistOrder(db, orderId);
 
       // F-07: Prevent cashier discount-cap bypass via inflate -> applyDiscount -> voidItem
+      let voidItemApproverId: string | null = null;
       if (totals.discount > 0 && !can(actor.role, 'pos:discount_over_limit')) {
         const maxDiscountBps = await loadCashierMaxDiscountBps(db);
         const maxCashierDiscount = Math.floor((totals.subtotal * maxDiscountBps) / 10_000);
@@ -145,7 +146,7 @@ export async function applyOrderCommand(
             )
             .limit(1);
           if (!approvedLog) {
-            await verifySyncApprover(
+            const approver = await verifySyncApprover(
               db,
               cmd,
               'pos:discount_over_limit',
@@ -154,9 +155,25 @@ export async function applyOrderCommand(
               'Pembatalan item membuat diskon melebihi batas kasir; butuh persetujuan manajer',
               'DISCOUNT_NEEDS_APPROVAL'
             );
+            voidItemApproverId = approver.id;
           }
         }
       }
+
+      await db.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        approverUserId: voidItemApproverId,
+        action: 'order.item_void',
+        entity: 'order',
+        entityId: orderId,
+        payload: {
+          itemName: item.nameSnapshot,
+          qty: item.qty,
+          reason,
+        },
+        createdAt: effectiveAt,
+      });
 
       return { orderId, orderItemId, total: totals.total };
     }

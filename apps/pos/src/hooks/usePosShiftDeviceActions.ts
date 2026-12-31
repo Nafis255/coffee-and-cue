@@ -134,11 +134,14 @@ export function usePosShiftDeviceActions(params: PosShiftDeviceActionsParams) {
     await refreshState();
   };
 
-  const handleAddCashMovement = async (entry: {
-    type: 'in' | 'out';
-    amount: number;
-    reason: string;
-  }) => {
+  const handleAddCashMovement = async (
+    entry: {
+      type: 'in' | 'out';
+      amount: number;
+      reason: string;
+    },
+    approver?: LocalUser
+  ) => {
     if (!activeUser || !activeShift) return;
     const movementId = newUuid();
     const nextList = [
@@ -158,6 +161,7 @@ export function usePosShiftDeviceActions(params: PosShiftDeviceActionsParams) {
     await enqueueMutation({
       type: 'shift.cashMovement',
       actor: activeUser,
+      approver,
       payload: {
         action: 'add',
         movementId,
@@ -171,13 +175,14 @@ export function usePosShiftDeviceActions(params: PosShiftDeviceActionsParams) {
     void runSync();
   };
 
-  const handleDeleteCashMovement = async (movementId: string) => {
+  const handleDeleteCashMovement = async (movementId: string, approver?: LocalUser) => {
     if (!activeUser || !activeShift) return;
     const nextList = (activeShift.cashMovements ?? []).filter((m) => m.id !== movementId);
     await posDb.shifts.update(activeShift.id, { cashMovements: nextList });
     await enqueueMutation({
       type: 'shift.cashMovement',
       actor: activeUser,
+      approver,
       payload: {
         action: 'delete',
         movementId,

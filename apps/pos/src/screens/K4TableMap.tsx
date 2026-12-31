@@ -11,22 +11,26 @@ import {
   Square,
   WifiOff,
 } from 'lucide-react';
-import { calculateSessionCharge } from '@coffee-and-cue/shared';
+import { calculateSessionCharge, can } from '@coffee-and-cue/shared';
 import { BilliardTableTopDown } from '../components/BilliardTableTopDown.js';
+import { ManagerPinModal } from '../components/ManagerPinModal.js';
 import type { PosNotifyInput } from '../components/PosToast.js';
 import type {
   LocalOrder,
   LocalOutletSettings,
   LocalPlayTable,
   LocalRatePlan,
+  LocalUser,
 } from '../lib/db.js';
 import { formatRp } from '../lib/sync.js';
-import { usePosRealtimeConnected, usePosRealtimeEvents } from '../lib/useRealtimeEvents.js';
+import { usePosRealtimeConnected } from '../lib/useRealtimeEvents.js';
 
 interface K4TableMapProps {
   tables: LocalPlayTable[];
   ratePlans: LocalRatePlan[];
   orders: LocalOrder[];
+  activeUser: LocalUser;
+  users: LocalUser[];
   outletSettings: LocalOutletSettings;
   isOffline: boolean;
   theme: 'night' | 'day';
@@ -36,7 +40,11 @@ interface K4TableMapProps {
     opts?: { plannedMinutes?: number | null; payUpfront?: boolean }
   ) => Promise<LocalOrder>;
   onExtendTable: (table: LocalPlayTable, addMinutes: number) => Promise<void>;
-  onMoveTable: (fromTable: LocalPlayTable, toTable: LocalPlayTable) => Promise<void>;
+  onMoveTable: (
+    fromTable: LocalPlayTable,
+    toTable: LocalPlayTable,
+    approver?: LocalUser
+  ) => Promise<void>;
   onEndTable: (
     table: LocalPlayTable
   ) => Promise<{ order: LocalOrder; billedMinutes: number; amount: number }>;
@@ -73,6 +81,8 @@ export function K4TableMap({
   tables,
   ratePlans,
   orders,
+  activeUser,
+  users,
   outletSettings,
   isOffline,
   theme,
@@ -96,6 +106,10 @@ export function K4TableMap({
   const sseConnected = usePosRealtimeConnected(!isOffline);
   const [busyAction, setBusyAction] = useState(false);
   const [confirmEndId, setConfirmEndId] = useState<string | null>(null);
+  const [pendingTierMove, setPendingTierMove] = useState<{
+    fromTable: LocalPlayTable;
+    toTable: LocalPlayTable;
+  } | null>(null);
 
   useEffect(() => {
     if (!selectedId && activeTables[0]) {
@@ -107,9 +121,6 @@ export function K4TableMap({
     const tick = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(tick);
   }, []);
-
-  // Shared single EventSource subscription (/api/v1/events) when online for 2-screen instant sync
-  usePosRealtimeEvents(['table.updated', 'master.changed'], onRefreshSync, !isOffline);
 
   // Map running sessions directly from local offline-first orders (ADR-03 / POS-11)
   const tableViews = useMemo(() => {
@@ -140,9 +151,14 @@ export function K4TableMap({
             : null;
         if (plannedMin !== null) {
           countdown = formatCountdown(runningSession.startedAt, plannedMin, nowMs);
-          if (runningSession.amount > 0) {
+          const isTransferredPrepaid = runningSession.rateBreakdown.some(
+            (r) => r.note === 'transferred_prepaid'
+          );
+          if (runningSession.amount > 0 || isTransferredPrepaid) {
             liveEstimate = runningSession.amount;
-            liveBreakdown = runningSession.rateBreakdown;
+            liveBreakdown = runningSession.rateBreakdown.filter(
+              (r) => r.note !== 'transferred_prepaid'
+            );
           } else {
             try {
               const calc = calculateSessionCharge({
@@ -152,6 +168,8 @@ export function K4TableMap({
                 ratePlans,
                 openTime: outletSettings.openTime,
                 closeTime: outletSettings.closeTime,
+                operationalDayStartHour: outletSettings.dayStartHour,
+                utcOffsetMinutes: outletSettings.utcOffsetMinutes,
                 roundUpMinutes: outletSettings.sessionRoundUpMinutes,
                 minimumMinutes: outletSettings.sessionMinimumMinutes,
                 holidays: outletSettings.holidays,
@@ -176,6 +194,8 @@ export function K4TableMap({
               ratePlans,
               openTime: outletSettings.openTime,
               closeTime: outletSettings.closeTime,
+              operationalDayStartHour: outletSettings.dayStartHour,
+              utcOffsetMinutes: outletSettings.utcOffsetMinutes,
               roundUpMinutes: outletSettings.sessionRoundUpMinutes,
               minimumMinutes: outletSettings.sessionMinimumMinutes,
               holidays: outletSettings.holidays,
@@ -227,6 +247,8 @@ export function K4TableMap({
         ratePlans,
         openTime: outletSettings.openTime,
         closeTime: outletSettings.closeTime,
+        operationalDayStartHour: outletSettings.dayStartHour,
+        utcOffsetMinutes: outletSettings.utcOffsetMinutes,
         roundUpMinutes: outletSettings.sessionRoundUpMinutes,
         minimumMinutes: outletSettings.sessionMinimumMinutes,
         holidays: outletSettings.holidays,
@@ -278,13 +300,14 @@ export function K4TableMap({
     }
   };
 
-  const handleMove = async (fromTable: LocalPlayTable) => {
-    const targetId = moveTargetId || availableTargets[0]?.id;
-    const toTable = availableTargets.find((t) => t.id === targetId);
-    if (!toTable) return;
+  const executeMove = async (
+    fromTable: LocalPlayTable,
+    toTable: LocalPlayTable,
+    approver?: LocalUser
+  ) => {
     setBusyAction(true);
     try {
-      await onMoveTable(fromTable, toTable);
+      await onMoveTable(fromTable, toTable, approver);
       setSelectedId(toTable.id);
       setMoveTargetId('');
       onNotify?.({
@@ -299,6 +322,25 @@ export function K4TableMap({
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const handleMove = async (fromTable: LocalPlayTable) => {
+    const targetId = moveTargetId || availableTargets[0]?.id;
+    const toTable = availableTargets.find((t) => t.id === targetId);
+    if (!toTable) return;
+    const fromView = tableViews.find((v) => v.id === fromTable.id);
+    const isPrepaidSession = Boolean(
+      fromView?.runningSession?.plannedMinutes && fromView.runningSession.plannedMinutes > 0
+    );
+    if (
+      isPrepaidSession &&
+      fromTable.type !== toTable.type &&
+      !can(activeUser.role, 'pos:discount_over_limit')
+    ) {
+      setPendingTierMove({ fromTable, toTable });
+      return;
+    }
+    await executeMove(fromTable, toTable);
   };
 
   const handleEnd = async (table: LocalPlayTable) => {
@@ -906,6 +948,26 @@ export function K4TableMap({
           )}
         </aside>
       </div>
+
+      <ManagerPinModal
+        open={pendingTierMove !== null}
+        title="Persetujuan Pindah Meja Lintas Tipe"
+        description={
+          pendingTierMove
+            ? `Pindah sesi Paket Jam dari ${pendingTierMove.fromTable.code} (${pendingTierMove.fromTable.type === 'vip' ? 'VIP' : 'Reguler'}) ke ${pendingTierMove.toTable.code} (${pendingTierMove.toTable.type === 'vip' ? 'VIP' : 'Reguler'}) memerlukan PIN Manajer atau Pemilik.`
+            : ''
+        }
+        requiredPermission="pos:discount_over_limit"
+        users={users}
+        theme={theme}
+        onCancel={() => setPendingTierMove(null)}
+        onApprove={(approver) => {
+          if (!pendingTierMove) return;
+          const { fromTable, toTable } = pendingTierMove;
+          setPendingTierMove(null);
+          void executeMove(fromTable, toTable, approver);
+        }}
+      />
     </div>
   );
 }

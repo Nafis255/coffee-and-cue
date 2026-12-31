@@ -361,14 +361,16 @@ export const A10OrderHistory: React.FC = () => {
                     {new Date(detail.createdAt).toLocaleString('id-ID')}
                   </p>
                 </div>
-                <a
-                  href={`/r/${encodeURIComponent(detail.receiptToken)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="shrink-0 rounded-full bg-[#2e1f17] text-[#fbf1e6] px-3 py-1.5 text-[11px] font-semibold hover:bg-[#4a3122] transition-colors"
-                >
-                  Struk QR
-                </a>
+                {detail.status === 'paid' && (
+                  <a
+                    href={`/r/${encodeURIComponent(detail.receiptToken)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 rounded-full bg-[#2e1f17] text-[#fbf1e6] px-3 py-1.5 text-[11px] font-semibold hover:bg-[#4a3122] transition-colors"
+                  >
+                    Struk QR
+                  </a>
+                )}
               </div>
 
               {/* Items */}
@@ -395,17 +397,31 @@ export const A10OrderHistory: React.FC = () => {
                         <span className="font-semibold">{formatRp(s.amount)}</span>
                       </div>
                       {Array.isArray(s.rateBreakdown) &&
-                        s.rateBreakdown.map((rb, idx) => (
-                          <div
-                            key={idx}
-                            className="flex justify-between pl-3 text-[11px] text-[#8a786b]"
-                          >
-                            <span>
-                              • {rb.label} ({rb.minutes} mnt)
-                            </span>
-                            <span>{formatRp(rb.amount)}</span>
-                          </div>
-                        ))}
+                        s.rateBreakdown
+                          .filter(
+                            (rb) =>
+                              (rb as { note?: string }).note !== 'transferred_prepaid'
+                          )
+                          .map((rb, idx) => {
+                            const row = rb as {
+                              planName?: string;
+                              label?: string;
+                              minutes?: number;
+                              amount?: number;
+                            };
+                            return (
+                              <div
+                                key={idx}
+                                className="flex justify-between pl-3 text-[11px] text-[#8a786b]"
+                              >
+                                <span>
+                                  • {row.planName ?? row.label ?? 'Tarif Meja'} (
+                                  {row.minutes ?? 0} mnt)
+                                </span>
+                                <span>{formatRp(row.amount ?? 0)}</span>
+                              </div>
+                            );
+                          })}
                     </div>
                   ))}
                 </div>

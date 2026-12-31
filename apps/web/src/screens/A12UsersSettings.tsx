@@ -112,6 +112,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
   // Outlet & business settings state (synced 1:1 with packages/db/src/seed.ts)
   const [outletName, setOutletName] = useState('Coffee & Cue Makassar');
   const [outletAddress, setOutletAddress] = useState('Jl. Penghibur No. 48, Losari, Makassar');
+  const [outletPhone, setOutletPhone] = useState('');
   const [receiptWidthMm, setReceiptWidthMm] = useState<80 | 58>(80);
   const [posIdleLockMinutes, setPosIdleLockMinutes] = useState('5');
 
@@ -150,7 +151,10 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
       setUserList(uRes.users);
       const s = sRes.settings;
       setOutletName(readString(s, 'outlet_name', readString(s, 'store_name', 'Coffee & Cue Makassar')));
-      setOutletAddress(readString(s, 'outlet_address', 'Jl. Penghibur No. 48, Losari, Makassar'));
+      setOutletAddress(
+        readString(s, 'outlet_address', readString(s, 'store_address', 'Jl. Penghibur No. 48, Losari, Makassar'))
+      );
+      setOutletPhone(readString(s, 'outlet_phone', ''));
       setReceiptWidthMm(readNumber(s, 'receipt_width_mm', 80) === 58 ? 58 : 80);
       setPosIdleLockMinutes(String(readNumber(s, 'pos_idle_lock_minutes', 5)));
 
@@ -480,31 +484,35 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
         return Number.isFinite(n) && n >= min ? n : fallback;
       };
 
-      const entries: Array<[string, unknown]> = [
-        ['outlet_name', outletName.trim() || 'Coffee & Cue Makassar'],
-        ['outlet_address', outletAddress.trim()],
-        ['receipt_width_mm', receiptWidthMm],
-        ['pos_idle_lock_minutes', Math.min(120, toInt(posIdleLockMinutes, 5, 0))],
-        ['service_bps', toBps(servicePct, 500)],
-        ['tax_bps_fnb', toBps(taxFnbPct, 1000)],
-        ['tax_bps_hiburan', toBps(taxHiburanPct, 1000)],
-        ['tax_bps_hiburan_khusus', toBps(taxHiburanKhususPct, 1500)],
-        ['cashier_max_discount_bps', toBps(cashierMaxDiscountPct, 1000)],
-        ['cash_variance_note_threshold', toInt(cashVarianceThreshold, 10_000, 0)],
-        ['open_time', openTime || '10:00'],
-        ['close_time', closeTime || '02:00'],
-        ['day_start_hour', Math.min(23, toInt(dayStartHour, 6, 0))],
-        ['session_minimum_minutes', toInt(sessionMinMinutes, 60, 15)],
-        ['session_round_up_minutes', toInt(sessionRoundUpMinutes, 15, 1)],
-        ['holidays', holidays],
-        ['qris_image_url', qrisImageUrl.trim() || null],
-        ['qris_emv_payload', qrisEmvPayload.trim() || null],
+      const entries: Array<{ key: string; value: unknown }> = [
+        { key: 'outlet_name', value: outletName.trim() || 'Coffee & Cue Makassar' },
+        { key: 'outlet_address', value: outletAddress.trim() },
+        { key: 'outlet_phone', value: outletPhone.trim() },
+        { key: 'receipt_width_mm', value: receiptWidthMm },
+        { key: 'pos_idle_lock_minutes', value: Math.min(120, toInt(posIdleLockMinutes, 5, 0)) },
+        { key: 'service_bps', value: toBps(servicePct, 500) },
+        { key: 'tax_bps_fnb', value: toBps(taxFnbPct, 1000) },
+        { key: 'tax_bps_hiburan', value: toBps(taxHiburanPct, 1000) },
+        { key: 'tax_bps_hiburan_khusus', value: toBps(taxHiburanKhususPct, 1500) },
+        { key: 'cashier_max_discount_bps', value: toBps(cashierMaxDiscountPct, 1000) },
+        { key: 'cash_variance_note_threshold', value: toInt(cashVarianceThreshold, 10_000, 0) },
+        { key: 'open_time', value: openTime || '10:00' },
+        { key: 'close_time', value: closeTime || '02:00' },
+        { key: 'day_start_hour', value: Math.min(23, toInt(dayStartHour, 6, 0)) },
+        { key: 'session_minimum_minutes', value: toInt(sessionMinMinutes, 60, 15) },
+        { key: 'session_round_up_minutes', value: toInt(sessionRoundUpMinutes, 15, 1) },
+        { key: 'holidays', value: holidays },
+        { key: 'qris_image_url', value: qrisImageUrl.trim() || null },
+        { key: 'qris_emv_payload', value: qrisEmvPayload.trim() || null },
       ];
 
-      await Promise.all(entries.map(([key, value]) => api.putSetting(key, value)));
+      const bulkRes = await api.putSettingsBulk(entries);
       setMsg({
         type: 'ok',
-        text: 'Seluruh pengaturan outlet, pajak PBJT, jam operasional, dan hari libur tersimpan.',
+        text:
+          bulkRes.updatedCount === 0
+            ? 'Tidak ada perubahan pengaturan baru untuk disimpan.'
+            : `${bulkRes.updatedCount} pengaturan outlet berhasil disimpan dan disinkronkan.`,
       });
     } catch (err) {
       setMsg({
@@ -814,6 +822,19 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 />
               </label>
               <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
+                Nomor Telepon / WhatsApp Outlet
+                <input
+                  type="tel"
+                  value={outletPhone}
+                  placeholder="Contoh: +62 811-4402-880"
+                  onChange={(e) => setOutletPhone(e.target.value)}
+                  className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs font-medium text-[#2a1d15] outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-[11px] font-semibold uppercase text-[#8a786b]">
                 Kunci Otomatis Layar Kasir (Menit, 0 = Mati)
                 <input
                   type="number"
@@ -842,7 +863,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 Service Charge (%)
                 <input
                   type="number"
-                  step="0.5"
+                  step="0.01"
                   min="0"
                   max="100"
                   value={servicePct}
@@ -854,7 +875,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 PBJT F&amp;B (%)
                 <input
                   type="number"
-                  step="0.5"
+                  step="0.01"
                   min="0"
                   max="100"
                   value={taxFnbPct}
@@ -866,7 +887,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 PBJT Hiburan (%)
                 <input
                   type="number"
-                  step="0.5"
+                  step="0.01"
                   min="0"
                   max="100"
                   value={taxHiburanPct}
@@ -878,7 +899,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 PBJT Hiburan Khusus / VIP (%)
                 <input
                   type="number"
-                  step="0.5"
+                  step="0.01"
                   min="0"
                   max="100"
                   value={taxHiburanKhususPct}
@@ -902,7 +923,7 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 Ambang Selisih Kas (Rp)
                 <input
                   type="number"
-                  step="1000"
+                  step="1"
                   min="0"
                   value={cashVarianceThreshold}
                   onChange={(e) => setCashVarianceThreshold(e.target.value)}
@@ -955,8 +976,9 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 Minimum Sesi Meja (Menit)
                 <input
                   type="number"
-                  min="15"
-                  step="15"
+                  min="0"
+                  max="240"
+                  step="1"
                   value={sessionMinMinutes}
                   onChange={(e) => setSessionMinMinutes(e.target.value)}
                   className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"
@@ -967,7 +989,8 @@ export function A12UsersSettings({ currentUser }: A12UsersSettingsProps) {
                 <input
                   type="number"
                   min="1"
-                  step="5"
+                  max="60"
+                  step="1"
                   value={sessionRoundUpMinutes}
                   onChange={(e) => setSessionRoundUpMinutes(e.target.value)}
                   className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold tabular-nums text-[#2a1d15] outline-none"

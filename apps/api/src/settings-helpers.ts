@@ -46,7 +46,7 @@ export const DEFAULT_TAX_CONFIG: TaxConfig = {
   taxRatesBps: {
     fnb: 1000,
     hiburan: 1000,
-    hiburan_khusus: 1000,
+    hiburan_khusus: 1500,
   },
 };
 

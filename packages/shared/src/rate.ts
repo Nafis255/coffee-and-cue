@@ -143,6 +143,73 @@ function resolvePlanForMinute(
   return specific ?? matching.find((p) => p.dayType === 'all');
 }
 
+export interface RateCoverageGap {
+  tableType: TableType;
+  dayType: 'weekday' | 'weekend';
+  startTime: string;
+  endTime: string;
+  startOpMinute: number;
+  endOpMinute: number;
+}
+
+function formatOpMinuteToHhmm(opMinute: number): string {
+  const wrapped = ((opMinute % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function findRateCoverageGaps(
+  plans: RatePlan[],
+  options?: {
+    openTime?: string;
+    closeTime?: string;
+    operationalDayStartHour?: number;
+    tableTypes?: TableType[];
+  }
+): RateCoverageGap[] {
+  const opStartHour = options?.operationalDayStartHour ?? 6;
+  const openMin = parseTimeToOpMinutes(options?.openTime ?? '10:00', opStartHour);
+  const closeMin = parseTimeToOpMinutes(options?.closeTime ?? '02:00', opStartHour);
+  if (closeMin <= openMin) return [];
+  const tableTypes: TableType[] = options?.tableTypes ?? ['regular', 'vip'];
+  const dayTypes: Array<'weekday' | 'weekend'> = ['weekday', 'weekend'];
+  const gaps: RateCoverageGap[] = [];
+
+  for (const tableType of tableTypes) {
+    for (const dayType of dayTypes) {
+      let gapStart: number | null = null;
+      for (let m = openMin; m < closeMin; m++) {
+        const covered = resolvePlanForMinute(m, tableType, dayType, plans, opStartHour);
+        if (!covered && gapStart === null) {
+          gapStart = m;
+        } else if (covered && gapStart !== null) {
+          gaps.push({
+            tableType,
+            dayType,
+            startTime: formatOpMinuteToHhmm(gapStart),
+            endTime: formatOpMinuteToHhmm(m),
+            startOpMinute: gapStart,
+            endOpMinute: m,
+          });
+          gapStart = null;
+        }
+      }
+      if (gapStart !== null) {
+        gaps.push({
+          tableType,
+          dayType,
+          startTime: formatOpMinuteToHhmm(gapStart),
+          endTime: formatOpMinuteToHhmm(closeMin),
+          startOpMinute: gapStart,
+          endOpMinute: closeMin,
+        });
+      }
+    }
+  }
+  return gaps;
+}
+
 export function calculateSessionCharge(input: SessionChargeInput): SessionChargeResult {
   const opStartHour = input.operationalDayStartHour ?? 6;
   const utcOffsetMinutes = input.utcOffsetMinutes ?? 480;

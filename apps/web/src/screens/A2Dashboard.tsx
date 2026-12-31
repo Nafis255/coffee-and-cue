@@ -14,6 +14,7 @@ import {
   PackageOpen,
   ShieldAlert,
   Timer,
+  TrendingDown,
   TrendingUp,
   X,
   Zap,
@@ -27,9 +28,11 @@ import {
   type ApiPlayTable,
   type ApiReportSummary,
   type ApiSalesTrendPoint,
+  type ApiShiftSummary,
 } from '../lib/api.js';
 import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 import type { AdminScreenId } from '../components/AdminShell.js';
+import { FeedbackBanner } from '../components/FeedbackBanner.js';
 import { formatActivitySummary } from '../lib/activityFormatter.js';
 
 interface A2DashboardProps {
@@ -44,12 +47,19 @@ const EASE_RISE = [0.2, 0.8, 0.2, 1] as const;
 const SPRING_SNAPPY = { type: 'spring' as const, visualDuration: 0.24, bounce: 0.08 };
 const DAILY_TARGET = 15_000_000;
 
-const SHIFT_TEAM = [
-  { id: 'ap', name: 'Andi Pratama', role: 'Pemilik', bg: '#e3bd8f', fg: '#2e1f17' },
-  { id: 'rk', name: 'Rina Kusuma', role: 'Manajer', bg: '#c9864a', fg: '#fbf1e6' },
-  { id: 'sd', name: 'Sari Dewi', role: 'Kasir Shift', bg: '#a0673f', fg: '#fbf1e6' },
-  { id: 'ba', name: 'Bagas Arya', role: 'Head Barista', bg: '#4a3122', fg: '#f3e2cc' },
+const SHIFT_AVATAR_STYLES = [
+  { bg: '#e3bd8f', fg: '#2e1f17' },
+  { bg: '#c9864a', fg: '#fbf1e6' },
+  { bg: '#a0673f', fg: '#fbf1e6' },
+  { bg: '#4a3122', fg: '#f3e2cc' },
 ];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'ST';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
 
 const LOG_TABS: Array<{
   id: 'all' | 'order.void' | 'stock' | 'table' | 'shift';
@@ -98,6 +108,9 @@ function addDaysKey(key: string, delta: number): string {
 }
 
 function getMenuPhoto(menu: ApiMenuItem): string {
+  if (menu.imageUrl && menu.imageUrl.trim().length > 0) {
+    return menu.imageUrl.trim();
+  }
   const lower = menu.name.toLowerCase();
   if (lower.includes('matcha')) return '/images/v2/hero-matcha-cloud.webp';
   if (lower.includes('cold brew') || lower.includes('tonic')) return '/images/drink-coldbrew-tonic.webp';
@@ -183,13 +196,18 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
   const [logFilter, setLogFilter] = useState<'all' | 'order.void' | 'stock' | 'table' | 'shift'>(
     'all'
   );
-  const [exportSuccess, setExportSuccess] = useState<string | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [alertIdx, setAlertIdx] = useState<number>(0);
 
   const [summary, setSummary] = useState<ApiReportSummary | null>(null);
   const [trendSeries, setTrendSeries] = useState<ApiSalesTrendPoint[]>([]);
   const [tables, setTables] = useState<ApiPlayTable[]>([]);
   const [logs, setLogs] = useState<ApiActivityLog[]>([]);
+  const [recentShifts, setRecentShifts] = useState<ApiShiftSummary[]>([]);
+  const [autoSnappedFromToday, setAutoSnappedFromToday] = useState(false);
   const [topMenus, setTopMenus] = useState<
     Array<{ menuItemId: string; name: string; qty: number; revenue: number; marginPct: number }>
   >([]);
@@ -199,12 +217,13 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
   const loadDashboard = useCallback(async () => {
     const trendFrom = addDaysKey(selectedDateKey, trendRange === '7d' ? -6 : -13);
     try {
-      const [sumRes, trendRes, tblRes, logRes, menuReportRes] = await Promise.all([
+      const [sumRes, trendRes, tblRes, logRes, menuReportRes, shiftsRes] = await Promise.all([
         api.getReportSummary(selectedDateKey, selectedDateKey),
         api.getReportSalesTrend(trendFrom, selectedDateKey, 'day'),
         api.getLiveTables(),
         api.getActivityLogs({ limit: 25 }),
         api.getReportMenu(selectedDateKey, selectedDateKey),
+        api.getReportShifts(6).catch(() => ({ shifts: [] as ApiShiftSummary[] })),
       ]);
       // If today has 0 orders on initial load (e.g. demo seeded up to latest date), snap to latest order date
       if (!didAutoSnapRef.current && sumRes.orderCount === 0) {
@@ -215,6 +234,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
           const shifted = new Date(new Date(latestCreated).getTime() + 2 * 60 * 60 * 1000);
           const latestKey = `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
           if (latestKey !== selectedDateKey) {
+            setAutoSnappedFromToday(true);
             setSelectedDateKey(latestKey);
             return;
           }
@@ -226,6 +246,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
       setTables(tblRes.tables);
       setLogs(logRes.logs);
       setTopMenus(menuReportRes.items.slice(0, 6));
+      setRecentShifts(shiftsRes.shifts);
     } catch {
       // Errors surface gracefully via existing state
     }
@@ -236,12 +257,37 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
   }, [loadDashboard]);
 
   // Auto-refresh on shared realtime SSE events (1 EventSource per browser tab)
-  useRealtimeRefresh(['table.updated', 'order.updated'], loadDashboard, true);
+  useRealtimeRefresh(['table.updated', 'order.updated', 'master.changed'], loadDashboard, true);
 
+  const isViewingToday = selectedDateKey === todayKey;
+
+  const shiftTeamLive = useMemo(() => {
+    const openShifts = recentShifts.filter((s) => s.closedAt === null);
+    const source = openShifts.length > 0 ? openShifts : recentShifts.slice(0, 4);
+    const seen = new Set<string>();
+    const list: Array<{ id: string; name: string; status: string; initials: string; bg: string; fg: string }> = [];
+    for (const sh of source) {
+      if (seen.has(sh.cashierName)) continue;
+      seen.add(sh.cashierName);
+      const style = SHIFT_AVATAR_STYLES[list.length % SHIFT_AVATAR_STYLES.length]!;
+      list.push({
+        id: sh.id,
+        name: sh.cashierName,
+        status: sh.closedAt === null ? `Shift Aktif · ${sh.deviceName}` : `Shift Terakhir · ${sh.deviceName}`,
+        initials: getInitials(sh.cashierName),
+        bg: style.bg,
+        fg: style.fg,
+      });
+      if (list.length >= 4) break;
+    }
+    return list;
+  }, [recentShifts]);
+
+  // Stable 7-day calendar anchored to todayKey + weekOffset*7 so clicking any date never skips or jumps
   const calendarDays = useMemo(() => {
-    const anchor = addDaysKey(selectedDateKey, weekOffset * 7);
-    return Array.from({ length: 6 }, (_, idx) => {
-      const key = addDaysKey(anchor, idx - 5);
+    const anchor = addDaysKey(todayKey, weekOffset * 7);
+    return Array.from({ length: 7 }, (_, idx) => {
+      const key = addDaysKey(anchor, idx - 6);
       const [y = 2026, m = 1, d = 1] = key.split('-').map(Number);
       const dt = new Date(Date.UTC(y, m - 1, d));
       return {
@@ -249,10 +295,9 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
         day: DAY_NAMES_ID[dt.getUTCDay()] ?? 'Sen',
         date: d,
         monthLabel: `${MONTH_NAMES_ID[m - 1] ?? 'Desember'}, ${y}`,
-        dots: (d % 3) + 1,
       };
     });
-  }, [selectedDateKey, weekOffset]);
+  }, [todayKey, weekOffset]);
 
   const todayTotal = summary?.revenue ?? 0;
   const prevTotal = summary?.previousPeriod.revenue ?? 0;
@@ -270,10 +315,10 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
 
   const fnbToday = summary?.fnbRevenue ?? 0;
   const tableToday = summary?.tableRevenue ?? 0;
+  const hasSplitRevenue = fnbToday + tableToday > 0;
   const splitDenom = Math.max(1, fnbToday + tableToday);
-  const fnbSharePct =
-    fnbToday + tableToday > 0 ? Math.round((fnbToday / splitDenom) * 100) : 60;
-  const tableSharePct = 100 - fnbSharePct;
+  const fnbSharePct = hasSplitRevenue ? Math.round((fnbToday / splitDenom) * 100) : 0;
+  const tableSharePct = hasSplitRevenue ? 100 - fnbSharePct : 0;
 
   const rangeTotals = useMemo(() => {
     const fnb = trendSeries.reduce((s, d) => s + d.fnbRevenue, 0);
@@ -352,11 +397,16 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
         `/api/v1/reports/summary?from=${selectedDateKey}&to=${selectedDateKey}&format=csv`,
         `ringkasan-${selectedDateKey}.csv`
       );
-      setExportSuccess(`Laporan CSV ${selectedDateKey} berhasil diunduh.`);
-      window.setTimeout(() => setExportSuccess(null), 2800);
+      setExportFeedback({
+        tone: 'success',
+        text: `Laporan CSV ${selectedDateKey} berhasil diunduh.`,
+      });
+      window.setTimeout(() => setExportFeedback(null), 2800);
     } catch {
-      setExportSuccess('Gagal mengunduh laporan CSV.');
-      window.setTimeout(() => setExportSuccess(null), 2800);
+      setExportFeedback({
+        tone: 'error',
+        text: 'Gagal mengunduh laporan CSV. Periksa koneksi lalu coba lagi.',
+      });
     }
   };
 
@@ -419,37 +469,43 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                 <em className="font-display italic font-normal text-[#f0cfa6] text-[1.18em]">
                   terkendali
                 </em>{' '}
-                hari ini
+                {isViewingToday ? 'hari ini' : `pada ${selectedDateKey}`}
               </h1>
               <p className="text-xs text-[#faecdc]/65 max-w-md leading-relaxed">
-                Pantau omzet F&amp;B dan {tables.length || 8} meja biliar 9-feet, audit log kasir
-                offline, serta kalkulasi margin HPP otomatis secara real-time.
+                Pantau omzet F&amp;B dan {tables.length || 8} meja biliar, catatan aktivitas kasir,
+                serta kalkulasi margin modal sajian secara langsung.
               </p>
             </div>
 
             <div className="relative z-10 flex flex-col items-start md:items-end justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-[#faecdc]/65 mr-1">Tim Shift</span>
-                <div className="flex items-center">
-                  {SHIFT_TEAM.map((m, i) => (
-                    <motion.span
-                      key={m.id}
-                      initial={{ scale: 0 }}
-                      animate={{ scale: 1 }}
-                      transition={{
-                        delay: 0.25 + i * 0.07,
-                        type: 'spring',
-                        stiffness: 360,
-                        damping: 22,
-                      }}
-                      title={`${m.name} (${m.role})`}
-                      className="w-8 h-8 rounded-full border-2 border-[#2e1f17] -ml-2 first:ml-0 grid place-items-center text-[11px] font-bold"
-                      style={{ background: m.bg, color: m.fg }}
-                    >
-                      {m.id.toUpperCase()}
-                    </motion.span>
-                  ))}
-                </div>
+                <span className="text-xs text-[#faecdc]/65 mr-1">
+                  {recentShifts.some((s) => s.closedAt === null) ? 'Shift Aktif' : 'Shift Terakhir'}
+                </span>
+                {shiftTeamLive.length > 0 ? (
+                  <div className="flex items-center">
+                    {shiftTeamLive.map((m, i) => (
+                      <motion.span
+                        key={m.id}
+                        initial={{ scale: 0 }}
+                        animate={{ scale: 1 }}
+                        transition={{
+                          delay: 0.25 + i * 0.07,
+                          type: 'spring',
+                          stiffness: 360,
+                          damping: 22,
+                        }}
+                        title={`${m.name} (${m.status})`}
+                        className="w-8 h-8 rounded-full border-2 border-[#2e1f17] -ml-2 first:ml-0 grid place-items-center text-[11px] font-bold"
+                        style={{ background: m.bg, color: m.fg }}
+                      >
+                        {m.initials}
+                      </motion.span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs font-medium text-[#faecdc]/80">Belum ada shift</span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -474,18 +530,37 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
             </div>
           </motion.section>
 
+          {!isViewingToday && (
+            <div className="col-span-12">
+              <FeedbackBanner
+                tone="warning"
+                message={
+                  autoSnappedFromToday
+                    ? `Belum ada transaksi pada hari operasional hari ini (${todayKey}). Menampilkan data transaksi terakhir (${selectedDateKey}).`
+                    : `Anda sedang melihat data tanggal ${selectedDateKey} (bukan hari ini).`
+                }
+                onDismiss={() => {
+                  setAutoSnappedFromToday(false);
+                  setWeekOffset(0);
+                  setSelectedDateKey(todayKey);
+                }}
+              />
+            </div>
+          )}
+
           <AnimatePresence>
-            {exportSuccess && (
+            {exportFeedback && (
               <motion.div
-                role="status"
-                aria-live="polite"
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                className="col-span-12 px-4 py-2.5 rounded-2xl bg-[#163B28] text-[#F5ECE2] text-xs font-semibold flex items-center gap-2"
+                className="col-span-12"
               >
-                <CheckCircle2 className="w-4 h-4 text-[#5EB585] shrink-0" aria-hidden="true" />
-                <span>{exportSuccess}</span>
+                <FeedbackBanner
+                  tone={exportFeedback.tone}
+                  message={exportFeedback.text}
+                  onDismiss={() => setExportFeedback(null)}
+                />
               </motion.div>
             )}
           </AnimatePresence>
@@ -566,9 +641,21 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
             className="admin-card admin-card-hov col-span-12 sm:col-span-7 md:col-span-4 p-4 flex flex-col justify-between min-h-[214px]"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#8a786b]">Omzet Hari Ini</span>
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#163B28]/12 text-[#163B28] tabular-nums">
-                <TrendingUp className="w-3 h-3" aria-hidden="true" />
+              <span className="text-xs font-semibold text-[#635347]">
+                {isViewingToday ? 'Omzet Hari Ini' : `Omzet (${selectedDateKey})`}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums ${
+                  growthPct < 0
+                    ? 'bg-rose-600/12 text-rose-700'
+                    : 'bg-[#163B28]/12 text-[#163B28]'
+                }`}
+              >
+                {growthPct < 0 ? (
+                  <TrendingDown className="w-3 h-3" aria-hidden="true" />
+                ) : (
+                  <TrendingUp className="w-3 h-3" aria-hidden="true" />
+                )}
                 {growthPct >= 0 ? '+' : ''}
                 {growthPct}%
               </span>
@@ -585,31 +672,35 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
             </div>
 
             <div>
-              <div className="flex gap-1.5 items-end">
-                <div style={{ flex: Math.max(12, fnbSharePct) }} className="space-y-1">
-                  <span className="block text-[10.5px] text-[#8a786b] border-l border-[#2a1d15]/12 pl-1.5 truncate tabular-nums">
-                    F&amp;B
-                  </span>
-                  <motion.div
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: 1 }}
-                    transition={{ duration: 0.95, delay: 0.3, ease: EASE_RISE }}
-                    className="h-2.5 rounded-full origin-left"
-                    style={{ background: 'linear-gradient(90deg, #a0673f, #7a4a2b)' }}
-                  />
+              {hasSplitRevenue ? (
+                <div className="flex gap-1.5 items-end">
+                  <div style={{ flex: Math.max(12, fnbSharePct) }} className="space-y-1">
+                    <span className="block text-[10.5px] text-[#635347] border-l border-[#2a1d15]/12 pl-1.5 truncate tabular-nums">
+                      F&amp;B
+                    </span>
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{ duration: 0.95, delay: 0.3, ease: EASE_RISE }}
+                      className="h-2.5 rounded-full origin-left"
+                      style={{ background: 'linear-gradient(90deg, #a0673f, #7a4a2b)' }}
+                    />
+                  </div>
+                  <div style={{ flex: Math.max(12, tableSharePct) }} className="space-y-1">
+                    <span className="block text-[10.5px] text-[#635347] border-l border-[#2a1d15]/12 pl-1.5 truncate tabular-nums">
+                      Biliar
+                    </span>
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{ duration: 0.95, delay: 0.42, ease: EASE_RISE }}
+                      className="h-2.5 rounded-full origin-left bg-[#e3bd8f]"
+                    />
+                  </div>
                 </div>
-                <div style={{ flex: Math.max(12, tableSharePct) }} className="space-y-1">
-                  <span className="block text-[10.5px] text-[#8a786b] border-l border-[#2a1d15]/12 pl-1.5 truncate tabular-nums">
-                    Biliar
-                  </span>
-                  <motion.div
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: 1 }}
-                    transition={{ duration: 0.95, delay: 0.42, ease: EASE_RISE }}
-                    className="h-2.5 rounded-full origin-left bg-[#e3bd8f]"
-                  />
-                </div>
-              </div>
+              ) : (
+                <div className="h-2.5 rounded-full bg-[#2a1d15]/10" />
+              )}
               <div className="flex justify-between mt-2 text-[11px] font-medium text-[#2a1d15] tabular-nums">
                 <span className="inline-flex items-center gap-1.5">
                   <i className="w-1.5 h-1.5 rounded-full bg-[#a0673f]" />
@@ -1009,14 +1100,18 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-6 gap-1 mt-3">
+            <div className="grid grid-cols-7 gap-1 mt-3">
               {calendarDays.map((d) => {
                 const active = selectedDateKey === d.key;
+                const isTodayCell = d.key === todayKey;
                 return (
                   <button
                     key={d.key}
                     type="button"
-                    onClick={() => setSelectedDateKey(d.key)}
+                    onClick={() => {
+                      setAutoSnappedFromToday(false);
+                      setSelectedDateKey(d.key);
+                    }}
                     className={`relative py-2 rounded-[14px] text-center transition-colors cursor-pointer ${
                       active ? 'text-[#fbf1e6]' : 'text-[#2a1d15] hover:bg-white/50'
                     }`}
@@ -1032,13 +1127,13 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                     <span className="relative z-10 block text-[15px] font-semibold tabular-nums my-0.5">
                       {d.date}
                     </span>
-                    <span className="relative z-10 flex gap-[2px] justify-center h-1">
-                      {Array.from({ length: d.dots }).map((_, dotIdx) => (
+                    <span className="relative z-10 flex justify-center h-1">
+                      {isTodayCell && (
                         <i
-                          key={dotIdx}
-                          className="w-[3px] h-[3px] rounded-full bg-current opacity-65"
+                          aria-label="Hari ini"
+                          className="w-1.5 h-1.5 rounded-full bg-[#c9864a]"
                         />
-                      ))}
+                      )}
                     </span>
                   </button>
                 );
