@@ -1,4 +1,4 @@
-import type { OrderType } from '@coffee-and-cue/shared';
+import { formatOrderCode, type OrderType } from '@coffee-and-cue/shared';
 import {
   getPrinterConfig,
   posDb,
@@ -462,7 +462,7 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
       tax: 0,
       total: 0,
       taxBreakdown: [],
-      voidReason: `Digabung ke pesanan #${targetOrderId.slice(0, 6).toUpperCase()}`,
+      voidReason: `Digabung ke pesanan #${formatOrderCode(targetOrderId)}`,
     };
 
     await posDb.orders.bulkPut([updatedTarget, closedSource]);

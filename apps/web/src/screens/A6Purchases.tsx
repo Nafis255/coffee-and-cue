@@ -348,7 +348,7 @@ export function A6Purchases({
               value={invoiceNote}
               onChange={(e) => setInvoiceNote(e.target.value)}
               placeholder="Contoh: Nota #INV-204 · Toko Bahan Kopi Makmur"
-              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm outline-none focus:border-[#a0673f]"
+              className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm focus:border-[#a0673f]"
             />
           </div>
 
@@ -360,7 +360,7 @@ export function A6Purchases({
               <select
                 value={selected?.id ?? ''}
                 onChange={(e) => setIngredientId(e.target.value)}
-                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-3 text-sm font-semibold outline-none"
+                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-3 text-sm font-semibold"
               >
                 {ingredients.map((ing) => (
                   <option key={ing.id} value={ing.id}>
@@ -424,7 +424,7 @@ export function A6Purchases({
                       value={purchaseUnit}
                       onChange={(e) => setPurchaseUnit(e.target.value)}
                       placeholder="Contoh: jerigen, dus, pack"
-                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold outline-none"
+                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold"
                     />
                   </div>
                   <div>
@@ -437,7 +437,7 @@ export function A6Purchases({
                       step="any"
                       value={conversionText}
                       onChange={(e) => setConversionText(e.target.value)}
-                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums outline-none"
+                      className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums"
                     />
                   </div>
                 </div>
@@ -455,7 +455,7 @@ export function A6Purchases({
                   step="any"
                   value={qtyText}
                   onChange={(e) => setQtyText(e.target.value)}
-                  className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm font-bold tabular-nums outline-none"
+                  className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-sm font-bold tabular-nums"
                 />
                 <p className="mt-1 text-[11px] text-[#635347] tabular-nums">
                   Masuk stok:{' '}
@@ -478,7 +478,7 @@ export function A6Purchases({
                     value={formatInputNumber(totalCostText)}
                     onChange={(e) => setTotalCostText(cleanDigits(e.target.value))}
                     placeholder="Contoh: 185.000"
-                    className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 pl-10 pr-4 py-2.5 text-sm font-bold tabular-nums outline-none"
+                    className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 pl-10 pr-4 py-2.5 text-sm font-bold tabular-nums"
                   />
                 </div>
                 <p className="mt-1 text-[11px] text-[#635347] tabular-nums">

@@ -50,6 +50,16 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #8a532c;
+    outline-offset: 2px;
+  }
+
+  .admin-side :is(button, a, [tabindex]):focus-visible,
+  .bg-smoked-stage :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline-color: #d9a66c;
+  }
 }
 
 .font-display {
@@ -60,40 +70,12 @@
   background: linear-gradient(180deg, var(--color-roast-900) 0%, var(--color-surface-base) 52%, var(--color-roast-900) 100%);
 }
 
-.surface-card {
-  background: var(--color-surface-card);
-  border: 1px solid var(--color-border-subtle);
-}
-
 .glass-dark {
   background: rgba(24, 16, 12, 0.88);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid rgba(217, 166, 108, 0.18);
   box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.72);
-}
-
-.glass-dark-subtle {
-  background: rgba(30, 20, 15, 0.92);
-  border: 1px solid rgba(217, 166, 108, 0.14);
-}
-
-.glass-caramel {
-  background: linear-gradient(145deg, rgba(198, 139, 89, 0.2) 0%, rgba(44, 30, 22, 0.94) 100%);
-  border: 1px solid rgba(217, 166, 108, 0.34);
-}
-
-.glass-nav-dark {
-  background: rgba(18, 12, 9, 0.86);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(217, 166, 108, 0.18);
-  box-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.72);
-}
-
-.hero-drink-vignette {
-  -webkit-mask-image: radial-gradient(ellipse 76% 80% at 50% 48%, #000 58%, rgba(0, 0, 0, 0.82) 74%, transparent 96%);
-  mask-image: radial-gradient(ellipse 76% 80% at 50% 48%, #000 58%, rgba(0, 0, 0, 0.82) 74%, transparent 96%);
 }
 
 /* Exact Admin Workspace (Glassy Espresso & Latte Theme from ui-prototype-v2) */

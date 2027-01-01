@@ -390,7 +390,7 @@ export function K4TableMap({
     }
   };
 
-  const cardCls = isDark ? 'glass-dark text-ink-primary' : 'pos-day-card text-ink-parchment';
+  const cardCls = isDark ? 'pos-card-night text-ink-primary' : 'pos-card-day text-ink-parchment';
   const subCls = isDark
     ? 'glass-dark-subtle border border-border-subtle text-ink-primary'
     : 'pos-day-sub text-ink-parchment';

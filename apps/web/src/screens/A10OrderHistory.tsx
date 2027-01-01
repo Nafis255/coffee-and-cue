@@ -6,6 +6,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
+import { formatOrderCode } from '@coffee-and-cue/shared';
 import {
   api,
   formatRp,
@@ -244,7 +245,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
       <div className="admin-card p-3.5 flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[220px]">
           <Search
-            className="w-4 h-4 text-[#8a786b] absolute left-3.5 top-1/2 -translate-y-1/2"
+            className="w-4 h-4 text-[#5e4d41] absolute left-3.5 top-1/2 -translate-y-1/2"
             aria-hidden="true"
           />
           <input
@@ -252,7 +253,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari kode pesanan, kasir, meja, atau menu..."
-            className="w-full rounded-full bg-white border border-[#2a1d15]/12 pl-9 pr-4 py-2 text-xs text-[#2a1d15] placeholder:text-[#8a786b]"
+            className="w-full rounded-full bg-white border border-[#2a1d15]/12 pl-9 pr-4 py-2 text-xs text-[#2a1d15] placeholder:text-[#5e4d41]"
           />
         </div>
         <select
@@ -283,7 +284,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
             onChange={(e) => setFromDate(e.target.value)}
             className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
           />
-          <span className="text-[#8a786b]">s/d</span>
+          <span className="text-[#5e4d41]">s/d</span>
           <input
             type="date"
             aria-label="Tanggal akhir"
@@ -299,7 +300,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
         <div className="admin-card overflow-hidden md:col-span-7 min-w-0">
           <div className="max-h-[580px] overflow-y-auto divide-y divide-[#2a1d15]/8">
             {orders.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#8a786b]">
+              <div className="p-8 text-center text-xs text-[#5e4d41]">
                 Tidak ada pesanan sesuai filter.
               </div>
             ) : (
@@ -308,9 +309,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                   label: o.status,
                   cls: 'bg-[#2a1d15]/10 text-[#2a1d15]',
                 };
-                const displayCode = o.id.startsWith('0000000')
-                  ? o.id.slice(-6).toUpperCase()
-                  : o.orderCode;
+                const displayCode = formatOrderCode(o.id);
                 const active = selectedId === o.id;
                 return (
                   <button
@@ -336,7 +335,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                         <span className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${badge.cls}`}>
                           {badge.label}
                         </span>
-                        <span className="text-[10.5px] text-[#8a786b]">
+                        <span className="text-[10.5px] text-[#5e4d41]">
                           {TYPE_LABELS[o.type] ?? o.type}
                           {o.dineInTable ? ` · ${o.dineInTable}` : ''}
                         </span>
@@ -383,9 +382,9 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
           className="admin-card p-5 space-y-4 md:col-span-5 md:sticky md:top-4 min-w-0 scroll-mt-4"
         >
           {loadingDetail ? (
-            <div className="py-10 text-center text-xs text-[#8a786b]">Memuat detail pesanan...</div>
+            <div className="py-10 text-center text-xs text-[#5e4d41]">Memuat detail pesanan...</div>
           ) : !detail ? (
-            <div className="py-10 text-center text-xs text-[#8a786b]">
+            <div className="py-10 text-center text-xs text-[#5e4d41]">
               Pilih salah satu pesanan untuk melihat rincian struk atau membatalkan pesanan.
             </div>
           ) : (
@@ -395,7 +394,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                   <div className="flex items-center gap-2">
                     <ReceiptText className="w-4 h-4 text-[#a0673f]" aria-hidden="true" />
                     <h2 className="font-mono text-base font-bold text-[#2a1d15]">
-                      #{detail.id.startsWith('0000000') ? detail.id.slice(-6).toUpperCase() : detail.orderCode}
+                      #{formatOrderCode(detail.id)}
                     </h2>
                     <span
                       className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full ${
@@ -405,7 +404,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                       {STATUS_BADGES[detail.status]?.label ?? detail.status}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#8a786b] mt-1">
+                  <p className="text-[11px] text-[#5e4d41] mt-1">
                     {detail.cashierName} ({detail.deviceName}) ·{' '}
                     {new Date(detail.createdAt).toLocaleString('id-ID')}
                   </p>
@@ -424,7 +423,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
 
               {/* Items */}
               <div className="space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8a786b]">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41]">
                   Item &amp; Sesi Meja
                 </div>
                 <div className="space-y-1.5 text-xs tabular-nums">
@@ -461,7 +460,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                             return (
                               <div
                                 key={idx}
-                                className="flex justify-between pl-3 text-[11px] text-[#8a786b]"
+                                className="flex justify-between pl-3 text-[11px] text-[#5e4d41]"
                               >
                                 <span>
                                   • {row.planName ?? row.label ?? 'Tarif Meja'} (
@@ -478,7 +477,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
 
               {/* Totals */}
               <div className="space-y-1 text-xs pt-3 border-t border-[#2a1d15]/10 tabular-nums">
-                <div className="flex justify-between text-[#8a786b]">
+                <div className="flex justify-between text-[#5e4d41]">
                   <span>Subtotal</span>
                   <span>{formatRp(detail.subtotal)}</span>
                 </div>
@@ -494,7 +493,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                 </div>
                 {Array.isArray(detail.taxBreakdown) && detail.taxBreakdown.length > 0 ? (
                   detail.taxBreakdown.map((tb) => (
-                    <div key={tb.category} className="flex justify-between text-[#8a786b]">
+                    <div key={tb.category} className="flex justify-between text-[#5e4d41]">
                       <span>
                         PBJT {tb.category === 'fnb' ? 'F&B' : tb.category === 'hiburan' ? 'Hiburan' : 'Hiburan Khusus'} (
                         {(tb.taxRateBps / 100).toFixed(0)}%)
@@ -503,7 +502,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                     </div>
                   ))
                 ) : (
-                  <div className="flex justify-between text-[#8a786b]">
+                  <div className="flex justify-between text-[#5e4d41]">
                     <span>PBJT</span>
                     <span>{formatRp(detail.tax)}</span>
                   </div>
@@ -517,7 +516,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
               {/* Payments */}
               {detail.payments.length > 0 && (
                 <div className="space-y-1 text-xs pt-2 border-t border-[#2a1d15]/10 tabular-nums">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8a786b]">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41]">
                     Pembayaran
                   </div>
                   {detail.payments.map((pm) => (

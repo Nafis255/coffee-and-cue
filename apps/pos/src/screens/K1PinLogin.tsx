@@ -201,7 +201,7 @@ export function K1PinLogin({
   return (
     <div
       className={`min-h-screen flex items-center justify-center p-6 ${
-        isNight ? 'bg-pos-night text-[#F5EFE6]' : 'bg-pos-day text-[#1A100A]'
+        isNight ? 'bg-pos-night text-[#F5ECE2]' : 'bg-pos-day text-[#1A100A]'
       }`}
     >
       <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
@@ -210,7 +210,7 @@ export function K1PinLogin({
           <div>
             <div className="flex items-center gap-3 mb-6">
               <img
-                src={posAsset(isNight ? '/images/logo-mark-white.png' : '/images/logo-mark-black.png')}
+                src={posAsset(isNight ? '/images/logo-mark-white.webp' : '/images/logo-mark-black.webp')}
                 alt="Coffee & Cue"
                 className="h-11 w-auto object-contain"
               />
@@ -270,7 +270,7 @@ export function K1PinLogin({
                       isSelected
                         ? 'bg-[#D9A66C] text-[#1A100A] shadow-md'
                         : isNight
-                          ? 'bg-white/5 hover:bg-white/10 text-[#F5EFE6]'
+                          ? 'bg-white/5 hover:bg-white/10 text-[#F5ECE2]'
                           : 'bg-[#1A100A]/5 hover:bg-[#1A100A]/10 text-[#1A100A]'
                     }`}
                   >
@@ -348,7 +348,7 @@ export function K1PinLogin({
                   autoComplete="off"
                   className={`w-full rounded-xl border px-3 py-2 text-xs font-mono outline-none ${
                     isNight
-                      ? 'border-white/15 bg-black/35 text-[#F5EFE6] placeholder:text-[#9D8C7C]'
+                      ? 'border-white/15 bg-black/35 text-[#F5ECE2] placeholder:text-[#9D8C7C]'
                       : 'border-[#1A100A]/15 bg-white text-[#1A100A] placeholder:text-[#7D6A5A]'
                   }`}
                 />
@@ -456,7 +456,7 @@ export function K1PinLogin({
                 onClick={() => handleDigit(d)}
                 className={`h-14 rounded-2xl text-xl font-semibold tabular-nums transition active:scale-95 cursor-pointer ${
                   isNight
-                    ? 'bg-white/6 hover:bg-white/12 text-[#F5EFE6]'
+                    ? 'bg-white/6 hover:bg-white/12 text-[#F5ECE2]'
                     : 'bg-[#1A100A]/6 hover:bg-[#1A100A]/12 text-[#1A100A]'
                 }`}
               >
@@ -477,7 +477,7 @@ export function K1PinLogin({
               onClick={() => handleDigit('0')}
               className={`h-14 rounded-2xl text-xl font-semibold tabular-nums transition active:scale-95 cursor-pointer ${
                 isNight
-                  ? 'bg-white/6 hover:bg-white/12 text-[#F5EFE6]'
+                  ? 'bg-white/6 hover:bg-white/12 text-[#F5ECE2]'
                   : 'bg-[#1A100A]/6 hover:bg-[#1A100A]/12 text-[#1A100A]'
               }`}
             >

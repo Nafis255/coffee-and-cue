@@ -349,6 +349,7 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     });
 
     realtimeBus.publish('master.changed', { entity: 'play_tables', version });
+    realtimeBus.publish('table.updated', { tableId: id, status: 'deleted' });
     return c.json({ id, deletedAt: now.toISOString() });
   });
 

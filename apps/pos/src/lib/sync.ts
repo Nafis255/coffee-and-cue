@@ -1,3 +1,4 @@
+import { formatRp } from '@coffee-and-cue/shared';
 import {
   hashPinVerifierBrowser,
   signActorProofBrowser,
@@ -24,12 +25,7 @@ const IS_DEMO_MODE =
 const PRUNE_INTERVAL_MS = 30 * 60 * 1000;
 let lastPruneCheckAtMs = 0;
 
-export function formatRp(amount: number): string {
-  const neg = amount < 0;
-  const abs = Math.abs(Math.round(amount));
-  const formatted = abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${neg ? '-Rp ' : 'Rp '}${formatted}`;
-}
+export { formatRp };
 
 export function newUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -480,6 +476,8 @@ export async function pullMasterData(): Promise<{
       }>;
     }> = [];
 
+    let lastMenuStockStatus: Record<string, 'low' | 'out'> | undefined;
+
     while (hasMore && pages < 10) {
       pages += 1;
       const res = await fetch(`/api/v1/sync/pull?cursor=${cursor}`, {
@@ -499,6 +497,7 @@ export async function pullMasterData(): Promise<{
         nextCursor: number;
         hasMore?: boolean;
         activeShift?: PullActiveShift | null;
+        menuStockStatus?: Record<string, 'low' | 'out'>;
         changes: {
           menuItems: Array<{
             id: string;
@@ -508,6 +507,7 @@ export async function pullMasterData(): Promise<{
             taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
             imageUrl?: string | null;
             active: boolean;
+            version?: number;
             deletedAt?: string | null;
           }>;
           playTables?: Array<{
@@ -546,15 +546,26 @@ export async function pullMasterData(): Promise<{
         openOrders?: typeof lastOpenOrders;
       };
 
+      if (data.menuStockStatus) {
+        lastMenuStockStatus = data.menuStockStatus;
+      }
+
       if (data.changes.menuItems.length > 0) {
         totalUpdatedMenus += data.changes.menuItems.length;
         const existingById = new Map((await posDb.menuItems.toArray()).map((m) => [m.id, m]));
         await posDb.menuItems.bulkPut(
           data.changes.menuItems.map((m) => {
-            const prevImg = existingById.get(m.id)?.image;
+            const prev = existingById.get(m.id);
+            const prevImg = prev?.image?.startsWith('/images/')
+              ? prev.image.replace(/\.jpg$/i, '.webp')
+              : prev?.image;
+            // Allow explicit Admin photo removal (imageUrl === null on version > 1) to clear POS image,
+            // while preserving default local studio photos for untouched initial seed rows (version <= 1).
             const resolvedImg = m.imageUrl
-              ? m.imageUrl
-              : prevImg && prevImg.startsWith('/images/')
+              ? m.imageUrl.startsWith('/images/')
+                ? m.imageUrl.replace(/\.jpg$/i, '.webp')
+                : m.imageUrl
+              : (m.version ?? 0) <= 1 && prevImg?.startsWith('/images/')
                 ? prevImg
                 : undefined;
             return {
@@ -565,6 +576,7 @@ export async function pullMasterData(): Promise<{
               taxCategory: m.taxCategory,
               active: m.deletedAt ? false : m.active,
               image: resolvedImg,
+              stockStatus: data.menuStockStatus?.[m.id] ?? prev?.stockStatus ?? 'ok',
             };
           })
         );
@@ -859,6 +871,21 @@ export async function pullMasterData(): Promise<{
       if (pendingOrderIds.has(localOrd.id)) continue;
       if (!serverOpenIds.has(localOrd.id)) {
         await posDb.orders.delete(localOrd.id);
+      }
+    }
+
+    if (lastMenuStockStatus) {
+      const allMenus = await posDb.menuItems.toArray();
+      const changedMenus = allMenus.filter(
+        (m) => (m.stockStatus ?? 'ok') !== (lastMenuStockStatus?.[m.id] ?? 'ok')
+      );
+      if (changedMenus.length > 0) {
+        await posDb.menuItems.bulkPut(
+          changedMenus.map((m) => ({
+            ...m,
+            stockStatus: lastMenuStockStatus?.[m.id] ?? 'ok',
+          }))
+        );
       }
     }
 

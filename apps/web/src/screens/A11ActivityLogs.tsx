@@ -172,7 +172,7 @@ export const A11ActivityLogs: React.FC = () => {
             onChange={(e) => setFrom(e.target.value)}
             className="rounded-full bg-white border border-[#2a1d15]/12 px-3 py-1.5 text-xs font-semibold text-[#2a1d15] tabular-nums"
           />
-          <span className="text-[#8a786b]">s/d</span>
+          <span className="text-[#5e4d41]">s/d</span>
           <input
             type="date"
             value={to}
@@ -192,7 +192,7 @@ export const A11ActivityLogs: React.FC = () => {
       <div className="admin-card overflow-hidden">
         <div className="divide-y divide-[#2a1d15]/8">
           {logs.length === 0 ? (
-            <div className="p-8 text-center text-xs text-[#8a786b]">
+            <div className="p-8 text-center text-xs text-[#5e4d41]">
               Belum ada aktivitas yang cocok dengan filter.
             </div>
           ) : (
@@ -239,12 +239,12 @@ export const A11ActivityLogs: React.FC = () => {
                             </span>
                           ))
                         ) : (
-                          <span className="text-[11px] text-[#8a786b]">Tanpa rincian tambahan</span>
+                          <span className="text-[11px] text-[#5e4d41]">Tanpa rincian tambahan</span>
                         )}
                       </div>
                     </div>
                   </div>
-                  <div className="text-right shrink-0 text-[11px] text-[#8a786b] tabular-nums pl-11 sm:pl-0">
+                  <div className="text-right shrink-0 text-[11px] text-[#5e4d41] tabular-nums pl-11 sm:pl-0">
                     <div className="font-semibold text-[#2a1d15]">{log.userName}</div>
                     <div>{new Date(log.createdAt).toLocaleString('id-ID')}</div>
                   </div>

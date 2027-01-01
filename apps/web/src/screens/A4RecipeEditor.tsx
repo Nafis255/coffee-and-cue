@@ -20,6 +20,7 @@ import {
   type ApiIngredient,
   type ApiMenuItem,
 } from '../lib/api.js';
+import { CurrencyInput } from '../components/CurrencyInput.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
 
 interface A4RecipeEditorProps {
@@ -172,7 +173,10 @@ export function A4RecipeEditor({
     setSaving(true);
     try {
       if (draftPrice !== currentMenu.price) {
-        await api.updateMenuItem(currentMenu.id, { price: draftPrice });
+        await api.updateMenuItem(currentMenu.id, {
+          price: draftPrice,
+          version: currentMenu.version,
+        });
       }
       await api.putMenuRecipe(currentMenu.id, draftLines);
       await onRefresh();
@@ -331,24 +335,20 @@ export function A4RecipeEditor({
       {/* 4 Live KPI Cards (1:1 ui-prototype-v2) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <section className="admin-card admin-card-hov p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#8a786b]">
+          <div className="flex items-center justify-between text-xs text-[#5e4d41]">
             <span>Harga Jual</span>
             <span className="text-[11px] font-semibold text-[#a0673f]">Atur cepat</span>
           </div>
           <div className="flex items-center justify-between gap-2 my-2">
             <div className="flex items-baseline gap-1 min-w-0">
-              <span className="text-sm font-semibold text-[#8a786b]">Rp</span>
-              <input
-                type="number"
-                min={0}
-                step={500}
-                aria-label="Harga jual langsung"
-                value={draftPrice}
-                onChange={(e) => {
-                  const v = Math.max(0, Math.round(Number(e.target.value) || 0));
-                  setDraftPrice(v);
+              <span className="text-sm font-semibold text-[#5e4d41]">Rp</span>
+              <CurrencyInput
+                ariaLabel="Harga jual langsung"
+                value={String(draftPrice)}
+                onValueChange={(digits) => {
+                  setDraftPrice(Math.max(0, Number.parseInt(digits || '0', 10) || 0));
                 }}
-                className="w-28 bg-transparent text-2xl font-semibold tracking-tight text-[#2a1d15] tabular-nums outline-none border-b border-transparent focus:border-[#a0673f]"
+                className="w-32 bg-transparent text-2xl font-semibold tracking-tight text-[#2a1d15] tabular-nums border-b border-transparent focus-visible:border-[#8a532c]"
               />
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -370,27 +370,27 @@ export function A4RecipeEditor({
               </button>
             </div>
           </div>
-          <div className="text-[11px] text-[#8a786b]">{currentMenu.category}</div>
+          <div className="text-[11px] text-[#5e4d41]">{currentMenu.category}</div>
         </section>
 
         <section className="admin-card admin-card-hov p-4 flex flex-col justify-between">
-          <div className="text-xs text-[#8a786b]">HPP Otomatis (Resep)</div>
+          <div className="text-xs text-[#5e4d41]">HPP Otomatis (Resep)</div>
           <div className="text-2xl font-semibold tracking-tight text-[#2a1d15] tabular-nums my-2">
             {formatRp(liveHpp)}
           </div>
-          <div className="text-[11px] text-[#8a786b]">{draftLines.length} komponen bahan aktif</div>
+          <div className="text-[11px] text-[#5e4d41]">{draftLines.length} komponen bahan aktif</div>
         </section>
 
         <section className="admin-card admin-card-hov p-4 flex flex-col justify-between">
-          <div className="text-xs text-[#8a786b]">Laba Kotor / Porsi</div>
+          <div className="text-xs text-[#5e4d41]">Laba Kotor / Porsi</div>
           <div className="text-2xl font-semibold tracking-tight text-[#163B28] tabular-nums my-2">
             {formatRp(grossProfit)}
           </div>
-          <div className="text-[11px] text-[#8a786b]">Sebelum service &amp; PBJT</div>
+          <div className="text-[11px] text-[#5e4d41]">Sebelum service &amp; PBJT</div>
         </section>
 
         <section className="admin-card admin-card-hov p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#8a786b]">
+          <div className="flex items-center justify-between text-xs text-[#5e4d41]">
             <span>Margin Kontribusi</span>
             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${marginStatus.cls}`}>
               {marginStatus.label}
@@ -466,7 +466,7 @@ export function A4RecipeEditor({
                   </div>
                   <div
                     className={`mt-1 flex justify-between text-[11px] tabular-nums ${
-                      active ? 'text-[#faecdc]/70' : 'text-[#8a786b]'
+                      active ? 'text-[#faecdc]/70' : 'text-[#5e4d41]'
                     }`}
                   >
                     <span>Jual {formatRp(m.price)}</span>
@@ -490,7 +490,7 @@ export function A4RecipeEditor({
 
           <div className="space-y-2.5">
             {draftLines.length === 0 ? (
-              <div className="rounded-2xl bg-white/60 p-8 text-center text-xs text-[#8a786b]">
+              <div className="rounded-2xl bg-white/60 p-8 text-center text-xs text-[#5e4d41]">
                 Belum ada bahan di resep ini. Tambahkan bahan baku di bawah.
               </div>
             ) : (
@@ -506,7 +506,7 @@ export function A4RecipeEditor({
                       <div className="font-semibold text-sm text-[#2a1d15]">
                         {ing?.name ?? line.ingredientId}
                       </div>
-                      <div className="text-[11px] text-[#8a786b] tabular-nums">
+                      <div className="text-[11px] text-[#5e4d41] tabular-nums">
                         Modal rata-rata{' '}
                         {formatRp(toDisplayUnitCost(ing?.avgCostPer1000 ?? 0, ing?.baseUnit))} /{' '}
                         {unitCostDisplayLabel(ing?.baseUnit)}
@@ -638,7 +638,7 @@ export function A4RecipeEditor({
               <select
                 value={newIngredientId || availableToAdd[0]?.id}
                 onChange={(e) => setNewIngredientId(e.target.value)}
-                className="flex-1 min-w-[200px] rounded-full bg-white/90 border border-[#2a1d15]/15 px-4 py-2 text-xs font-medium outline-none"
+                className="flex-1 min-w-[200px] rounded-full bg-white/90 border border-[#2a1d15]/15 px-4 py-2 text-xs font-medium"
               >
                 {availableToAdd.map((ing) => (
                   <option key={ing.id} value={ing.id}>

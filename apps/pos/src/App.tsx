@@ -481,7 +481,7 @@ export function App() {
   return (
     <div
       className={`min-h-screen transition-colors ${
-        theme === 'night' ? 'bg-smoked-stage text-ink-primary' : 'bg-frosted-day-stage text-ink-parchment'
+        theme === 'night' ? 'bg-pos-night text-ink-primary' : 'bg-pos-day text-ink-parchment'
       }`}
     >
       <PosTopBar

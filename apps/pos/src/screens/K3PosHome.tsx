@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { calculateOrderTotals, can, type OrderType } from '@coffee-and-cue/shared';
+import { calculateOrderTotals, can, formatOrderCode, type OrderType } from '@coffee-and-cue/shared';
 import type { LocalMenuItem, LocalOrder, LocalOutletSettings, LocalUser } from '../lib/db.js';
 import { posAsset } from '../lib/assets.js';
 import { formatRp } from '../lib/sync.js';
@@ -349,10 +349,10 @@ export function K3PosHome({
     await submitOrder(proceedToPay);
   };
 
-  const panelCls = isDark ? 'glass-dark text-ink-primary' : 'pos-day-card text-ink-parchment';
+  const panelCls = isDark ? 'pos-card-night text-ink-primary' : 'pos-card-day text-ink-parchment';
   const menuCardCls = isDark
     ? 'bg-surface-card border border-border-subtle hover:border-caramel-400/50 text-ink-primary'
-    : 'pos-day-card hover:border-caramel-600/45 text-ink-parchment';
+    : 'pos-card-day hover:border-caramel-600/45 text-ink-parchment';
   const subBarCls = isDark
     ? 'glass-dark-subtle border-border-subtle'
     : 'pos-day-sub border-roast-600/12';
@@ -534,6 +534,22 @@ export function K3PosHome({
                       }}
                       className="w-full h-full object-cover object-[center_26%] group-hover:scale-[1.03] transition-transform duration-300"
                     />
+                    {item.stockStatus === 'out' && (
+                      <span
+                        title="Stok bahan tercatat habis di sistem (masih bisa dipesan bila fisik tersedia)"
+                        className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-rose-700/95 text-white text-[10px] font-bold shadow-md"
+                      >
+                        Stok Habis
+                      </span>
+                    )}
+                    {item.stockStatus === 'low' && (
+                      <span
+                        title="Stok bahan menipis di bawah batas minimum"
+                        className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-amber-600/95 text-white text-[10px] font-bold shadow-md"
+                      >
+                        Stok Menipis
+                      </span>
+                    )}
                     {inCartQty > 0 && (
                       <span className="absolute top-2 right-2 min-w-8 h-8 px-2 rounded-full bg-[#D9A66C] text-[#1A100A] text-xs font-bold flex items-center justify-center tabular-nums shadow-md">
                         {inCartQty}×
@@ -579,7 +595,7 @@ export function K3PosHome({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display font-semibold text-2xl tracking-tight leading-none">
-                {editingOrder ? `Ubah #${editingOrder.receiptToken.slice(0, 6)}` : 'Pesanan Baru'}
+                {editingOrder ? `Ubah #${formatOrderCode(editingOrder.id)}` : 'Pesanan Baru'}
               </h2>
               {editingOrder && (
                 <span

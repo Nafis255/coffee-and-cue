@@ -28,5 +28,5 @@ export function formatRp(amount: number): string {
   const rounded = Math.round(amount);
   const abs = Math.abs(rounded);
   const formatted = abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${rounded < 0 ? '-' : ''}Rp${formatted}`;
+  return `${rounded < 0 ? '-Rp ' : 'Rp '}${formatted}`;
 }

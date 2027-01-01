@@ -105,6 +105,7 @@ export interface LocalMenuItem {
   taxCategory: TaxCategory;
   active: boolean;
   image?: string;
+  stockStatus?: 'ok' | 'low' | 'out';
 }
 
 export interface LocalPlayTable {
@@ -302,18 +303,18 @@ const DEFAULT_USERS: LocalUser[] = [
 ];
 
 const DEFAULT_MENUS: LocalMenuItem[] = [
-  { id: '00000004-0000-4000-8000-000000000001', category: 'Kopi Signature', name: 'Velvet Palm Espresso Latte', price: 28000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-iced-palm-latte.jpg' },
-  { id: '00000004-0000-4000-8000-000000000002', category: 'Kopi Signature', name: 'Artisan Rosetta Caffe Latte', price: 30000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-hot-rosetta-latte.jpg' },
-  { id: '00000004-0000-4000-8000-000000000003', category: 'Kopi Signature', name: 'Cold Brew Citrus Tonic', price: 32000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
-  { id: '00000004-0000-4000-8000-000000000004', category: 'Kopi Signature', name: 'Double Espresso Toraja', price: 22000, taxCategory: 'fnb', active: true, image: '/images/espresso-extraction.jpg' },
-  { id: '00000004-0000-4000-8000-000000000005', category: 'Non-Kopi', name: 'Ceremonial Uji Matcha Oat', price: 37000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-matcha-cloud.jpg' },
-  { id: '00000004-0000-4000-8000-000000000006', category: 'Non-Kopi', name: 'Dark Signature Chocolate', price: 34000, taxCategory: 'fnb', active: true, image: '/images/drink-velvet-latte.jpg' },
-  { id: '00000004-0000-4000-8000-000000000007', category: 'Non-Kopi', name: 'Iced Earl Grey Citrus', price: 26000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.jpg' },
-  { id: '00000004-0000-4000-8000-000000000008', category: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 48000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
-  { id: '00000004-0000-4000-8000-000000000009', category: 'Makanan', name: 'Truffle Brioche Toast', price: 42000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
-  { id: '00000004-0000-4000-8000-00000000000a', category: 'Cemilan', name: 'Classic Espresso Tiramisu', price: 38000, taxCategory: 'fnb', active: true, image: '/images/food-tiramisu.jpg' },
-  { id: '00000004-0000-4000-8000-00000000000b', category: 'Cemilan', name: 'Truffle Parmesan Fries', price: 28000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
-  { id: '00000004-0000-4000-8000-00000000000c', category: 'Cemilan', name: 'Lounge Billiard Platter', price: 54000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.jpg' },
+  { id: '00000004-0000-4000-8000-000000000001', category: 'Kopi Signature', name: 'Velvet Palm Espresso Latte', price: 28000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-iced-palm-latte.webp' },
+  { id: '00000004-0000-4000-8000-000000000002', category: 'Kopi Signature', name: 'Artisan Rosetta Caffe Latte', price: 30000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-hot-rosetta-latte.webp' },
+  { id: '00000004-0000-4000-8000-000000000003', category: 'Kopi Signature', name: 'Cold Brew Citrus Tonic', price: 32000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.webp' },
+  { id: '00000004-0000-4000-8000-000000000004', category: 'Kopi Signature', name: 'Double Espresso Toraja', price: 22000, taxCategory: 'fnb', active: true, image: '/images/espresso-extraction.webp' },
+  { id: '00000004-0000-4000-8000-000000000005', category: 'Non-Kopi', name: 'Ceremonial Uji Matcha Oat', price: 37000, taxCategory: 'fnb', active: true, image: '/images/v2/hero-matcha-cloud.webp' },
+  { id: '00000004-0000-4000-8000-000000000006', category: 'Non-Kopi', name: 'Dark Signature Chocolate', price: 34000, taxCategory: 'fnb', active: true, image: '/images/drink-velvet-latte.webp' },
+  { id: '00000004-0000-4000-8000-000000000007', category: 'Non-Kopi', name: 'Iced Earl Grey Citrus', price: 26000, taxCategory: 'fnb', active: true, image: '/images/drink-coldbrew-tonic.webp' },
+  { id: '00000004-0000-4000-8000-000000000008', category: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 48000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.webp' },
+  { id: '00000004-0000-4000-8000-000000000009', category: 'Makanan', name: 'Truffle Brioche Toast', price: 42000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.webp' },
+  { id: '00000004-0000-4000-8000-00000000000a', category: 'Cemilan', name: 'Classic Espresso Tiramisu', price: 38000, taxCategory: 'fnb', active: true, image: '/images/food-tiramisu.webp' },
+  { id: '00000004-0000-4000-8000-00000000000b', category: 'Cemilan', name: 'Truffle Parmesan Fries', price: 28000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.webp' },
+  { id: '00000004-0000-4000-8000-00000000000c', category: 'Cemilan', name: 'Lounge Billiard Platter', price: 54000, taxCategory: 'fnb', active: true, image: '/images/food-truffle-platter.webp' },
 ];
 
 const DEFAULT_TABLES: LocalPlayTable[] = [
@@ -587,6 +588,15 @@ export async function ensureLocalSeed(): Promise<void> {
     if (existingMenus.length === 0 || hasLegacyMenus) {
       if (hasLegacyMenus) await posDb.menuItems.clear();
       await posDb.menuItems.bulkPut(DEFAULT_MENUS);
+    } else {
+      const legacyJpgMenus = existingMenus.filter(
+        (m) => typeof m.image === 'string' && m.image.startsWith('/images/') && m.image.endsWith('.jpg')
+      );
+      if (legacyJpgMenus.length > 0) {
+        await posDb.menuItems.bulkPut(
+          legacyJpgMenus.map((m) => ({ ...m, image: m.image!.replace(/\.jpg$/i, '.webp') }))
+        );
+      }
     }
     if ((await posDb.playTables.count()) === 0) {
       await posDb.playTables.bulkPut(DEFAULT_TABLES);

@@ -319,7 +319,7 @@ export async function buildPosCheckerTicketModel(
       ? `Biliar ${(order.sessions ?? []).map((s) => s.tableCode).filter(Boolean).join(', ') || '-'}`
       : order.type === 'dine_in'
         ? `Meja ${order.dineInTable || '-'}`
-        : 'Takeaway';
+        : 'Bawa Pulang';
 
   return {
     storeName: outlet.outletName,

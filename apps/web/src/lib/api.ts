@@ -1,3 +1,5 @@
+import { formatRp } from '@coffee-and-cue/shared';
+
 export interface AuthUser {
   id: string;
   name: string;
@@ -81,6 +83,7 @@ export interface ApiPlayTable {
   taxCategory?: 'hiburan' | 'hiburan_khusus';
   relayId?: string | null;
   active: boolean;
+  version?: number;
   status: 'available' | 'occupied';
   activeSession?: {
     id: string;
@@ -309,6 +312,7 @@ export interface ApiRatePlan {
   startTime: string;
   endTime: string;
   pricePerHour: number;
+  version?: number;
 }
 
 const LEGACY_TOKEN_KEY = 'cc_admin_token';
@@ -336,12 +340,7 @@ export function clearSession(): void {
   localStorage.removeItem(USER_KEY);
 }
 
-export function formatRp(amount: number): string {
-  const neg = amount < 0;
-  const abs = Math.abs(Math.round(amount));
-  const formatted = abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  return `${neg ? '-Rp ' : 'Rp '}${formatted}`;
-}
+export { formatRp };
 
 export function formatNumber(n: number): string {
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 1 }).format(n);
@@ -377,6 +376,11 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
+    if (res.status === 409 && data?.error?.code === 'VERSION_CONFLICT') {
+      throw new Error(
+        'Data ini baru saja diubah di perangkat atau tab lain. Muat ulang data terlebih dahulu sebelum menyimpan perubahan Anda.'
+      );
+    }
     let msg: string = data?.error?.message ?? `Permintaan gagal (HTTP ${res.status})`;
     const issues = data?.error?.details?.issues;
     if (Array.isArray(issues) && issues.length > 0 && msg === 'Payload permintaan tidak valid') {
@@ -435,6 +439,7 @@ export const api = {
       taxCategory: 'fnb' | 'hiburan' | 'hiburan_khusus';
       imageUrl: string | null;
       active: boolean;
+      version: number;
     }>
   ) =>
     apiFetch<{ menuItem: ApiMenuItem }>(`/api/v1/menu-items/${id}`, {
@@ -589,6 +594,7 @@ export const api = {
       password: string;
       active: boolean;
       pin: string;
+      version: number;
     }>
   ) =>
     apiFetch<{ user: ApiUserRow }>(`/api/v1/users/${id}`, {
@@ -642,6 +648,7 @@ export const api = {
       taxCategory: 'hiburan' | 'hiburan_khusus';
       relayId: string | null;
       active: boolean;
+      version: number;
     }>
   ) =>
     apiFetch<{ table: ApiPlayTable }>(`/api/v1/tables/${id}`, {
@@ -672,6 +679,7 @@ export const api = {
       startTime: string;
       endTime: string;
       pricePerHour: number;
+      version: number;
     }>
   ) =>
     apiFetch<{ ratePlan: ApiRatePlan }>(`/api/v1/rate-plans/${id}`, {

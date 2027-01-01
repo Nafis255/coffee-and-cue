@@ -8,7 +8,7 @@ import {
   shifts,
   tableSessions,
 } from '@coffee-and-cue/db';
-import { can } from '@coffee-and-cue/shared';
+import { can, formatOrderCode } from '@coffee-and-cue/shared';
 import { ApiError } from '../../errors.js';
 import { generateReceiptToken, isValidReceiptToken } from '../../crypto.js';
 import { loadCashierMaxDiscountBps } from '../../settings-helpers.js';
@@ -662,7 +662,7 @@ export async function applyOrderCommand(
             tax: 0,
             total: 0,
             taxBreakdown: [],
-            voidReason: `Digabung ke pesanan #${targetOrderId.slice(0, 6).toUpperCase()}`,
+            voidReason: `Digabung ke pesanan #${formatOrderCode(targetOrderId)}`,
             voidedBy: actor.id,
             voidedAt: effectiveAt,
             version: sourceOrder.version + 1,

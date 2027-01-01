@@ -65,7 +65,7 @@ export function K2OpenShift({
   return (
     <div
       className={`min-h-screen flex items-center justify-center p-6 ${
-        isNight ? 'bg-pos-night text-[#F5EFE6]' : 'bg-pos-day text-[#1A100A]'
+        isNight ? 'bg-pos-night text-[#F5ECE2]' : 'bg-pos-day text-[#1A100A]'
       }`}
     >
       <form
@@ -190,7 +190,7 @@ export function K2OpenShift({
               value={formatInputNumber(cashText)}
               onChange={(e) => setCashText(cleanDigits(e.target.value))}
               className={`w-full bg-transparent text-2xl font-bold tabular-nums outline-none ${
-                isNight ? 'text-[#F5EFE6]' : 'text-[#1A100A]'
+                isNight ? 'text-[#F5ECE2]' : 'text-[#1A100A]'
               }`}
             />
             {parsedCash > 0 && (

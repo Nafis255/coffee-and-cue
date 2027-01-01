@@ -20,6 +20,7 @@ import {
 } from '../lib/api.js';
 import { A9PrintReport } from '../components/A9PrintReport.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
+import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 type ReportTab = 'sales' | 'menu' | 'tables' | 'shifts' | 'tax';
 
@@ -183,6 +184,8 @@ export const A9Reports: React.FC = () => {
   useEffect(() => {
     void loadActiveTab();
   }, [loadActiveTab]);
+
+  useRealtimeRefresh(['order.updated', 'table.updated'], loadActiveTab, true, 1200);
 
   // Separate effect for shift detail so selecting a shift never re-fetches the whole shift list
   useEffect(() => {
@@ -492,7 +495,7 @@ export const A9Reports: React.FC = () => {
               { label: 'Total PBJT + Service', val: formatRp((summary?.tax ?? 0) + (summary?.service ?? 0)), sub: `Dibatalkan: ${summary?.voidCount ?? 0} transaksi` },
             ].map((k) => (
               <div key={k.label} className="admin-card p-4">
-                <div className="text-xs text-[#8a786b] font-medium">{k.label}</div>
+                <div className="text-xs text-[#5e4d41] font-medium">{k.label}</div>
                 <div className="text-xl font-semibold text-[#2a1d15] tabular-nums mt-1">{k.val}</div>
                 <div className="text-[11px] text-[#7a4a2b] tabular-nums mt-1">{k.sub}</div>
               </div>
@@ -616,7 +619,7 @@ export const A9Reports: React.FC = () => {
                 className="min-w-[640px] space-y-1.5 p-0.5"
                 onMouseLeave={() => setHoveredTip(null)}
               >
-                <div className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-[10px] text-[#8a786b] tabular-nums">
+                <div className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-[10px] text-[#5e4d41] tabular-nums">
                   <span />
                   {HEATMAP_HOURS.map((h) => (
                     <span key={h} className="text-center">
@@ -702,10 +705,10 @@ export const A9Reports: React.FC = () => {
                 {menuRows.map((r) => (
                   <tr key={r.menuItemId} className="hover:bg-white/60">
                     <td className="py-3 px-4 font-semibold text-[#2a1d15]">{r.name}</td>
-                    <td className="py-3 px-4 text-[#8a786b]">{r.category}</td>
+                    <td className="py-3 px-4 text-[#5e4d41]">{r.category}</td>
                     <td className="py-3 px-4 text-right">{r.qty}</td>
                     <td className="py-3 px-4 text-right font-semibold">{formatRp(r.revenue)}</td>
-                    <td className="py-3 px-4 text-right text-[#8a786b]">{formatRp(r.hpp)}</td>
+                    <td className="py-3 px-4 text-right text-[#5e4d41]">{formatRp(r.hpp)}</td>
                     <td className="py-3 px-4 text-right font-semibold text-[#163B28]">
                       {formatRp(r.profit)}
                     </td>
@@ -761,7 +764,7 @@ export const A9Reports: React.FC = () => {
                     style={{ width: `${Math.min(100, t.occupancyPct)}%` }}
                   />
                 </div>
-                <div className="flex justify-between text-[11px] text-[#8a786b] tabular-nums">
+                <div className="flex justify-between text-[11px] text-[#5e4d41] tabular-nums">
                   <span>{t.sessionCount} sesi</span>
                   <span>Okupansi {t.occupancyPct}%</span>
                 </div>
@@ -793,7 +796,7 @@ export const A9Reports: React.FC = () => {
                 className="min-w-[640px] space-y-1.5 p-0.5"
                 onMouseLeave={() => setHoveredTip(null)}
               >
-                <div className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-[10px] text-[#8a786b] tabular-nums">
+                <div className="grid grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-[10px] text-[#5e4d41] tabular-nums">
                   <span />
                   {HEATMAP_HOURS.map((h) => (
                     <span key={h} className="text-center">
@@ -859,7 +862,7 @@ export const A9Reports: React.FC = () => {
 
       {/* TAB 4: SHIFT RECONCILIATION */}
       {tab === 'shifts' && !shiftDetail && (
-        <div className="admin-card p-8 text-center text-xs text-[#8a786b]">
+        <div className="admin-card p-8 text-center text-xs text-[#5e4d41]">
           Belum ada data shift kasir pada rentang tanggal ini.
         </div>
       )}
@@ -867,22 +870,22 @@ export const A9Reports: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="admin-card p-5 space-y-3">
             <h2 className="text-base font-semibold text-[#2a1d15]">Rekonsiliasi Kas Shift</h2>
-            <div className="text-xs text-[#8a786b]">
+            <div className="text-xs text-[#5e4d41]">
               Kasir: <strong className="text-[#2a1d15]">{shiftDetail.shift.cashierName}</strong> ·{' '}
               {shiftDetail.shift.deviceName}
             </div>
             <div className="space-y-2 text-xs pt-2 border-t border-[#2a1d15]/10 tabular-nums">
               <div className="flex justify-between">
-                <span className="text-[#8a786b]">Kas Awal</span>
+                <span className="text-[#5e4d41]">Kas Awal</span>
                 <span className="font-semibold">{formatRp(shiftDetail.shift.openingCash)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#8a786b]">Penjualan Tunai</span>
+                <span className="text-[#5e4d41]">Penjualan Tunai</span>
                 <span className="font-semibold">{formatRp(shiftDetail.cashSales)}</span>
               </div>
               {(shiftDetail.cashInTotal ?? 0) > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-[#8a786b]">Kas Masuk Shift</span>
+                  <span className="text-[#5e4d41]">Kas Masuk Shift</span>
                   <span className="font-semibold text-[#163B28]">
                     +{formatRp(shiftDetail.cashInTotal ?? 0)}
                   </span>
@@ -890,7 +893,7 @@ export const A9Reports: React.FC = () => {
               )}
               {(shiftDetail.cashOutTotal ?? 0) > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-[#8a786b]">Kas Keluar Shift</span>
+                  <span className="text-[#5e4d41]">Kas Keluar Shift</span>
                   <span className="font-semibold text-rose-700">
                     -{formatRp(shiftDetail.cashOutTotal ?? 0)}
                   </span>
@@ -901,14 +904,14 @@ export const A9Reports: React.FC = () => {
                 <span>{formatRp(shiftDetail.expectedCash)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#8a786b]">Kas Aktual Tutup Shift</span>
+                <span className="text-[#5e4d41]">Kas Aktual Tutup Shift</span>
                 <span className="font-semibold">
                   {shiftDetail.actualCash !== null ? formatRp(shiftDetail.actualCash) : 'Shift masih buka'}
                 </span>
               </div>
               {shiftDetail.cashVariance !== null && (
                 <div className="flex justify-between">
-                  <span className="text-[#8a786b]">Selisih Kas</span>
+                  <span className="text-[#5e4d41]">Selisih Kas</span>
                   <span
                     className={`font-semibold ${
                       shiftDetail.cashVariance === 0 ? 'text-[#163B28]' : 'text-rose-700'
@@ -926,7 +929,7 @@ export const A9Reports: React.FC = () => {
                   {shiftDetail.shift.cashDrop !== null &&
                     shiftDetail.shift.cashDrop !== undefined && (
                       <div className="flex justify-between">
-                        <span className="text-[#8a786b]">Setor Brankas</span>
+                        <span className="text-[#5e4d41]">Setor Brankas</span>
                         <span className="font-semibold text-[#7a4a2b]">
                           {formatRp(shiftDetail.shift.cashDrop)}
                         </span>
@@ -935,7 +938,7 @@ export const A9Reports: React.FC = () => {
                   {shiftDetail.shift.leftInDrawer !== null &&
                     shiftDetail.shift.leftInDrawer !== undefined && (
                       <div className="flex justify-between">
-                        <span className="text-[#8a786b]">Ditinggal di Laci (Modal Shift Berikutnya)</span>
+                        <span className="text-[#5e4d41]">Ditinggal di Laci (Modal Shift Berikutnya)</span>
                         <span className="font-semibold text-[#2a1d15]">
                           {formatRp(shiftDetail.shift.leftInDrawer)}
                         </span>
@@ -945,7 +948,7 @@ export const A9Reports: React.FC = () => {
               ) : null}
               {shiftDetail.shift.closeNote && (
                 <div className="pt-2 border-t border-[#2a1d15]/10">
-                  <div className="text-[11px] font-semibold text-[#8a786b]">Catatan Tutup Shift / Selisih Kas</div>
+                  <div className="text-[11px] font-semibold text-[#5e4d41]">Catatan Tutup Shift / Selisih Kas</div>
                   <div className="mt-1 rounded-xl bg-[#fbf5ec] border border-[#2a1d15]/10 px-3 py-2 text-xs text-[#2a1d15]">
                     {shiftDetail.shift.closeNote}
                   </div>
@@ -966,12 +969,12 @@ export const A9Reports: React.FC = () => {
                     <span className="font-semibold text-[#2a1d15]">
                       {PAYMENT_LABELS[pm.method] ?? pm.method}
                     </span>
-                    <span className="text-[#8a786b]">{pm.count} transaksi</span>
+                    <span className="text-[#5e4d41]">{pm.count} transaksi</span>
                     <span className="font-semibold text-[#7a4a2b]">{formatRp(pm.amount)}</span>
                   </div>
                 ))}
                 {shiftDetail.paymentsByMethod.length === 0 && (
-                  <div className="text-[#8a786b] py-4 text-center">Belum ada pembayaran di shift ini.</div>
+                  <div className="text-[#5e4d41] py-4 text-center">Belum ada pembayaran di shift ini.</div>
                 )}
               </div>
             </div>
@@ -989,7 +992,7 @@ export const A9Reports: React.FC = () => {
                     >
                       <div className="min-w-0">
                         <div className="font-semibold text-[#2a1d15] truncate">{mv.reason}</div>
-                        <div className="text-[11px] text-[#8a786b]">
+                        <div className="text-[11px] text-[#5e4d41]">
                           {mv.userName} ·{' '}
                           {new Date(mv.createdAt).toLocaleTimeString('id-ID', {
                             hour: '2-digit',

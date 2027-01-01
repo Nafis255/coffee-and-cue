@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   buildDynamicEmvQris,
+  formatOrderCode,
   parseAndValidateEmvQris,
   renderQrDataUri,
   type PaymentMethod,
@@ -263,7 +264,7 @@ export function K6Payment({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [showQrisFullscreen, paidOrder, submitting, remainingDue, numericInput, handleNumpad, handleSettle]);
 
-  const cardSurface = isDark ? 'glass-dark text-ink-primary' : 'pos-day-card text-ink-parchment';
+  const cardSurface = isDark ? 'pos-card-night text-ink-primary' : 'pos-card-day text-ink-parchment';
   const subSurface = isDark
     ? 'glass-dark-subtle text-ink-primary border border-border-subtle'
     : 'pos-day-sub text-ink-parchment';
@@ -363,7 +364,7 @@ export function K6Payment({
             <div className={`flex items-center justify-between border-b pb-3.5 border-dashed ${dashedDividerCls}`}>
               <div>
                 <h1 className="font-display font-semibold text-2xl tracking-tight leading-none">
-                  Tagihan #{order.receiptToken.slice(0, 6)}
+                  Tagihan #{formatOrderCode(order.id)}
                 </h1>
                 <p className={`text-xs mt-1 ${subtleText}`}>
                   {order.type === 'dine_in'

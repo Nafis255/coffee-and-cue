@@ -284,6 +284,16 @@ export async function recordStockMovementsForOrder(
       .innerJoin(ingredients, eq(recipeLines.ingredientId, ingredients.id))
       .where(eq(recipeLines.menuItemId, item.menuItemId));
 
+    if (type === 'sale' && recipes.length > 0) {
+      const paidUnitCost = calculateRecipeHpp(recipes);
+      if (paidUnitCost !== item.unitCost) {
+        await db
+          .update(orderItems)
+          .set({ unitCost: paidUnitCost })
+          .where(eq(orderItems.id, item.id));
+      }
+    }
+
     for (const r of recipes) {
       await db.insert(stockMovements).values({
         id: randomUUID(),

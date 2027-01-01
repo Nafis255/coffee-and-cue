@@ -113,7 +113,7 @@ export function PosTopBar({
             className="min-h-[44px] flex items-center gap-3 pr-1 shrink-0 cursor-pointer group"
           >
             <img
-              src={posAsset('/images/v2/logo-mark-white.png')}
+              src={posAsset('/images/v2/logo-mark-white.webp')}
               alt="Logo Coffee & Cue"
               width={48}
               height={40}

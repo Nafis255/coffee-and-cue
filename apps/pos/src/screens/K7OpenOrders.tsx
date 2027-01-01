@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { can } from '@coffee-and-cue/shared';
+import { can, formatOrderCode } from '@coffee-and-cue/shared';
 import {
   CreditCard,
   Edit3,
@@ -310,7 +310,7 @@ export function K7OpenOrders({
             const hasUnpayableRunningSession = (order.sessions ?? []).some(
               (s) => s.endedAt === null && !(s.plannedMinutes && s.plannedMinutes > 0)
             );
-            const orderCode = `#${order.receiptToken.slice(0, 6).toUpperCase()}`;
+            const orderCode = `#${formatOrderCode(order.id)}`;
             return (
               <div
                 key={order.id}
@@ -571,7 +571,7 @@ export function K7OpenOrders({
           aria-label="Batalkan item pesanan"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
         >
-          <div className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}>
+          <div className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5ECE2]' : 'pos-card-day text-[#1A100A]'}`}>
             <h2 className="font-display text-2xl font-semibold">
               Batalkan Item: {voidItemTarget.item.name}
             </h2>
@@ -636,7 +636,7 @@ export function K7OpenOrders({
           aria-label="Batalkan pesanan"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
         >
-          <div className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}>
+          <div className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5ECE2]' : 'pos-card-day text-[#1A100A]'}`}>
             <h2 className="font-display text-2xl font-semibold">
               Batalkan Pesanan {voidTarget.status === 'paid' ? 'Lunas' : ''}?
             </h2>
@@ -704,7 +704,7 @@ export function K7OpenOrders({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
         >
           <div
-            className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}
+            className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5ECE2]' : 'pos-card-day text-[#1A100A]'}`}
           >
             <h2 className="font-display text-2xl font-semibold">Pisah Tagihan</h2>
             <p className="mt-1 text-xs opacity-75">
@@ -808,7 +808,7 @@ export function K7OpenOrders({
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
         >
           <div
-            className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5EFE6]' : 'pos-card-day text-[#1A100A]'}`}
+            className={`w-full max-w-md rounded-3xl p-6 ${isNight ? 'pos-card-night text-[#F5ECE2]' : 'pos-card-day text-[#1A100A]'}`}
           >
             <h2 className="font-display text-2xl font-semibold">Gabung Tagihan</h2>
             <p className="mt-1 text-xs opacity-75">

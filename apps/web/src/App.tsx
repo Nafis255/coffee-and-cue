@@ -285,13 +285,13 @@ export function App() {
         )}
 
         {loadingData && menus.length === 0 ? (
-          <div className="admin-card p-10 text-center text-xs text-[#8a786b]">
+          <div className="admin-card p-10 text-center text-xs text-[#5e4d41]">
             Memuat data dari server Coffee &amp; Cue...
           </div>
         ) : (
           <Suspense
             fallback={
-              <div className="admin-card p-10 text-center text-xs text-[#8a786b]">
+              <div className="admin-card p-10 text-center text-xs text-[#5e4d41]">
                 Memuat layar panel pengelola...
               </div>
             }

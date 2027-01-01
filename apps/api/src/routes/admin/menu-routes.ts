@@ -305,6 +305,7 @@ export function registerAdminMenuRoutes(app: Hono, ctx: AdminRouteContext): void
 
     const hpp = calculateRecipeHpp(lines);
     const marginPercent = Number(calculateMarginPercent(menu.price, hpp).toFixed(2));
+    emitMasterChanged('recipe', id);
     return c.json({ menuItemId: id, hpp, marginPercent, lineCount: body.lines.length });
   });
 }

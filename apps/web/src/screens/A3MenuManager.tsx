@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, formatRp, type ApiMenuItem } from '../lib/api.js';
+import { CurrencyInput } from '../components/CurrencyInput.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
 
 interface A3MenuManagerProps {
@@ -242,12 +243,14 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
     setFeedback(null);
     try {
       const updatedName = editName.trim();
+      const targetMenu = menus.find((m) => m.id === editingId);
       await api.updateMenuItem(editingId, {
         name: updatedName,
         category: resolvedCategory,
         price,
         taxCategory: editTaxCategory,
         imageUrl: editImageUrl.trim() || null,
+        ...(targetMenu?.version !== undefined ? { version: targetMenu.version } : {}),
       });
       setEditingId(null);
       setFeedback({
@@ -270,7 +273,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
     setTogglingId(item.id);
     setFeedback(null);
     try {
-      await api.updateMenuItem(item.id, { active: !item.active });
+      await api.updateMenuItem(item.id, { active: !item.active, version: item.version });
       setFeedback({
         tone: 'success',
         text: `Menu "${item.name}" kini ${!item.active ? 'Aktif' : 'Nonaktif'}.`,
@@ -444,7 +447,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
       {showAdd && (
         <form onSubmit={handleCreate} className="admin-card p-5 grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
           <div className="sm:col-span-2">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
               Nama Menu
             </label>
             <input
@@ -453,17 +456,17 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Contoh: Espresso Tonic Toraja"
-              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs outline-none"
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
               Kategori
             </label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs"
             >
               {categories.map((c) => (
                 <option key={c} value={c}>
@@ -479,12 +482,12 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
                 value={customCategory}
                 onChange={(e) => setCustomCategory(e.target.value)}
                 placeholder="Nama kategori baru"
-                className="mt-1.5 w-full rounded-xl bg-white border border-[#a0673f]/40 px-3 py-1.5 text-xs outline-none"
+                className="mt-1.5 w-full rounded-xl bg-white border border-[#a0673f]/40 px-3 py-1.5 text-xs"
               />
             )}
           </div>
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
               Kategori Pajak
             </label>
             <select
@@ -492,7 +495,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               onChange={(e) =>
                 setTaxCategory(e.target.value as 'fnb' | 'hiburan' | 'hiburan_khusus')
               }
-              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs"
             >
               <option value="fnb">PBJT F&amp;B</option>
               <option value="hiburan">PBJT Hiburan</option>
@@ -501,15 +504,14 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
           </div>
           <div className="sm:col-span-2 flex gap-2">
             <div className="flex-1">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
                 Harga (Rp)
               </label>
-              <input
-                type="text"
-                inputMode="numeric"
+              <CurrencyInput
                 value={priceText}
-                onChange={(e) => setPriceText(e.target.value.replace(/\D/g, ''))}
-                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums outline-none"
+                onValueChange={setPriceText}
+                ariaLabel="Harga jual menu (Rp)"
+                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums"
               />
             </div>
             <button
@@ -579,13 +581,13 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
             <button
               type="button"
               onClick={() => setEditingId(null)}
-              className="text-xs font-semibold text-[#8a786b] hover:text-[#2a1d15] cursor-pointer"
+              className="text-xs font-semibold text-[#5e4d41] hover:text-[#2a1d15] cursor-pointer"
             >
               Batal
             </button>
           </div>
           <div className="sm:col-span-2">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
               Nama Menu
             </label>
             <input
@@ -593,17 +595,17 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               required
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
-              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs outline-none"
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3.5 py-2 text-xs"
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
               Kategori
             </label>
             <select
               value={editCategory}
               onChange={(e) => setEditCategory(e.target.value)}
-              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs"
             >
               {categories.map((c) => (
                 <option key={c} value={c}>
@@ -619,12 +621,12 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
                 value={editCustomCategory}
                 onChange={(e) => setEditCustomCategory(e.target.value)}
                 placeholder="Nama kategori baru"
-                className="mt-1.5 w-full rounded-xl bg-white border border-[#a0673f]/40 px-3 py-1.5 text-xs outline-none"
+                className="mt-1.5 w-full rounded-xl bg-white border border-[#a0673f]/40 px-3 py-1.5 text-xs"
               />
             )}
           </div>
           <div>
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
               Kategori Pajak
             </label>
             <select
@@ -632,7 +634,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
               onChange={(e) =>
                 setEditTaxCategory(e.target.value as 'fnb' | 'hiburan' | 'hiburan_khusus')
               }
-              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs"
             >
               <option value="fnb">PBJT F&amp;B</option>
               <option value="hiburan">PBJT Hiburan</option>
@@ -641,15 +643,14 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
           </div>
           <div className="sm:col-span-2 flex gap-2">
             <div className="flex-1">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a786b] mb-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#5e4d41] mb-1">
                 Harga Jual (Rp)
               </label>
-              <input
-                type="text"
-                inputMode="numeric"
+              <CurrencyInput
                 value={editPriceText}
-                onChange={(e) => setEditPriceText(e.target.value.replace(/\D/g, ''))}
-                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums outline-none"
+                onValueChange={setEditPriceText}
+                ariaLabel="Edit harga jual menu (Rp)"
+                className="w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums"
               />
             </div>
             <button
@@ -743,13 +744,13 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
         </div>
 
         <div className="relative w-full sm:w-64">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8a786b]" />
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5e4d41]" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari menu..."
-            className="w-full rounded-full bg-white/80 border border-[#2a1d15]/10 pl-10 pr-4 py-2 text-xs outline-none"
+            className="w-full rounded-full bg-white/80 border border-[#2a1d15]/10 pl-10 pr-4 py-2 text-xs"
           />
         </div>
       </div>
@@ -758,7 +759,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
       <div className="admin-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-[#2a1d15]/10 text-[#8a786b]">
+            <thead className="border-b border-[#2a1d15]/10 text-[#5e4d41]">
               <tr>
                 <th className="px-5 py-3.5">Nama Menu</th>
                 <th className="px-5 py-3.5">Kategori</th>
@@ -785,7 +786,7 @@ export function A3MenuManager({ menus, onRefresh, onOpenRecipe }: A3MenuManagerP
                       />
                       <div>
                         <div>{m.name}</div>
-                        <div className="text-[10px] font-normal text-[#8a786b]">
+                        <div className="text-[10px] font-normal text-[#5e4d41]">
                           {TAX_LABELS[m.taxCategory]}
                         </div>
                       </div>

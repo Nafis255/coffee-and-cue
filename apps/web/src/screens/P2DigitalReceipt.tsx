@@ -8,7 +8,7 @@ import {
   Printer,
   Share2,
 } from 'lucide-react';
-import { renderQrDataUri } from '@coffee-and-cue/shared';
+import { formatOrderCode, renderQrDataUri } from '@coffee-and-cue/shared';
 import { formatRp } from '../lib/api.js';
 import { OUTLET_SETTINGS } from '../lib/publicCatalog.js';
 
@@ -253,12 +253,7 @@ export const P2DigitalReceipt: React.FC<P2DigitalReceiptProps> = ({ token, onBac
   };
 
   const receipt = data?.receipt;
-  const orderCode = receipt
-    ? (receipt.orderId.startsWith('0000000')
-        ? receipt.orderId.slice(-6)
-        : receipt.orderId.slice(0, 8)
-      ).toUpperCase()
-    : '';
+  const orderCode = receipt ? formatOrderCode(receipt.orderId) : '';
 
   const totalCashTendered = (receipt?.payments ?? [])
     .filter((p) => p.method === 'cash')

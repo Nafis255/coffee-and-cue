@@ -8,6 +8,7 @@ import {
   type ApiRatePlan,
   type AuthUser,
 } from '../lib/api.js';
+import { CurrencyInput } from '../components/CurrencyInput.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
 import { useRealtimeConnected, useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
@@ -239,11 +240,13 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
     setError(null);
     setNotice(null);
     try {
+      const targetTable = tables.find((t) => t.id === editingTableId);
       await api.updateTable(editingTableId, {
         code: editTableCode.trim().toUpperCase(),
         type: editTableType,
         taxCategory: editTableTax,
         active: editTableActive,
+        ...(targetTable?.version !== undefined ? { version: targetTable.version } : {}),
       });
       setEditingTableId(null);
       setNotice('Konfigurasi meja diperbarui.');
@@ -275,6 +278,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
     setError(null);
     setNotice(null);
     try {
+      const targetPlan = ratePlans.find((p) => p.id === editingPlanId);
       await api.updateRatePlan(editingPlanId, {
         name: editRpName.trim(),
         tableType: editRpTableType,
@@ -282,6 +286,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
         startTime: editRpStart,
         endTime: editRpEnd,
         pricePerHour,
+        ...(targetPlan?.version !== undefined ? { version: targetPlan.version } : {}),
       });
       setEditingPlanId(null);
       setNotice('Paket tarif diperbarui & tervalidasi tanpa tumpang tindih.');
@@ -620,12 +625,12 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
               value={rpName}
               onChange={(e) => setRpName(e.target.value)}
               placeholder="Nama paket tarif"
-              className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs"
             />
             <select
               value={rpTableType}
               onChange={(e) => setRpTableType(e.target.value as 'regular' | 'vip')}
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs outline-none"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs"
             >
               <option value="regular">Reguler</option>
               <option value="vip">VIP</option>
@@ -633,7 +638,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
             <select
               value={rpDayType}
               onChange={(e) => setRpDayType(e.target.value as 'weekday' | 'weekend' | 'all')}
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs outline-none"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs"
             >
               <option value="weekday">Hari Kerja</option>
               <option value="weekend">Akhir Pekan</option>
@@ -653,12 +658,11 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
               aria-label="Jam selesai tarif"
               className="rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-2 text-xs tabular-nums"
             />
-            <input
-              type="text"
-              inputMode="numeric"
+            <CurrencyInput
               value={rpPriceText}
-              onChange={(e) => setRpPriceText(e.target.value.replace(/\D/g, ''))}
+              onValueChange={setRpPriceText}
               placeholder="Rp / jam"
+              ariaLabel="Tarif per jam (Rp)"
               className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums"
             />
             <button
@@ -682,7 +686,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
                 <button
                   type="button"
                   onClick={() => setEditingPlanId(null)}
-                  className="text-[11px] font-semibold text-[#8a786b] cursor-pointer"
+                  className="text-[11px] font-semibold text-[#5e4d41] cursor-pointer"
                 >
                   Batal
                 </button>
@@ -692,12 +696,12 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
                 required
                 value={editRpName}
                 onChange={(e) => setEditRpName(e.target.value)}
-                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs"
               />
               <select
                 value={editRpTableType}
                 onChange={(e) => setEditRpTableType(e.target.value as 'regular' | 'vip')}
-                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs"
               >
                 <option value="regular">Reguler</option>
                 <option value="vip">VIP</option>
@@ -705,7 +709,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
               <select
                 value={editRpDayType}
                 onChange={(e) => setEditRpDayType(e.target.value as 'weekday' | 'weekend' | 'all')}
-                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs outline-none"
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs"
               >
                 <option value="weekday">Hari Kerja</option>
                 <option value="weekend">Akhir Pekan</option>
@@ -715,20 +719,19 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
                 type="time"
                 value={editRpStart}
                 onChange={(e) => setEditRpStart(e.target.value)}
-                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs tabular-nums outline-none"
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs tabular-nums"
               />
               <input
                 type="time"
                 value={editRpEnd}
                 onChange={(e) => setEditRpEnd(e.target.value)}
-                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs tabular-nums outline-none"
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-xs tabular-nums"
               />
-              <input
-                type="text"
-                inputMode="numeric"
+              <CurrencyInput
                 value={editRpPriceText}
-                onChange={(e) => setEditRpPriceText(e.target.value.replace(/\D/g, ''))}
-                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-bold tabular-nums outline-none"
+                onValueChange={setEditRpPriceText}
+                ariaLabel="Edit tarif per jam (Rp)"
+                className="col-span-3 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-bold tabular-nums"
               />
               <button
                 type="submit"
@@ -793,12 +796,12 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
               value={newCode}
               onChange={(e) => setNewCode(e.target.value)}
               placeholder="Kode (M09 / V03)"
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold outline-none"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-semibold"
             />
             <select
               value={newType}
               onChange={(e) => setNewType(e.target.value as 'regular' | 'vip')}
-              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs outline-none"
+              className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs"
             >
               <option value="regular">Reguler</option>
               <option value="vip">VIP</option>
@@ -831,7 +834,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
                 <button
                   type="button"
                   onClick={() => setEditingTableId(null)}
-                  className="text-[11px] font-semibold text-[#8a786b] cursor-pointer"
+                  className="text-[11px] font-semibold text-[#5e4d41] cursor-pointer"
                 >
                   Batal
                 </button>
@@ -841,12 +844,12 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
                 required
                 value={editTableCode}
                 onChange={(e) => setEditTableCode(e.target.value)}
-                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-semibold outline-none"
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs font-semibold"
               />
               <select
                 value={editTableType}
                 onChange={(e) => setEditTableType(e.target.value as 'regular' | 'vip')}
-                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+                className="rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs"
               >
                 <option value="regular">Reguler</option>
                 <option value="vip">VIP</option>
@@ -854,7 +857,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
               <select
                 value={editTableTax}
                 onChange={(e) => setEditTableTax(e.target.value as 'hiburan' | 'hiburan_khusus')}
-                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs outline-none"
+                className="col-span-2 rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-1.5 text-xs"
               >
                 <option value="hiburan">PBJT Hiburan</option>
                 <option value="hiburan_khusus">PBJT Hiburan Khusus</option>

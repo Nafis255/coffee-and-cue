@@ -331,7 +331,7 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
                               setEditedPhysicalMap((prev) => ({ ...prev, [ing.id]: e.target.value }))
                             }
                             aria-label={`Hitung fisik ${ing.name}`}
-                            className="w-28 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-right text-xs font-bold tabular-nums focus:border-[#a0673f] focus:ring-2 focus:ring-[#a0673f]/25 outline-none"
+                            className="w-28 rounded-xl bg-white border border-[#2a1d15]/15 px-2.5 py-1.5 text-right text-xs font-bold tabular-nums focus:border-[#a0673f] focus:ring-2 focus:ring-[#a0673f]/25"
                           />
                           <span className="text-[11px] text-[#635347] w-7 text-left">
                             {ing.baseUnit}
@@ -371,7 +371,7 @@ export function A7OpnameWaste({ ingredients, onRefresh }: A7OpnameWasteProps) {
                 value={opnameNote}
                 onChange={(e) => setOpnameNote(e.target.value)}
                 placeholder="Contoh: Opname rutin penutupan shift malam"
-                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs outline-none"
+                className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 px-4 py-2.5 text-xs"
               />
             </div>
             <button

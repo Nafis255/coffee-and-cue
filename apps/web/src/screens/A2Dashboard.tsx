@@ -639,7 +639,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                     <div className="font-display font-semibold text-lg leading-none">{tb.code}</div>
                     <div
                       className={`text-[10px] mt-1 font-medium ${
-                        isRunning ? 'text-[#e3bd8f]' : 'text-[#8a786b]'
+                        isRunning ? 'text-[#e3bd8f]' : 'text-[#5e4d41]'
                       }`}
                     >
                       {isRunning ? 'Main' : 'Siap'}
@@ -683,7 +683,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                 value={todayTotal}
                 className="text-[clamp(24px,2.2vw,30px)] font-semibold tracking-[-0.03em] text-[#2a1d15] tabular-nums block leading-tight"
               />
-              <span className="text-[11px] text-[#8a786b] tabular-nums">
+              <span className="text-[11px] text-[#5e4d41] tabular-nums">
                 {todayOrders} transaksi · rata-rata {formatRp(summary?.avgOrderValue ?? 0)}
               </span>
             </div>
@@ -743,7 +743,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                 type="button"
                 onClick={() => setImpactMode('omzet')}
                 className={`transition-colors cursor-pointer ${
-                  impactMode === 'omzet' ? 'text-[#2a1d15]' : 'text-[#8a786b] hover:text-[#2a1d15]'
+                  impactMode === 'omzet' ? 'text-[#2a1d15]' : 'text-[#5e4d41] hover:text-[#2a1d15]'
                 }`}
               >
                 Omzet
@@ -752,7 +752,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                 type="button"
                 onClick={() => setImpactMode('order')}
                 className={`transition-colors cursor-pointer ${
-                  impactMode === 'order' ? 'text-[#2a1d15]' : 'text-[#8a786b] hover:text-[#2a1d15]'
+                  impactMode === 'order' ? 'text-[#2a1d15]' : 'text-[#5e4d41] hover:text-[#2a1d15]'
                 }`}
               >
                 Order
@@ -832,7 +832,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                       type="button"
                       onClick={() => setTrendRange(r)}
                       className={`relative px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                        active ? 'text-[#fbf1e6]' : 'text-[#8a786b] hover:text-[#2a1d15]'
+                        active ? 'text-[#fbf1e6]' : 'text-[#5e4d41] hover:text-[#2a1d15]'
                       }`}
                     >
                       {active && (
@@ -858,7 +858,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
               <span className="text-xl font-semibold text-[#7a4a2b]">
                 {formatNumber(rangeTotals.orders)}
               </span>
-              <span className="text-xs text-[#8a786b]">transaksi selesai</span>
+              <span className="text-xs text-[#5e4d41]">transaksi selesai</span>
             </div>
 
             {/* Real Operational KPIs from /reports/summary (Laba Kotor, Margin, Void, Metode Bayar) */}
@@ -910,7 +910,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <div className="rounded-2xl bg-[#2a1d15]/[0.035] p-3.5 flex flex-col justify-between">
-                <div className="flex items-center justify-between text-xs text-[#8a786b] mb-2">
+                <div className="flex items-center justify-between text-xs text-[#5e4d41] mb-2">
                   <span>Tren Harian ({trendRange === '7d' ? '7H' : '14H'})</span>
                   <span className="font-semibold text-[#2a1d15] tabular-nums">
                     Puncak {formatRp(maxDayTotal)}
@@ -940,13 +940,13 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
 
               <div className="rounded-2xl bg-[#2a1d15]/[0.035] p-3.5 flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-[#8a786b]">Total F&amp;B</span>
+                  <span className="text-xs text-[#5e4d41]">Total F&amp;B</span>
                   <span className="text-sm font-semibold text-[#2a1d15] tabular-nums">
                     {formatRp(rangeTotals.fnb)}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-[#8a786b]">Total Meja Biliar</span>
+                  <span className="text-xs text-[#5e4d41]">Total Meja Biliar</span>
                   <span className="text-sm font-semibold text-[#7a4a2b] tabular-nums">
                     {formatRp(rangeTotals.table)}
                   </span>
@@ -1006,7 +1006,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                       <div className="text-xs font-semibold text-[#2a1d15] truncate">
                         {currentAlert.title}
                       </div>
-                      <div className="text-[11px] text-[#8a786b] truncate mt-0.5">
+                      <div className="text-[11px] text-[#5e4d41] truncate mt-0.5">
                         {currentAlert.sub}
                       </div>
                     </div>
@@ -1095,7 +1095,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                 <h3 className="font-display text-2xl font-semibold text-[#2a1d15] leading-tight mt-1">
                   {lowestMarginMenu?.name ?? 'Belum ada menu'}
                 </h3>
-                <p className="text-xs text-[#8a786b] mt-1 tabular-nums">
+                <p className="text-xs text-[#5e4d41] mt-1 tabular-nums">
                   Margin {(lowestMarginMenu?.marginPercent ?? 0).toFixed(1)}% · HPP{' '}
                   {formatRp(lowestMarginMenu?.hpp ?? 0)}
                 </p>
@@ -1275,7 +1275,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                           <div className="font-display font-semibold text-[15px] leading-tight text-[#2a1d15] line-clamp-2 min-h-[36px]">
                             {tm.name}
                           </div>
-                          <div className="flex items-center justify-between text-[10.5px] text-[#8a786b] mt-1 tabular-nums">
+                          <div className="flex items-center justify-between text-[10.5px] text-[#5e4d41] mt-1 tabular-nums">
                             <span>Margin {tm.marginPct.toFixed(0)}%</span>
                             <span className="font-semibold text-[#7a4a2b]">
                               {formatRp(tm.revenue)}
@@ -1315,7 +1315,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                         <div className="font-display font-semibold text-[15px] leading-tight text-[#2a1d15] line-clamp-2 min-h-[36px]">
                           {item.name}
                         </div>
-                        <div className="flex items-center justify-between text-[10.5px] text-[#8a786b] mt-1 tabular-nums">
+                        <div className="flex items-center justify-between text-[10.5px] text-[#5e4d41] mt-1 tabular-nums">
                           <span className="inline-flex items-center gap-0.5">
                             <Calendar className="w-2.5 h-2.5" aria-hidden="true" />
                             HPP {formatRp(item.hpp)}
@@ -1355,7 +1355,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                     type="button"
                     onClick={() => setLogFilter(t.id)}
                     className={`relative pb-2 font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                      active ? 'text-[#a0673f]' : 'text-[#8a786b] hover:text-[#2a1d15]'
+                      active ? 'text-[#a0673f]' : 'text-[#5e4d41] hover:text-[#2a1d15]'
                     }`}
                   >
                     {t.label}
@@ -1373,7 +1373,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
 
             <div className="space-y-2 max-h-[260px] overflow-y-auto pr-0.5">
               {filteredLogs.length === 0 ? (
-                <div className="text-xs text-[#8a786b] text-center py-6">
+                <div className="text-xs text-[#5e4d41] text-center py-6">
                   Belum ada log untuk kategori ini.
                 </div>
               ) : (
@@ -1392,7 +1392,7 @@ export const A2Dashboard: React.FC<A2DashboardProps> = ({
                       <p className="text-xs font-medium text-[#2a1d15] leading-snug">
                         {formatLogTitle(log)}
                       </p>
-                      <div className="flex items-center justify-between text-[10.5px] text-[#8a786b] mt-1">
+                      <div className="flex items-center justify-between text-[10.5px] text-[#5e4d41] mt-1">
                         <span>{log.userName}</span>
                         <span className="tabular-nums">{formatTimeShort(log.createdAt)}</span>
                       </div>

@@ -21,7 +21,9 @@ import {
   renderQrDataUri,
 } from '@coffee-and-cue/shared';
 import { api, type ApiUserRow, type AuthUser } from '../lib/api.js';
+import { CurrencyInput } from '../components/CurrencyInput.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
+import { useRealtimeRefresh } from '../lib/useRealtimeEvents.js';
 
 const IS_DEMO_MODE =
   import.meta.env.VITE_DEMO_MODE === 'true' ||
@@ -303,6 +305,22 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
     void load();
   }, [load]);
 
+  const handleRealtimeMasterChanged = useCallback(async () => {
+    if (!isOwner) return;
+    if (!isSettingsDirty) {
+      await load();
+      return;
+    }
+    try {
+      const uRes = await api.getUsers();
+      setUserList(uRes.users);
+    } catch {
+      // Non-fatal background user list sync
+    }
+  }, [isOwner, isSettingsDirty, load]);
+
+  useRealtimeRefresh(['master.changed'], handleRealtimeMasterChanged, isOwner, 500);
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwMsg(null);
@@ -503,12 +521,14 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
     setSavingUser(true);
     setMsg(null);
     try {
+      const targetUser = userList.find((u) => u.id === editingUserId);
       await api.updateUser(editingUserId, {
         name: editName.trim(),
         role: editRole,
         email: editEmail.trim() ? editEmail.trim() : null,
         ...(editPassword ? { password: editPassword } : {}),
         ...(editPin ? { pin: editPin } : {}),
+        ...(targetUser?.version !== undefined ? { version: targetUser.version } : {}),
       });
       setEditingUserId(null);
       setEditPassword('');
@@ -544,7 +564,7 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
     setTogglingUserId(u.id);
     setMsg(null);
     try {
-      await api.updateUser(u.id, { active: !u.active });
+      await api.updateUser(u.id, { active: !u.active, version: u.version });
       setMsg({
         type: 'ok',
         text: u.active ? `${u.name} telah dinonaktifkan.` : `${u.name} diaktifkan kembali.`,
@@ -985,12 +1005,10 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
               </label>
               <label className="block text-[11px] font-semibold uppercase text-[#5e4d41]">
                 Wajib Catatan Selisih Kas (Rp)
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
+                <CurrencyInput
                   value={cashVarianceThreshold}
-                  onChange={(e) => setCashVarianceThreshold(e.target.value)}
+                  onValueChange={setCashVarianceThreshold}
+                  ariaLabel="Batas wajib catatan selisih kas (Rp)"
                   className="mt-1 w-full rounded-xl bg-white border border-[#2a1d15]/15 px-3 py-2 text-xs font-bold tabular-nums text-[#2a1d15]"
                 />
               </label>

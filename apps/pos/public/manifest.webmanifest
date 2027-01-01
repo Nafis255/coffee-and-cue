@@ -7,9 +7,9 @@
   "theme_color": "#120C09",
   "icons": [
     {
-      "src": "./images/logo-mark-white.png",
+      "src": "./images/logo-mark-white.webp",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/webp"
     }
   ]
 }

@@ -197,20 +197,21 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
     cat: string;
     name: string;
     price: number;
+    imageUrl: string;
     recipe: [number, number][]; // [ingredientIdx, qty]
   }[] = [
-    { cat: 'Kopi Signature', name: 'Velvet Palm Espresso Latte', price: 28_000, recipe: [[0, 18], [2, 150], [4, 25], [18, 120]] },
-    { cat: 'Kopi Signature', name: 'Artisan Rosetta Caffe Latte', price: 30_000, recipe: [[0, 18], [2, 180]] },
-    { cat: 'Kopi Signature', name: 'Cold Brew Citrus Tonic', price: 32_000, recipe: [[1, 20], [6, 150], [7, 2], [18, 120]] },
-    { cat: 'Kopi Signature', name: 'Double Espresso Toraja', price: 22_000, recipe: [[0, 18]] },
-    { cat: 'Non-Kopi', name: 'Ceremonial Uji Matcha Oat', price: 37_000, recipe: [[5, 8], [3, 180], [18, 100]] },
-    { cat: 'Non-Kopi', name: 'Dark Signature Chocolate', price: 34_000, recipe: [[8, 35], [2, 180], [9, 15]] },
-    { cat: 'Non-Kopi', name: 'Iced Earl Grey Citrus', price: 26_000, recipe: [[10, 6], [7, 1], [18, 120]] },
-    { cat: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 48_000, recipe: [[13, 150], [14, 220]] },
-    { cat: 'Makanan', name: 'Truffle Brioche Toast', price: 42_000, recipe: [[17, 2], [12, 15]] },
-    { cat: 'Cemilan', name: 'Classic Espresso Tiramisu', price: 38_000, recipe: [[15, 90], [0, 8]] },
-    { cat: 'Cemilan', name: 'Truffle Parmesan Fries', price: 28_000, recipe: [[11, 180], [12, 12]] },
-    { cat: 'Cemilan', name: 'Lounge Billiard Platter', price: 54_000, recipe: [[16, 220], [11, 150]] },
+    { cat: 'Kopi Signature', name: 'Velvet Palm Espresso Latte', price: 28_000, imageUrl: '/images/v2/hero-iced-palm-latte.webp', recipe: [[0, 18], [2, 150], [4, 25], [18, 120]] },
+    { cat: 'Kopi Signature', name: 'Artisan Rosetta Caffe Latte', price: 30_000, imageUrl: '/images/v2/hero-hot-rosetta-latte.webp', recipe: [[0, 18], [2, 180]] },
+    { cat: 'Kopi Signature', name: 'Cold Brew Citrus Tonic', price: 32_000, imageUrl: '/images/drink-coldbrew-tonic.webp', recipe: [[1, 20], [6, 150], [7, 2], [18, 120]] },
+    { cat: 'Kopi Signature', name: 'Double Espresso Toraja', price: 22_000, imageUrl: '/images/espresso-extraction.webp', recipe: [[0, 18]] },
+    { cat: 'Non-Kopi', name: 'Ceremonial Uji Matcha Oat', price: 37_000, imageUrl: '/images/v2/hero-matcha-cloud.webp', recipe: [[5, 8], [3, 180], [18, 100]] },
+    { cat: 'Non-Kopi', name: 'Dark Signature Chocolate', price: 34_000, imageUrl: '/images/drink-velvet-latte.webp', recipe: [[8, 35], [2, 180], [9, 15]] },
+    { cat: 'Non-Kopi', name: 'Iced Earl Grey Citrus', price: 26_000, imageUrl: '/images/drink-coldbrew-tonic.webp', recipe: [[10, 6], [7, 1], [18, 120]] },
+    { cat: 'Makanan', name: 'Chicken Katsu Curry Rice', price: 48_000, imageUrl: '/images/food-truffle-platter.webp', recipe: [[13, 150], [14, 220]] },
+    { cat: 'Makanan', name: 'Truffle Brioche Toast', price: 42_000, imageUrl: '/images/food-truffle-platter.webp', recipe: [[17, 2], [12, 15]] },
+    { cat: 'Cemilan', name: 'Classic Espresso Tiramisu', price: 38_000, imageUrl: '/images/food-tiramisu.webp', recipe: [[15, 90], [0, 8]] },
+    { cat: 'Cemilan', name: 'Truffle Parmesan Fries', price: 28_000, imageUrl: '/images/food-truffle-platter.webp', recipe: [[11, 180], [12, 12]] },
+    { cat: 'Cemilan', name: 'Lounge Billiard Platter', price: 54_000, imageUrl: '/images/food-truffle-platter.webp', recipe: [[16, 220], [11, 150]] },
   ];
 
   const menuRows = menuDefs.map((m, i) => ({
@@ -219,6 +220,7 @@ export async function seedDemoDatabase(db: any, days = 90): Promise<SeedSummary>
     name: m.name,
     price: m.price,
     taxCategory: 'fnb' as const,
+    imageUrl: m.imageUrl,
     active: true,
   }));
   await db.insert(schema.menuItems).values(menuRows);

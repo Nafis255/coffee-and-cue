@@ -87,6 +87,7 @@ export interface SyncPullOutput {
     >;
     settings: Array<typeof settings.$inferSelect>;
   };
+  menuStockStatus?: Record<string, 'low' | 'out'>;
   activeSessions: Array<typeof tableSessions.$inferSelect>;
   activeShift: {
     id: string;

@@ -12,6 +12,7 @@ import {
   tableSessions,
   users,
 } from '@coffee-and-cue/db';
+import { formatOrderCode } from '@coffee-and-cue/shared';
 import { ApiError } from '../../errors.js';
 import { recordStockMovementsForOrder } from '../../sync-engine.js';
 import {
@@ -168,7 +169,7 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
 
       return {
         id: o.id,
-        orderCode: o.id.slice(0, 8).toUpperCase(),
+        orderCode: formatOrderCode(o.id),
         shiftId: o.shiftId,
         cashierName: cashier?.name ?? 'Kasir',
         deviceName: deviceMap.get(o.deviceId)?.name ?? 'Perangkat',
@@ -214,7 +215,7 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
       db.select().from(payments).where(eq(payments.orderId, orderId)),
       db.select().from(playTables),
       db.select().from(shifts).where(eq(shifts.id, order.shiftId)).limit(1),
-      db.select().from(users),
+      db.select({ id: users.id, name: users.name, role: users.role }).from(users),
       db.select().from(devices).where(eq(devices.id, order.deviceId)).limit(1),
     ]);
 
@@ -224,7 +225,7 @@ export function registerReportsOrdersAuditRoutes(app: Hono, ctx: ReportsRouteCon
     return c.json({
       order: {
         id: order.id,
-        orderCode: order.id.slice(0, 8).toUpperCase(),
+        orderCode: formatOrderCode(order.id),
         shiftId: order.shiftId,
         cashierName: shift ? userMap.get(shift.userId)?.name ?? 'Kasir' : 'Kasir',
         deviceName: device?.name ?? 'Perangkat',

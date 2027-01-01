@@ -1,13 +1,16 @@
-import { and, asc, desc, eq, gt, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
+  ingredients,
   menuItems,
   orderItems,
   orders,
   playTables,
   ratePlans,
+  recipeLines,
   settings,
   shiftCashMovements,
   shifts,
+  stockMovements,
   tableSessions,
   users,
 } from '@coffee-and-cue/db';
@@ -183,6 +186,47 @@ export async function handleSyncPull(
     }
   }
 
+  // Lightweight menu stock availability summary for POS K3 non-blocking badges ('low' | 'out')
+  const [activeIngredients, balanceRows, allRecipeLines] = await Promise.all([
+    db
+      .select({ id: ingredients.id, minStock: ingredients.minStock })
+      .from(ingredients)
+      .where(isNull(ingredients.deletedAt)),
+    db
+      .select({
+        ingredientId: stockMovements.ingredientId,
+        balance: sql<number>`COALESCE(SUM(${stockMovements.qty}), 0)`,
+      })
+      .from(stockMovements)
+      .groupBy(stockMovements.ingredientId),
+    db
+      .select({
+        menuItemId: recipeLines.menuItemId,
+        ingredientId: recipeLines.ingredientId,
+        qty: recipeLines.qty,
+      })
+      .from(recipeLines),
+  ]);
+  const balanceByIng = new Map<string, number>();
+  for (const row of balanceRows) {
+    balanceByIng.set(row.ingredientId, Number(row.balance ?? 0));
+  }
+  const minByIng = new Map<string, number>();
+  for (const ing of activeIngredients) {
+    minByIng.set(ing.id, ing.minStock);
+  }
+  const menuStockStatus: Record<string, 'low' | 'out'> = {};
+  for (const rl of allRecipeLines) {
+    if (!minByIng.has(rl.ingredientId)) continue;
+    const balance = balanceByIng.get(rl.ingredientId) ?? 0;
+    const minStock = minByIng.get(rl.ingredientId) ?? 0;
+    if (balance < rl.qty) {
+      menuStockStatus[rl.menuItemId] = 'out';
+    } else if (balance <= minStock && menuStockStatus[rl.menuItemId] !== 'out') {
+      menuStockStatus[rl.menuItemId] = 'low';
+    }
+  }
+
   return {
     serverTime: new Date().toISOString(),
     cursor,
@@ -195,6 +239,7 @@ export async function handleSyncPull(
       users: outUserRows,
       settings: outSettingRows.filter((s) => ALLOWED_SETTING_KEYS.has(s.key)),
     },
+    menuStockStatus,
     activeSessions,
     activeShift: activeShiftPayload,
     openOrders: openOrders.map((o) => ({

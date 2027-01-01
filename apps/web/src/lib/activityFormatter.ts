@@ -1,3 +1,4 @@
+import { formatOrderCode } from '@coffee-and-cue/shared';
 import { formatNumber, formatRp, type ApiActivityLog } from './api.js';
 
 const ACTION_LABELS: Record<string, string> = {
@@ -261,7 +262,12 @@ export function formatActivityEntity(entity: string, entityId: string): string {
     const settingName = SETTING_KEY_LABELS[entityId] ?? humanizeSlug(entityId);
     return `${label}: ${settingName}`;
   }
-  const cleanId = entityId.length > 10 ? `#${entityId.slice(0, 8).toUpperCase()}` : entityId.toUpperCase();
+  const cleanId =
+    entity === 'order'
+      ? `#${formatOrderCode(entityId)}`
+      : entityId.length > 10
+        ? `#${entityId.slice(0, 8).toUpperCase()}`
+        : entityId.toUpperCase();
   return `${label} ${cleanId}`;
 }
 
@@ -414,7 +420,7 @@ export function formatActivitySummary(log: ApiActivityLog): string {
           : log.entity === 'setting' || log.entity === 'settings'
             ? SETTING_KEY_LABELS[log.entityId] ?? humanizeSlug(log.entityId)
             : log.entityId
-              ? `#${log.entityId.slice(0, 8).toUpperCase()}`
+              ? `#${log.entity === 'order' ? formatOrderCode(log.entityId) : log.entityId.slice(0, 8).toUpperCase()}`
               : '';
   const extra =
     typeof p.reason === 'string' && p.reason

@@ -71,8 +71,8 @@ const TAX_CATEGORY_LABELS: Record<string, string> = {
 };
 
 const ORDER_TYPE_LABELS: Record<OrderType, string> = {
-  dine_in: 'Dine-In',
-  takeaway: 'Takeaway',
+  dine_in: 'Makan di Tempat',
+  takeaway: 'Bawa Pulang',
   table_play: 'Main Meja Biliar',
 };
 

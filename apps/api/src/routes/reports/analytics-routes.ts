@@ -482,11 +482,12 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
     const now = getNow();
 
     const [tables, allSessions, operatingHoursPerDay] = await Promise.all([
-      db.select().from(playTables).where(isNull(playTables.deletedAt)),
+      db.select().from(playTables),
       db
         .select({
           session: tableSessions,
           orderStatus: orders.status,
+          orderCreatedAt: orders.createdAt,
         })
         .from(tableSessions)
         .innerJoin(orders, eq(tableSessions.orderId, orders.id))
@@ -507,6 +508,7 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
         tableId: string;
         code: string;
         type: string;
+        deleted: boolean;
         sessionCount: number;
         totalMinutes: number;
         revenue: number;
@@ -515,8 +517,9 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
     for (const t of tables) {
       perTable.set(t.id, {
         tableId: t.id,
-        code: t.code,
+        code: t.deletedAt ? `${t.code} (Arsip)` : t.code,
         type: t.type,
+        deleted: Boolean(t.deletedAt),
         sessionCount: 0,
         totalMinutes: 0,
         revenue: 0,
@@ -539,8 +542,13 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
       if (agg) {
         agg.sessionCount += 1;
         agg.totalMinutes += minutes;
-        // M-04: Only count realized revenue from settled ('paid') orders
-        if (row.orderStatus === 'paid') {
+        // M-04 & Boundary parity: Only count realized revenue from settled ('paid') orders
+        // created within [range.startDate, range.endDate) so cross-06:00 sessions are never double-counted.
+        if (
+          row.orderStatus === 'paid' &&
+          row.orderCreatedAt >= range.startDate &&
+          row.orderCreatedAt < range.endDate
+        ) {
           agg.revenue += s.amount;
         }
       }
@@ -563,7 +571,8 @@ export function registerReportsAnalyticsRoutes(app: Hono, ctx: ReportsRouteConte
     }
 
     const tableRows = Array.from(perTable.values())
-      .map((t) => ({
+      .filter((t) => !t.deleted || t.sessionCount > 0 || t.revenue > 0)
+      .map(({ deleted: _deleted, ...t }) => ({
         ...t,
         occupancyPct: Math.min(
           100,
