@@ -24,6 +24,7 @@ export interface PosOrderActionsParams {
   setEditingOrder: (order: LocalOrder | null) => void;
   setPayingOrder: (order: LocalOrder | null) => void;
   onOpenPayment?: (order: LocalOrder, source: 'K3' | 'K4' | 'K7') => void;
+  resetK3Draft?: () => void;
   setScreen: (screen: PosScreen) => void;
   refreshState: () => Promise<void>;
   runSync: () => Promise<void>;
@@ -39,6 +40,7 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
     setEditingOrder,
     setPayingOrder,
     onOpenPayment,
+    resetK3Draft,
     setScreen,
     refreshState,
     runSync,
@@ -192,6 +194,9 @@ export function usePosOrderActions(params: PosOrderActionsParams) {
       });
     }
 
+    if (!editingOrder) {
+      resetK3Draft?.();
+    }
     setEditingOrder(null);
     await refreshState();
     void runSync();

@@ -75,46 +75,54 @@ export function registerAdminStockInventoryRoutes(app: Hono, ctx: AdminRouteCont
     const id = c.req.param('id');
     const body = updateIngredientSchema.parse(await c.req.json());
 
-    const [existing] = await db.select().from(ingredients).where(eq(ingredients.id, id)).limit(1);
-    if (!existing || existing.deletedAt) {
-      throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
-    }
-
-    if (body.baseUnit && body.baseUnit !== existing.baseUnit) {
-      const [hasMovement] = await db
-        .select({ id: stockMovements.id })
-        .from(stockMovements)
-        .where(eq(stockMovements.ingredientId, id))
+    const updated = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(ingredients)
+        .where(eq(ingredients.id, id))
+        .for('update')
         .limit(1);
-      if (hasMovement) {
-        throw new ApiError(
-          'INVALID_TRANSITION',
-          422,
-          'Satuan dasar tidak dapat diubah setelah bahan memiliki pergerakan stok'
-        );
+      if (!existing || existing.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Bahan tidak ditemukan');
       }
-    }
 
-    const [updated] = await db
-      .update(ingredients)
-      .set(body)
-      .where(eq(ingredients.id, id))
-      .returning();
+      if (body.baseUnit && body.baseUnit !== existing.baseUnit) {
+        const [hasMovement] = await tx
+          .select({ id: stockMovements.id })
+          .from(stockMovements)
+          .where(eq(stockMovements.ingredientId, id))
+          .limit(1);
+        if (hasMovement) {
+          throw new ApiError(
+            'INVALID_TRANSITION',
+            422,
+            'Satuan dasar tidak dapat diubah setelah bahan memiliki pergerakan stok'
+          );
+        }
+      }
 
-    await db.insert(activityLogs).values({
-      id: randomUUID(),
-      userId: actor.id,
-      action: 'ingredient.update',
-      entity: 'ingredient',
-      entityId: id,
-      payload: {
-        name: updated?.name ?? existing.name,
-        ...body,
-        ...(body.avgCostPer1000 !== undefined && body.avgCostPer1000 !== existing.avgCostPer1000
-          ? { previousAvgCostPer1000: existing.avgCostPer1000 }
-          : {}),
-      },
-      createdAt: getNow(),
+      const [row] = await tx
+        .update(ingredients)
+        .set(body)
+        .where(eq(ingredients.id, id))
+        .returning();
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'ingredient.update',
+        entity: 'ingredient',
+        entityId: id,
+        payload: {
+          name: row?.name ?? existing.name,
+          ...body,
+          ...(body.avgCostPer1000 !== undefined && body.avgCostPer1000 !== existing.avgCostPer1000
+            ? { previousAvgCostPer1000: existing.avgCostPer1000 }
+            : {}),
+        },
+        createdAt: getNow(),
+      });
+      return row;
     });
     emitMasterChanged('ingredient', id);
 

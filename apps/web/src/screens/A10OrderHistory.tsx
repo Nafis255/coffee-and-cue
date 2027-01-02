@@ -59,6 +59,8 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const detailReqSeqRef = useRef(0);
   const detailPanelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -139,20 +141,28 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
   }, [loadOrders]);
 
   const loadDetail = useCallback(async (id: string, silent = false) => {
+    detailAbortRef.current?.abort();
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    const reqSeq = detailReqSeqRef.current + 1;
+    detailReqSeqRef.current = reqSeq;
+
     if (!silent) {
       setLoadingDetail(true);
       setConfirmVoidArmed(false);
       setVoidReason('');
     }
     try {
-      const res = await api.getOrderDetail(id);
+      const res = await api.getOrderDetail(id, controller.signal);
+      if (detailReqSeqRef.current !== reqSeq || controller.signal.aborted) return;
       setDetail(res.order);
     } catch (err) {
+      if (controller.signal.aborted || detailReqSeqRef.current !== reqSeq) return;
       if (!silent) {
         setError(err instanceof Error ? err.message : 'Gagal memuat detail pesanan');
       }
     } finally {
-      if (!silent) {
+      if (!silent && detailReqSeqRef.current === reqSeq) {
         setLoadingDetail(false);
       }
     }
@@ -162,8 +172,10 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
     if (selectedId) {
       void loadDetail(selectedId);
     } else {
+      detailAbortRef.current?.abort();
       setDetail(null);
     }
+    return () => detailAbortRef.current?.abort();
   }, [selectedId, loadDetail]);
 
   useRealtimeRefresh(
@@ -187,7 +199,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
   }, [confirmVoidArmed]);
 
   const handleVoidAction = async () => {
-    if (!detail) return;
+    if (!detail || !selectedId || detail.id !== selectedId || loadingDetail) return;
     const trimmed = voidReason.trim();
     if (!trimmed) {
       setError('Alasan pembatalan wajib diisi sebelum membatalkan pesanan.');
@@ -566,7 +578,7 @@ export const A10OrderHistory: React.FC<A10OrderHistoryProps> = ({
                   </label>
                   <button
                     type="button"
-                    disabled={voiding}
+                    disabled={voiding || loadingDetail || detail.id !== selectedId}
                     onClick={() => void handleVoidAction()}
                     className={`w-full min-h-[42px] rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                       confirmVoidArmed

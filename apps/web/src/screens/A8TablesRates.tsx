@@ -50,6 +50,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
 
   // Edit Table state
   const [editingTableId, setEditingTableId] = useState<string | null>(null);
+  const [editTableVersion, setEditTableVersion] = useState<number | undefined>(undefined);
   const [editTableCode, setEditTableCode] = useState('');
   const [editTableType, setEditTableType] = useState<'regular' | 'vip'>('regular');
   const [editTableTax, setEditTableTax] = useState<'hiburan' | 'hiburan_khusus'>('hiburan');
@@ -65,6 +66,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
 
   // Edit Rate Plan state
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [editPlanVersion, setEditPlanVersion] = useState<number | undefined>(undefined);
   const [editRpName, setEditRpName] = useState('');
   const [editRpTableType, setEditRpTableType] = useState<'regular' | 'vip'>('regular');
   const [editRpDayType, setEditRpDayType] = useState<'weekday' | 'weekend' | 'all'>('weekday');
@@ -226,6 +228,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
 
   const startEditTable = (t: ApiPlayTable) => {
     setEditingTableId(t.id);
+    setEditTableVersion(t.version);
     setEditTableCode(t.code);
     setEditTableType(t.type);
     setEditTableTax(t.taxCategory ?? 'hiburan');
@@ -240,15 +243,15 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
     setError(null);
     setNotice(null);
     try {
-      const targetTable = tables.find((t) => t.id === editingTableId);
       await api.updateTable(editingTableId, {
         code: editTableCode.trim().toUpperCase(),
         type: editTableType,
         taxCategory: editTableTax,
         active: editTableActive,
-        ...(targetTable?.version !== undefined ? { version: targetTable.version } : {}),
+        ...(editTableVersion !== undefined ? { version: editTableVersion } : {}),
       });
       setEditingTableId(null);
+      setEditTableVersion(undefined);
       setNotice('Konfigurasi meja diperbarui.');
       await load();
     } catch (err) {
@@ -260,6 +263,7 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
 
   const startEditPlan = (p: ApiRatePlan) => {
     setEditingPlanId(p.id);
+    setEditPlanVersion(p.version);
     setEditRpName(p.name);
     setEditRpTableType(p.tableType);
     setEditRpDayType(p.dayType);
@@ -278,7 +282,6 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
     setError(null);
     setNotice(null);
     try {
-      const targetPlan = ratePlans.find((p) => p.id === editingPlanId);
       await api.updateRatePlan(editingPlanId, {
         name: editRpName.trim(),
         tableType: editRpTableType,
@@ -286,9 +289,10 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
         startTime: editRpStart,
         endTime: editRpEnd,
         pricePerHour,
-        ...(targetPlan?.version !== undefined ? { version: targetPlan.version } : {}),
+        ...(editPlanVersion !== undefined ? { version: editPlanVersion } : {}),
       });
       setEditingPlanId(null);
+      setEditPlanVersion(undefined);
       setNotice('Paket tarif diperbarui & tervalidasi tanpa tumpang tindih.');
       await load();
     } catch (err) {
@@ -399,7 +403,26 @@ export function A8TablesRates({ currentUser }: A8TablesRatesProps) {
         </span>
       </section>
 
-      {error && <FeedbackBanner tone="error" message={error} onDismiss={() => setError(null)} />}
+      {error && (
+        <FeedbackBanner
+          tone="error"
+          message={error}
+          action={
+            error.toLowerCase().includes('muat ulang')
+              ? {
+                  label: 'Muat Ulang Data',
+                  onClick: () => {
+                    setEditingTableId(null);
+                    setEditingPlanId(null);
+                    setError(null);
+                    void load();
+                  },
+                }
+              : undefined
+          }
+          onDismiss={() => setError(null)}
+        />
+      )}
       {notice && (
         <FeedbackBanner tone="success" message={notice} onDismiss={() => setNotice(null)} />
       )}

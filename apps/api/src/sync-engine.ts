@@ -138,6 +138,31 @@ export async function handleSyncPush(
         continue;
       }
 
+      // 1b. R2-CRIT-04: Guard against (deviceId, seq) collision from non-hydrated/stale device sequence counters
+      // Return structured rejection instead of throwing PG 23505 (500 INTERNAL) and wedging the device batch.
+      const [seqCollision] = await db
+        .select({ mutationId: syncMutations.mutationId })
+        .from(syncMutations)
+        .where(and(eq(syncMutations.deviceId, params.device.id), eq(syncMutations.seq, cmd.seq)))
+        .limit(1);
+
+      if (seqCollision) {
+        const errPayload = {
+          code: 'VERSION_CONFLICT' as ErrorCode,
+          message: `Nomor urut sinkronisasi (${cmd.seq}) sudah dipakai mutasi lain. Tarik ulang data perangkat lalu kirim ulang.`,
+        };
+        for (const eid of extractCreatedEntityIds(cmd.type, cmd.payload)) {
+          rejectedEntityIds.add(eid);
+        }
+        results.push({
+          mutationId: cmd.mutationId,
+          seq: cmd.seq,
+          status: 'rejected',
+          error: errPayload,
+        });
+        continue;
+      }
+
       // 2. Load actor user & verify HMAC actorProof (TDD §9.3 #13)
       const [actor] = await db
         .select()

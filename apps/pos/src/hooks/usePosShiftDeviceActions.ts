@@ -124,9 +124,15 @@ export function usePosShiftDeviceActions(params: PosShiftDeviceActionsParams) {
       setLastSyncMessage(errData?.error?.message ?? 'Gagal memaksa keluar perangkat');
       return;
     }
-    await posDb.outbox.clear();
-    await setMeta('deviceToken', '');
-    await setMeta('activeUserId', null);
+    await posDb.transaction('rw', posDb.outbox, posDb.shifts, posDb.orders, posDb.meta, async () => {
+      await posDb.outbox.clear();
+      await posDb.shifts.clear();
+      await posDb.orders.clear();
+      await posDb.meta.put({ key: 'deviceToken', value: '' });
+      await posDb.meta.put({ key: 'activeUserId', value: null });
+      await posDb.meta.put({ key: 'pullCursor', value: 0 });
+      await posDb.meta.put({ key: 'lastSeq', value: 0 });
+    });
     setDeviceToken('');
     setActiveShift(null);
     setActiveUser(null);

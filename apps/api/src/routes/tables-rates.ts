@@ -282,30 +282,41 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     const id = c.req.param('id');
     const body = updateTableSchema.parse(await c.req.json());
 
-    const [existing] = await db.select().from(playTables).where(eq(playTables.id, id)).limit(1);
-    if (!existing || existing.deletedAt) {
-      throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
-    }
-    if (body.version !== undefined && body.version !== existing.version) {
-      throw new ApiError('VERSION_CONFLICT', 409, 'Data meja telah diubah sesi lain.');
-    }
+    const { version: clientVersion, ...fields } = body;
+    const { updated, version } = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(playTables)
+        .where(eq(playTables.id, id))
+        .for('update')
+        .limit(1);
+      if (!existing || existing.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Meja tidak ditemukan');
+      }
+      if (clientVersion !== undefined && clientVersion !== existing.version) {
+        throw new ApiError('VERSION_CONFLICT', 409, 'Data meja telah diubah sesi lain.');
+      }
 
-    const { version: _clientVersion, ...fields } = body;
-    const version = await nextMasterVersion(db);
-    const [updated] = await db
-      .update(playTables)
-      .set({ ...fields, version })
-      .where(eq(playTables.id, id))
-      .returning();
+      const nextVer = await nextMasterVersion(tx);
+      const [row] = await tx
+        .update(playTables)
+        .set({ ...fields, version: nextVer })
+        .where(and(eq(playTables.id, id), eq(playTables.version, existing.version)))
+        .returning();
+      if (!row) {
+        throw new ApiError('VERSION_CONFLICT', 409, 'Data meja telah diubah sesi lain.');
+      }
 
-    await db.insert(activityLogs).values({
-      id: randomUUID(),
-      userId: actor.id,
-      action: 'table.update',
-      entity: 'play_table',
-      entityId: id,
-      payload: { code: updated?.code ?? existing.code, ...fields },
-      createdAt: getNow(),
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'table.update',
+        entity: 'play_table',
+        entityId: id,
+        payload: { code: row.code, ...fields },
+        createdAt: getNow(),
+      });
+      return { updated: row, version: nextVer };
     });
 
     realtimeBus.publish('master.changed', { entity: 'play_tables', version });
@@ -778,54 +789,64 @@ export function registerTablesRatesRoutes(app: Hono, deps: TablesRatesDeps): voi
     const id = c.req.param('id');
     const body = updateRatePlanSchema.parse(await c.req.json());
 
-    const existingPlans = await db.select().from(ratePlans).where(isNull(ratePlans.deletedAt));
-    const target = existingPlans.find((p) => p.id === id);
-    if (!target) {
-      throw new ApiError('NOT_FOUND', 404, 'Paket tarif tidak ditemukan');
-    }
-    if (body.version !== undefined && body.version !== target.version) {
-      throw new ApiError('VERSION_CONFLICT', 409, 'Paket tarif telah diubah sesi lain.');
-    }
+    const { updated, version } = await db.transaction(async (tx) => {
+      const existingPlans = await tx
+        .select()
+        .from(ratePlans)
+        .where(isNull(ratePlans.deletedAt))
+        .for('update');
+      const target = existingPlans.find((p) => p.id === id);
+      if (!target) {
+        throw new ApiError('NOT_FOUND', 404, 'Paket tarif tidak ditemukan');
+      }
+      if (body.version !== undefined && body.version !== target.version) {
+        throw new ApiError('VERSION_CONFLICT', 409, 'Paket tarif telah diubah sesi lain.');
+      }
 
-    const merged = {
-      name: body.name ?? target.name,
-      tableType: body.tableType ?? target.tableType,
-      dayType: body.dayType ?? target.dayType,
-      startTime: body.startTime ?? target.startTime,
-      endTime: body.endTime ?? target.endTime,
-      pricePerHour: body.pricePerHour ?? target.pricePerHour,
-    };
+      const merged = {
+        name: body.name ?? target.name,
+        tableType: body.tableType ?? target.tableType,
+        dayType: body.dayType ?? target.dayType,
+        startTime: body.startTime ?? target.startTime,
+        endTime: body.endTime ?? target.endTime,
+        pricePerHour: body.pricePerHour ?? target.pricePerHour,
+      };
 
-    const candidatePlans: RatePlan[] = existingPlans.map((p) =>
-      p.id === id ? { id, ...merged } : toSharedRatePlans([p])[0]!
-    );
-
-    const rateConfig = await loadRateConfig(db);
-    try {
-      validateRatePlans(candidatePlans, rateConfig.operationalDayStartHour);
-    } catch (err) {
-      throw new ApiError(
-        'RATE_PLAN_INVALID',
-        422,
-        err instanceof Error ? err.message : 'Paket tarif tumpang tindih atau rentang jam tidak valid'
+      const candidatePlans: RatePlan[] = existingPlans.map((p) =>
+        p.id === id ? { id, ...merged } : toSharedRatePlans([p])[0]!
       );
-    }
 
-    const version = await nextMasterVersion(db);
-    const [updated] = await db
-      .update(ratePlans)
-      .set({ ...merged, version })
-      .where(eq(ratePlans.id, id))
-      .returning();
+      const rateConfig = await loadRateConfig(tx);
+      try {
+        validateRatePlans(candidatePlans, rateConfig.operationalDayStartHour);
+      } catch (err) {
+        throw new ApiError(
+          'RATE_PLAN_INVALID',
+          422,
+          err instanceof Error ? err.message : 'Paket tarif tumpang tindih atau rentang jam tidak valid'
+        );
+      }
 
-    await db.insert(activityLogs).values({
-      id: randomUUID(),
-      userId: actor.id,
-      action: 'rate_plan.update',
-      entity: 'rate_plan',
-      entityId: id,
-      payload: merged,
-      createdAt: getNow(),
+      const nextVer = await nextMasterVersion(tx);
+      const [row] = await tx
+        .update(ratePlans)
+        .set({ ...merged, version: nextVer })
+        .where(and(eq(ratePlans.id, id), eq(ratePlans.version, target.version)))
+        .returning();
+      if (!row) {
+        throw new ApiError('VERSION_CONFLICT', 409, 'Paket tarif telah diubah sesi lain.');
+      }
+
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'rate_plan.update',
+        entity: 'rate_plan',
+        entityId: id,
+        payload: merged,
+        createdAt: getNow(),
+      });
+      return { updated: row, version: nextVer };
     });
 
     realtimeBus.publish('master.changed', { entity: 'rate_plans', version });

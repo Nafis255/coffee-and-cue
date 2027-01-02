@@ -773,7 +773,11 @@ export const api = {
       hasMore?: boolean;
     }>(`/api/v1/orders${qs.toString() ? `?${qs}` : ''}`, signal ? { signal } : undefined);
   },
-  getOrderDetail: (id: string) => apiFetch<{ order: ApiOrderDetail }>(`/api/v1/orders/${id}`),
+  getOrderDetail: (id: string, signal?: AbortSignal) =>
+    apiFetch<{ order: ApiOrderDetail }>(
+      `/api/v1/orders/${id}`,
+      signal ? { signal } : undefined
+    ),
   voidOrder: (id: string, reason: string) =>
     apiFetch<{ order: { id: string; status: string; voidReason: string; stockRestored: boolean } }>(
       `/api/v1/orders/${id}/void`,

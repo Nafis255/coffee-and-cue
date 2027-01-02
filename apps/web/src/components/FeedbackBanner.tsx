@@ -5,6 +5,7 @@ export type FeedbackTone = 'success' | 'error' | 'warning' | 'info';
 interface FeedbackBannerProps {
   tone: FeedbackTone;
   message: string;
+  action?: { label: string; onClick: () => void };
   onDismiss?: () => void;
   className?: string;
 }
@@ -19,6 +20,7 @@ const TONE_STYLES: Record<FeedbackTone, string> = {
 export function FeedbackBanner({
   tone,
   message,
+  action,
   onDismiss,
   className = '',
 }: FeedbackBannerProps) {
@@ -36,16 +38,27 @@ export function FeedbackBanner({
         <Icon className="w-4 h-4 shrink-0" />
         <span className="leading-snug">{message}</span>
       </div>
-      {onDismiss && (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Tutup pemberitahuan"
-          className="p-1 rounded-full hover:bg-white/15 transition shrink-0 cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      )}
+      <div className="flex items-center gap-2 shrink-0">
+        {action && (
+          <button
+            type="button"
+            onClick={action.onClick}
+            className="rounded-full bg-white/18 hover:bg-white/28 px-3 py-1 text-xs font-bold transition cursor-pointer"
+          >
+            {action.label}
+          </button>
+        )}
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Tutup pemberitahuan"
+            className="p-1 rounded-full hover:bg-white/15 transition shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }

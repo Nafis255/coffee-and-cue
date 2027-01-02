@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
+  devices,
   ingredients,
   menuItems,
   orderItems,
@@ -105,20 +106,28 @@ export async function handleSyncPull(
   }
 
   const openOrderIds = openOrders.map((o) => o.id);
-  const [openOrderItemRows, openOrderSessionRows] =
-    openOrderIds.length > 0
+  const openOrderIdSet = new Set(openOrderIds);
+  const extraSessionOrderIds = Array.from(
+    new Set(activeSessions.map((s) => s.orderId).filter((id) => !openOrderIdSet.has(id)))
+  );
+  const allRelevantOrderIds = [...openOrderIds, ...extraSessionOrderIds];
+  const [openOrderItemRows, openOrderSessionRows, extraSessionOrderRows] =
+    allRelevantOrderIds.length > 0
       ? await Promise.all([
           db
             .select()
             .from(orderItems)
-            .where(inArray(orderItems.orderId, openOrderIds)),
+            .where(inArray(orderItems.orderId, allRelevantOrderIds)),
           db
             .select()
             .from(tableSessions)
-            .where(inArray(tableSessions.orderId, openOrderIds))
+            .where(inArray(tableSessions.orderId, allRelevantOrderIds))
             .orderBy(asc(tableSessions.startedAt)),
+          extraSessionOrderIds.length > 0
+            ? db.select().from(orders).where(inArray(orders.id, extraSessionOrderIds))
+            : Promise.resolve([]),
         ])
-      : [[], []];
+      : [[], [], []];
   const itemsByOrderId = new Map<string, Array<typeof orderItems.$inferSelect>>();
   for (const it of openOrderItemRows) {
     const list = itemsByOrderId.get(it.orderId) ?? [];
@@ -133,7 +142,16 @@ export async function handleSyncPull(
   }
 
   let activeShiftPayload: SyncPullOutput['activeShift'] = null;
+  let deviceLastSeq: number | undefined;
   if (deviceId) {
+    const [deviceRow] = await db
+      .select({ lastSeq: devices.lastSeq })
+      .from(devices)
+      .where(eq(devices.id, deviceId))
+      .limit(1);
+    if (deviceRow) {
+      deviceLastSeq = deviceRow.lastSeq;
+    }
     const [openShiftRow] = await db
       .select()
       .from(shifts)
@@ -232,6 +250,7 @@ export async function handleSyncPull(
     cursor,
     nextCursor,
     hasMore,
+    ...(deviceLastSeq !== undefined ? { deviceLastSeq } : {}),
     changes: {
       menuItems: outMenuRows,
       playTables: outTableRows,
@@ -243,6 +262,11 @@ export async function handleSyncPull(
     activeSessions,
     activeShift: activeShiftPayload,
     openOrders: openOrders.map((o) => ({
+      ...o,
+      items: itemsByOrderId.get(o.id) ?? [],
+      sessions: sessionsByOrderId.get(o.id) ?? [],
+    })),
+    activeSessionOrders: extraSessionOrderRows.map((o) => ({
       ...o,
       items: itemsByOrderId.get(o.id) ?? [],
       sessions: sessionsByOrderId.get(o.id) ?? [],

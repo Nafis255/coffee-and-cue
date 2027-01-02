@@ -55,8 +55,11 @@ export function K8CloseShift({
   const openOrders = useMemo(() => orders.filter((o) => o.status === 'open'), [orders]);
   const openCount = openOrders.length;
   const runningTableCount = useMemo(
-    () => openOrders.filter((o) => (o.sessions ?? []).some((s) => s.endedAt === null)).length,
-    [openOrders]
+    () =>
+      orders.filter(
+        (o) => o.status !== 'void' && (o.sessions ?? []).some((s) => s.endedAt === null)
+      ).length,
+    [orders]
   );
 
   // ADR-10: attribute payments by payment.shiftId (fallback order.shiftId) & subtract cash voids in this shift

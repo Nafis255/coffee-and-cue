@@ -61,6 +61,16 @@ export function App() {
     discountReason: '',
     discountMode: 'rp',
   });
+  const resetK3Draft = useCallback(() => {
+    setK3Draft({
+      orderType: 'dine_in',
+      dineInTable: '',
+      cart: [],
+      discountText: '0',
+      discountReason: '',
+      discountMode: 'rp',
+    });
+  }, []);
   const editingOrder = editingOrderFallback
     ? (orders.find((o) => o.id === editingOrderFallback.id) ?? editingOrderFallback)
     : null;
@@ -277,14 +287,7 @@ export function App() {
       setIdleWarningSec(null);
       setLockNotice(typeof notice === 'string' && notice.trim() ? notice : null);
       if (!preserveDraft) {
-        setK3Draft({
-          orderType: 'dine_in',
-          dineInTable: '',
-          cart: [],
-          discountText: '0',
-          discountReason: '',
-          discountMode: 'rp',
-        });
+        resetK3Draft();
       }
       setActiveUser(null);
       await setMeta('activeUserId', null);
@@ -368,6 +371,7 @@ export function App() {
     setEditingOrder,
     setPayingOrder,
     onOpenPayment: openPaymentFrom,
+    resetK3Draft,
     setScreen,
     refreshState,
     runSync,
@@ -457,8 +461,8 @@ export function App() {
 
   if (!activeShift) {
     const carryOverOrders = orders.filter((o) => o.status === 'open');
-    const carryOverTables = carryOverOrders.filter((o) =>
-      (o.sessions ?? []).some((s) => s.endedAt === null)
+    const carryOverTables = orders.filter(
+      (o) => o.status !== 'void' && (o.sessions ?? []).some((s) => s.endedAt === null)
     ).length;
     return (
       <K2OpenShift
@@ -591,6 +595,7 @@ export function App() {
               setScreen(paymentReturnScreen);
             }}
             onFinishNewOrder={() => {
+              resetK3Draft();
               setPayingOrder(null);
               setScreen('K3');
             }}

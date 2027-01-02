@@ -198,6 +198,9 @@ export function K3PosHome({
   const rawDiscountInput = Math.max(0, Number.parseInt(discountText.replace(/\D/g, '') || '0', 10));
   const attachedSessions = editingOrder?.sessions ?? [];
   const hasBillableSession = attachedSessions.length > 0;
+  const hasUnpayableRunningSession = attachedSessions.some(
+    (s) => s.endedAt === null && !(s.plannedMinutes && s.plannedMinutes > 0)
+  );
 
   const savedQtyByMenuId = useMemo(() => {
     const map = new Map<string, number>();
@@ -334,6 +337,10 @@ export function K3PosHome({
 
   const handleAction = async (proceedToPay: boolean) => {
     if (cart.length === 0 && !hasBillableSession) return;
+    if (proceedToPay && hasUnpayableRunningSession) {
+      setDiscountError('Akhiri sesi meja biliar Main Bebas terlebih dahulu sebelum menyelesaikan pembayaran.');
+      return;
+    }
     if (totals.discount > 0 && !discountReason.trim()) {
       setDiscountError('Alasan diskon wajib diisi.');
       return;
@@ -873,7 +880,11 @@ export function K3PosHome({
             type="button"
             disabled={(cart.length === 0 && !hasBillableSession) || saving}
             onClick={() => void handleAction(false)}
-            className={`min-h-[48px] px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border transition-colors disabled:opacity-40 cursor-pointer ${subBarCls}`}
+            className={`min-h-[48px] px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 border transition-colors disabled:opacity-40 cursor-pointer ${
+              hasUnpayableRunningSession
+                ? 'bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] border-transparent shadow-md'
+                : subBarCls
+            }`}
           >
             <Save className="w-4 h-4" />
             <span>Simpan Terbuka</span>
@@ -881,12 +892,17 @@ export function K3PosHome({
 
           <button
             type="button"
-            disabled={(cart.length === 0 && !hasBillableSession) || saving}
+            disabled={(cart.length === 0 && !hasBillableSession) || saving || hasUnpayableRunningSession}
+            title={
+              hasUnpayableRunningSession
+                ? 'Akhiri sesi meja Main Bebas di halaman Meja Biliar terlebih dahulu'
+                : undefined
+            }
             onClick={() => void handleAction(true)}
-            className="min-h-[48px] px-4 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-colors disabled:opacity-40 cursor-pointer"
+            className="min-h-[48px] px-4 rounded-full bg-[#D9A66C] hover:bg-[#E8C79F] text-[#1A100A] text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-md transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
-            <span>Bayar Sekarang</span>
-            <ArrowRight className="w-4 h-4" />
+            <span>{hasUnpayableRunningSession ? 'Akhiri Meja Dulu' : 'Bayar Sekarang'}</span>
+            {!hasUnpayableRunningSession && <ArrowRight className="w-4 h-4" />}
           </button>
         </div>
 

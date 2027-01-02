@@ -122,6 +122,7 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
 
   // Edit user state
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [editUserVersion, setEditUserVersion] = useState<number | undefined>(undefined);
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState<StaffRole>('cashier');
   const [editOrigRole, setEditOrigRole] = useState<StaffRole>('cashier');
@@ -482,6 +483,7 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
 
   const startEditUser = (u: ApiUserRow) => {
     setEditingUserId(u.id);
+    setEditUserVersion(u.version);
     setEditName(u.name);
     setEditRole(u.role as StaffRole);
     setEditOrigRole(u.role as StaffRole);
@@ -521,16 +523,16 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
     setSavingUser(true);
     setMsg(null);
     try {
-      const targetUser = userList.find((u) => u.id === editingUserId);
       await api.updateUser(editingUserId, {
         name: editName.trim(),
         role: editRole,
         email: editEmail.trim() ? editEmail.trim() : null,
         ...(editPassword ? { password: editPassword } : {}),
         ...(editPin ? { pin: editPin } : {}),
-        ...(targetUser?.version !== undefined ? { version: targetUser.version } : {}),
+        ...(editUserVersion !== undefined ? { version: editUserVersion } : {}),
       });
       setEditingUserId(null);
+      setEditUserVersion(undefined);
       setEditPassword('');
       setEditPin('');
       setMsg({
@@ -836,6 +838,19 @@ export function A12UsersSettings({ currentUser, onSettingsSaved }: A12UsersSetti
         <FeedbackBanner
           tone={msg.type === 'ok' ? 'success' : 'error'}
           message={msg.text}
+          action={
+            msg.type === 'err' && msg.text.toLowerCase().includes('muat ulang')
+              ? {
+                  label: 'Muat Ulang Data',
+                  onClick: () => {
+                    setEditingUserId(null);
+                    setEditUserVersion(undefined);
+                    setMsg(null);
+                    void load();
+                  },
+                }
+              : undefined
+          }
           onDismiss={() => setMsg(null)}
         />
       )}

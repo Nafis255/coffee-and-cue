@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Hono } from 'hono';
-import { eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { activityLogs, ingredients, menuItems, recipeLines } from '@coffee-and-cue/db';
 import { calculateMarginPercent, calculateRecipeHpp } from '@coffee-and-cue/shared';
 import { ApiError } from '../../errors.js';
@@ -99,34 +99,53 @@ export function registerAdminMenuRoutes(app: Hono, ctx: AdminRouteContext): void
     const id = c.req.param('id');
     const body = updateMenuSchema.parse(await c.req.json());
 
-    const [existing] = await db.select().from(menuItems).where(eq(menuItems.id, id)).limit(1);
-    if (!existing || existing.deletedAt) {
-      throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
-    }
-    if (body.version !== undefined && body.version !== existing.version) {
-      throw new ApiError('VERSION_CONFLICT', 409, 'Menu telah diubah oleh sesi lain. Muat ulang terlebih dahulu.');
-    }
+    const { version: clientVersion, ...fields } = body;
+    const updated = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(menuItems)
+        .where(eq(menuItems.id, id))
+        .for('update')
+        .limit(1);
+      if (!existing || existing.deletedAt) {
+        throw new ApiError('NOT_FOUND', 404, 'Menu tidak ditemukan');
+      }
+      if (clientVersion !== undefined && clientVersion !== existing.version) {
+        throw new ApiError(
+          'VERSION_CONFLICT',
+          409,
+          'Menu telah diubah oleh sesi lain. Muat ulang terlebih dahulu.'
+        );
+      }
 
-    const { version: _clientVersion, ...fields } = body;
-    const version = await nextMasterVersion(db);
-    const [updated] = await db
-      .update(menuItems)
-      .set({
-        ...fields,
-        ...(fields.imageUrl !== undefined ? { imageUrl: fields.imageUrl || null } : {}),
-        version,
-      })
-      .where(eq(menuItems.id, id))
-      .returning();
+      const version = await nextMasterVersion(tx);
+      const [row] = await tx
+        .update(menuItems)
+        .set({
+          ...fields,
+          ...(fields.imageUrl !== undefined ? { imageUrl: fields.imageUrl || null } : {}),
+          version,
+        })
+        .where(and(eq(menuItems.id, id), eq(menuItems.version, existing.version)))
+        .returning();
+      if (!row) {
+        throw new ApiError(
+          'VERSION_CONFLICT',
+          409,
+          'Menu telah diubah oleh sesi lain. Muat ulang terlebih dahulu.'
+        );
+      }
 
-    await db.insert(activityLogs).values({
-      id: randomUUID(),
-      userId: actor.id,
-      action: 'menu.update',
-      entity: 'menu_item',
-      entityId: id,
-      payload: { ...body, ...(body.imageUrl !== undefined ? { imageUrl: body.imageUrl ? '[image]' : null } : {}) },
-      createdAt: getNow(),
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'menu.update',
+        entity: 'menu_item',
+        entityId: id,
+        payload: { ...body, ...(body.imageUrl !== undefined ? { imageUrl: body.imageUrl ? '[image]' : null } : {}) },
+        createdAt: getNow(),
+      });
+      return row;
     });
     emitMasterChanged('menu_item', id);
 

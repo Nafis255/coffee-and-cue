@@ -402,30 +402,33 @@ export function registerAdminUsersSettingsRoutes(app: Hono, ctx: AdminRouteConte
     const body = putSettingsSchema.parse(await c.req.json());
     const normalizedValue = validateAndNormalizeSetting(body.key, body.value);
 
-    const version = await nextMasterVersion(db);
+    const version = await db.transaction(async (tx) => {
+      const nextVer = await nextMasterVersion(tx);
+      await tx
+        .insert(settings)
+        .values({
+          key: body.key,
+          value: normalizedValue as Record<string, unknown>,
+          version: nextVer,
+        })
+        .onConflictDoUpdate({
+          target: settings.key,
+          set: {
+            value: normalizedValue as Record<string, unknown>,
+            version: nextVer,
+          },
+        });
 
-    const [existing] = await db.select().from(settings).where(eq(settings.key, body.key)).limit(1);
-    if (existing) {
-      await db
-        .update(settings)
-        .set({ value: normalizedValue as Record<string, unknown>, version })
-        .where(eq(settings.key, body.key));
-    } else {
-      await db.insert(settings).values({
-        key: body.key,
-        value: normalizedValue as Record<string, unknown>,
-        version,
+      await tx.insert(activityLogs).values({
+        id: randomUUID(),
+        userId: actor.id,
+        action: 'settings.update',
+        entity: 'settings',
+        entityId: body.key,
+        payload: { key: body.key, value: formatSettingLogValue(body.key, normalizedValue) },
+        createdAt: getNow(),
       });
-    }
-
-    await db.insert(activityLogs).values({
-      id: randomUUID(),
-      userId: actor.id,
-      action: 'settings.update',
-      entity: 'settings',
-      entityId: body.key,
-      payload: { key: body.key, value: formatSettingLogValue(body.key, normalizedValue) },
-      createdAt: getNow(),
+      return nextVer;
     });
     emitMasterChanged('settings', body.key);
 
@@ -474,18 +477,20 @@ export function registerAdminUsersSettingsRoutes(app: Hono, ctx: AdminRouteConte
 
     await db.transaction(async (tx) => {
       for (const { key, value } of changedEntries) {
-        if (existingMap.has(key)) {
-          await tx
-            .update(settings)
-            .set({ value: value as Record<string, unknown>, version })
-            .where(eq(settings.key, key));
-        } else {
-          await tx.insert(settings).values({
+        await tx
+          .insert(settings)
+          .values({
             key,
             value: value as Record<string, unknown>,
             version,
+          })
+          .onConflictDoUpdate({
+            target: settings.key,
+            set: {
+              value: value as Record<string, unknown>,
+              version,
+            },
           });
-        }
         await tx.insert(activityLogs).values({
           id: randomUUID(),
           userId: actor.id,

@@ -75,6 +75,7 @@ export interface SyncPullOutput {
   cursor: number;
   nextCursor: number;
   hasMore: boolean;
+  deviceLastSeq?: number;
   changes: {
     menuItems: Array<typeof menuItems.$inferSelect>;
     playTables: Array<typeof playTables.$inferSelect>;
@@ -106,6 +107,12 @@ export interface SyncPullOutput {
     }>;
   } | null;
   openOrders: Array<
+    typeof orders.$inferSelect & {
+      items: Array<typeof orderItems.$inferSelect>;
+      sessions: Array<typeof tableSessions.$inferSelect>;
+    }
+  >;
+  activeSessionOrders?: Array<
     typeof orders.$inferSelect & {
       items: Array<typeof orderItems.$inferSelect>;
       sessions: Array<typeof tableSessions.$inferSelect>;

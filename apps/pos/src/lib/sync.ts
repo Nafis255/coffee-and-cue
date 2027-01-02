@@ -48,6 +48,17 @@ export interface SyncRunSummary {
   error?: string;
 }
 
+let enqueueQueue: Promise<unknown> = Promise.resolve();
+
+function runSerializedEnqueue<T>(task: () => Promise<T>): Promise<T> {
+  const next = enqueueQueue.then(task, task);
+  enqueueQueue = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
 export async function enqueueMutation(params: {
   type: string;
   actor: LocalUser;
@@ -55,56 +66,64 @@ export async function enqueueMutation(params: {
   payload: Record<string, unknown>;
   retryOf?: string;
 }): Promise<OutboxMutation> {
-  const prevSeq = await getMeta<number>('lastSeq', 0);
-  const seq = prevSeq + 1;
-  await setMeta('lastSeq', seq);
+  return runSerializedEnqueue(async () => {
+    // Allocate monotonic seq atomically inside a Dexie rw transaction so rapid concurrent taps never collide
+    const { seq, skewAtCreationMs } = await posDb.transaction('rw', posDb.meta, async () => {
+      const seqRow = await posDb.meta.get('lastSeq');
+      const prevSeq = typeof seqRow?.value === 'number' && Number.isFinite(seqRow.value) ? seqRow.value : 0;
+      const allocatedSeq = prevSeq + 1;
+      await posDb.meta.put({ key: 'lastSeq', value: allocatedSeq });
+      const skewRow = await posDb.meta.get('skewMs');
+      const skewVal = typeof skewRow?.value === 'number' && Number.isFinite(skewRow.value) ? skewRow.value : 0;
+      return { seq: allocatedSeq, skewAtCreationMs: skewVal };
+    });
 
-  const mutationId = newUuid();
-  const occurredAt = new Date().toISOString();
-  const skewAtCreationMs = await getMeta<number>('skewMs', 0);
+    const mutationId = newUuid();
+    const occurredAt = new Date().toISOString();
 
-  const actorProof = await signActorProofBrowser(params.actor.pinProofKey, {
-    mutationId,
-    seq,
-    type: params.type,
-    actorUserId: params.actor.id,
-    occurredAt,
-    payload: params.payload,
-  });
-
-  let approverUserId: string | undefined;
-  let approverProof: string | undefined;
-  if (params.approver) {
-    approverUserId = params.approver.id;
-    approverProof = await signActorProofBrowser(params.approver.pinProofKey, {
+    const actorProof = await signActorProofBrowser(params.actor.pinProofKey, {
       mutationId,
       seq,
       type: params.type,
-      actorUserId: params.approver.id,
+      actorUserId: params.actor.id,
       occurredAt,
       payload: params.payload,
     });
-  }
 
-  const entry: OutboxMutation = {
-    mutationId,
-    seq,
-    type: params.type,
-    actorUserId: params.actor.id,
-    actorName: params.actor.name,
-    actorProof,
-    ...(approverUserId ? { approverUserId } : {}),
-    ...(approverProof ? { approverProof } : {}),
-    occurredAt,
-    skewAtCreationMs,
-    ...(params.retryOf ? { retryOf: params.retryOf } : {}),
-    payload: params.payload,
-    status: 'pending',
-    createdAt: occurredAt,
-  };
+    let approverUserId: string | undefined;
+    let approverProof: string | undefined;
+    if (params.approver) {
+      approverUserId = params.approver.id;
+      approverProof = await signActorProofBrowser(params.approver.pinProofKey, {
+        mutationId,
+        seq,
+        type: params.type,
+        actorUserId: params.approver.id,
+        occurredAt,
+        payload: params.payload,
+      });
+    }
 
-  await posDb.outbox.put(entry);
-  return entry;
+    const entry: OutboxMutation = {
+      mutationId,
+      seq,
+      type: params.type,
+      actorUserId: params.actor.id,
+      actorName: params.actor.name,
+      actorProof,
+      ...(approverUserId ? { approverUserId } : {}),
+      ...(approverProof ? { approverProof } : {}),
+      occurredAt,
+      skewAtCreationMs,
+      ...(params.retryOf ? { retryOf: params.retryOf } : {}),
+      payload: params.payload,
+      status: 'pending',
+      createdAt: occurredAt,
+    };
+
+    await posDb.outbox.put(entry);
+    return entry;
+  });
 }
 
 let inFlightFlush: Promise<SyncRunSummary> | null = null;
@@ -477,6 +496,8 @@ export async function pullMasterData(): Promise<{
     }> = [];
 
     let lastMenuStockStatus: Record<string, 'low' | 'out'> | undefined;
+    let lastActiveSessionOrders: typeof lastOpenOrders = [];
+    let lastDeviceLastSeq: number | undefined;
 
     while (hasMore && pages < 10) {
       pages += 1;
@@ -496,6 +517,7 @@ export async function pullMasterData(): Promise<{
       const data = (await res.json()) as {
         nextCursor: number;
         hasMore?: boolean;
+        deviceLastSeq?: number;
         activeShift?: PullActiveShift | null;
         menuStockStatus?: Record<string, 'low' | 'out'>;
         changes: {
@@ -544,10 +566,14 @@ export async function pullMasterData(): Promise<{
         };
         activeSessions?: typeof lastActiveSessions;
         openOrders?: typeof lastOpenOrders;
+        activeSessionOrders?: typeof lastOpenOrders;
       };
 
       if (data.menuStockStatus) {
         lastMenuStockStatus = data.menuStockStatus;
+      }
+      if (typeof data.deviceLastSeq === 'number' && Number.isFinite(data.deviceLastSeq)) {
+        lastDeviceLastSeq = data.deviceLastSeq;
       }
 
       if (data.changes.menuItems.length > 0) {
@@ -637,6 +663,7 @@ export async function pullMasterData(): Promise<{
 
       lastActiveSessions = data.activeSessions ?? [];
       lastOpenOrders = data.openOrders ?? [];
+      lastActiveSessionOrders = data.activeSessionOrders ?? [];
       if ('activeShift' in data) {
         hasActiveShiftField = true;
         lastActiveShift = data.activeShift ?? null;
@@ -646,6 +673,19 @@ export async function pullMasterData(): Promise<{
       await setMeta('pullCursor', nextCursor);
       hasMore = Boolean(data.hasMore) && nextCursor > cursor;
       cursor = nextCursor;
+    }
+
+    if (lastDeviceLastSeq !== undefined && lastDeviceLastSeq > 0) {
+      await runSerializedEnqueue(async () => {
+        await posDb.transaction('rw', posDb.meta, async () => {
+          const seqRow = await posDb.meta.get('lastSeq');
+          const localSeq =
+            typeof seqRow?.value === 'number' && Number.isFinite(seqRow.value) ? seqRow.value : 0;
+          if (lastDeviceLastSeq! > localSeq) {
+            await posDb.meta.put({ key: 'lastSeq', value: lastDeviceLastSeq! });
+          }
+        });
+      });
     }
 
     // Reconcile server live running sessions, open orders & active shift without overwriting pending/rejected local edits
@@ -871,6 +911,106 @@ export async function pullMasterData(): Promise<{
       if (pendingOrderIds.has(localOrd.id)) continue;
       if (!serverOpenIds.has(localOrd.id)) {
         await posDb.orders.delete(localOrd.id);
+      }
+    }
+
+    // R2-CRIT-03: Reconcile paid prepaid orders that still have active running billiard sessions
+    // so other tablets see occupied prepaid tables accurately and ended/moved prepaid tables clear immediately.
+    const serverActiveSessionIds = new Set(lastActiveSessions.map((s) => s.id));
+    for (const ord of lastActiveSessionOrders) {
+      if (serverOpenIds.has(ord.id) || pendingOrderIds.has(ord.id)) continue;
+      const existing = await posDb.orders.get(ord.id);
+      const serverSessions: LocalOrder['sessions'] = (ord.sessions ?? []).map((s) => {
+        const tbl = tablesById.get(s.tableId);
+        return {
+          id: s.id,
+          tableId: s.tableId,
+          tableCode: tbl?.code ?? s.tableId.slice(0, 6),
+          taxCategory: tbl?.taxCategory ?? 'hiburan',
+          startedAt: s.startedAt,
+          endedAt: s.endedAt,
+          plannedMinutes: s.plannedMinutes ?? null,
+          amount: s.amount,
+          rateBreakdown: (s.rateBreakdown ?? []).map((rb) => ({
+            label:
+              rb.label ??
+              rb.planName ??
+              (rb.note === 'transferred_prepaid' ? 'Pindah Meja Paket' : 'Tarif'),
+            minutes: rb.minutes ?? 0,
+            amount: rb.amount ?? 0,
+            ...(rb.note ? { note: rb.note } : {}),
+            ...(rb.fromSessionId ? { fromSessionId: rb.fromSessionId } : {}),
+          })),
+        };
+      });
+      const liveSessions = serverSessions.length > 0 ? serverSessions : (sessionsByOrderId.get(ord.id) ?? []);
+      const serverItems: LocalOrder['items'] = (ord.items ?? []).map((it) => ({
+        id: it.id,
+        menuItemId: it.menuItemId,
+        name: it.nameSnapshot,
+        qty: it.qty,
+        unitPrice: it.unitPrice,
+        taxCategory: it.taxCategory,
+        status: it.status,
+        ...(it.voidReason ? { voidReason: it.voidReason } : {}),
+      }));
+      if (!existing) {
+        await posDb.orders.put({
+          id: ord.id,
+          shiftId: ord.shiftId,
+          type: ord.type,
+          dineInTable: ord.dineInTable,
+          status: ord.status,
+          items: serverItems,
+          ...(liveSessions.length > 0 ? { sessions: liveSessions } : {}),
+          subtotal: ord.subtotal,
+          discount: ord.discount,
+          discountReason: ord.discountReason,
+          service: ord.service,
+          tax: ord.tax,
+          total: ord.total,
+          taxBreakdown: Array.isArray(ord.taxBreakdown) ? ord.taxBreakdown : [],
+          payments: [],
+          receiptToken: ord.receiptToken,
+          createdAt: ord.createdAt,
+          paidAt: ord.paidAt,
+          voidReason: ord.voidReason,
+        });
+      } else {
+        await posDb.orders.put({
+          ...existing,
+          status: ord.status,
+          items: serverItems.length > 0 ? serverItems : existing.items,
+          sessions: liveSessions,
+          subtotal: ord.subtotal,
+          discount: ord.discount,
+          discountReason: ord.discountReason,
+          service: ord.service,
+          tax: ord.tax,
+          total: ord.total,
+          taxBreakdown: Array.isArray(ord.taxBreakdown) ? ord.taxBreakdown : existing.taxBreakdown,
+          paidAt: ord.paidAt ?? existing.paidAt,
+        });
+      }
+    }
+
+    // Close locally running sessions on paid orders when server reports those sessions have ended or moved
+    const localPaidOrders = await posDb.orders.where('status').equals('paid').toArray();
+    const endedStamp = new Date().toISOString();
+    for (const localOrd of localPaidOrders) {
+      if (pendingOrderIds.has(localOrd.id)) continue;
+      const sessions = localOrd.sessions ?? [];
+      if (!sessions.some((s) => s.endedAt === null)) continue;
+      let changed = false;
+      const reconciled = sessions.map((s) => {
+        if (s.endedAt === null && !serverActiveSessionIds.has(s.id)) {
+          changed = true;
+          return { ...s, endedAt: endedStamp };
+        }
+        return s;
+      });
+      if (changed) {
+        await posDb.orders.put({ ...localOrd, sessions: reconciled });
       }
     }
 

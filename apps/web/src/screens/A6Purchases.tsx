@@ -16,6 +16,7 @@ import {
   type ApiStockMovement,
 } from '../lib/api.js';
 import { FeedbackBanner } from '../components/FeedbackBanner.js';
+import { CurrencyInput } from '../components/CurrencyInput.js';
 
 interface A6PurchasesProps {
   ingredients: ApiIngredient[];
@@ -65,17 +66,7 @@ function getPresetsForBaseUnit(baseUnit: string): UnitPreset[] {
   ];
 }
 
-function cleanDigits(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
-  if (!digits) return '';
-  return digits.replace(/^0+(?=\d)/, '');
-}
-
-function formatInputNumber(digits: string): string {
-  if (!digits) return '';
-  const n = Number.parseInt(digits, 10);
-  return Number.isFinite(n) ? n.toLocaleString('id-ID') : '';
-}
+const MAX_SAFE_COST_PER_1000 = 2_000_000_000;
 
 export function A6Purchases({
   ingredients,
@@ -139,18 +130,27 @@ export function A6Purchases({
   const rawPackQty = Math.max(0, Number.parseFloat(qtyText) || 0);
   const conversionFactor = Math.max(0.001, Number.parseFloat(conversionText) || 1);
   const qty = Math.round(rawPackQty * conversionFactor * 1000) / 1000;
-  const totalCost = Math.max(0, Number.parseInt(totalCostText || '0', 10));
+  const totalCost = Math.max(0, Number.parseInt(totalCostText || '0', 10) || 0);
 
-  const purchaseCostPer1000 = qty > 0 ? Math.round((totalCost * 1000) / qty) : 0;
+  const rawCostPer1000 =
+    qty > 0 && totalCost > 0 && Number.isSafeInteger(totalCost)
+      ? Math.round((totalCost * 1000) / qty)
+      : 0;
+  const purchaseCostPer1000 =
+    Number.isSafeInteger(rawCostPer1000) && rawCostPer1000 >= 0
+      ? Math.min(MAX_SAFE_COST_PER_1000, rawCostPer1000)
+      : MAX_SAFE_COST_PER_1000;
   const previewNewAvg = useMemo(() => {
-    if (!selected || qty <= 0) return selected?.avgCostPer1000 ?? 0;
+    if (!selected || qty <= 0 || totalCost <= 0 || !Number.isSafeInteger(purchaseCostPer1000)) {
+      return selected?.avgCostPer1000 ?? 0;
+    }
     return calculateWeightedAvgCost(
       selected.balance,
       selected.avgCostPer1000,
       qty,
       purchaseCostPer1000
     );
-  }, [selected, qty, purchaseCostPer1000]);
+  }, [selected, qty, totalCost, purchaseCostPer1000]);
 
   const unitLabel = unitCostDisplayLabel(baseUnit);
   const unitPricePreview = toDisplayUnitCost(purchaseCostPer1000, baseUnit);
@@ -465,22 +465,21 @@ export function A6Purchases({
                 </p>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold uppercase text-[#635347] mb-1">
+                <label
+                  htmlFor="a6-total-cost-input"
+                  className="block text-[11px] font-semibold uppercase text-[#635347] mb-1"
+                >
                   Total Harga Item Ini (Rp)
                 </label>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-[#635347]">
-                    Rp
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={formatInputNumber(totalCostText)}
-                    onChange={(e) => setTotalCostText(cleanDigits(e.target.value))}
-                    placeholder="Contoh: 185.000"
-                    className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 pl-10 pr-4 py-2.5 text-sm font-bold tabular-nums"
-                  />
-                </div>
+                <CurrencyInput
+                  id="a6-total-cost-input"
+                  prefix="Rp"
+                  value={totalCostText}
+                  onValueChange={setTotalCostText}
+                  placeholder="Contoh: 185.000"
+                  ariaLabel="Total harga item ini dalam rupiah"
+                  className="w-full rounded-2xl bg-white border border-[#2a1d15]/15 pr-4 py-2.5 text-sm font-bold tabular-nums"
+                />
                 <p className="mt-1 text-[11px] text-[#635347] tabular-nums">
                   {totalCost > 0 && qty > 0 ? (
                     <>

@@ -14,7 +14,7 @@ export default defineConfig({
       filename: 'sw.js',
       manifest: false,
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,webp,svg,woff2,webmanifest}'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/api\//],
